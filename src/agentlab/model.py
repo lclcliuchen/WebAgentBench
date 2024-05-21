@@ -1,0 +1,219 @@
+"""Validated experiment plans and deterministic evaluation."""
+
+from dataclasses import dataclass
+import hashlib
+from itertools import product
+import json
+import math
+from pathlib import Path
+import statistics
+
+
+SCHEMA_VERSION = 2
+_AXIS_DEFAULTS = {
+    "numeric": {"method": "sum", "scale": 1.0, "tolerance": 0.0},
+    "label": {"method": "majority", "casefold": False},
+}
+_METHODS = {"numeric": {"sum", "mean", "median"}, "label": {"first", "majority"}}
+
+
+def json_text(value) -> str:
+    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def fingerprint(value) -> str:
+    return hashlib.sha256(json_text(value).encode("ascii")).hexdigest()
+
+
+def _object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON key {key!r}")
+        result[key] = value
+    return result
+
+
+def _invalid_constant(value):
+    raise ValueError(f"JSON does not permit {value}")
+
+
+def load_json(text: str):
+    return json.loads(text, object_pairs_hook=_object, parse_constant=_invalid_constant)
+
+
+def _fields(value, expected, context):
+    if not isinstance(value, dict) or value.keys() != expected:
+        raise ValueError(f"{context} must contain exactly {', '.join(sorted(expected))}")
+
+
+def _label(value, context):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{context} must be a nonempty string")
+    return value
+
+
+def _number(value, context):
+    if type(value) not in (int, float):
+        raise ValueError(f"{context} must be a finite number")
+    try:
+        number = float(value)
+    except OverflowError as error:
+        raise ValueError(f"{context} must be a finite number") from error
+    if not math.isfinite(number):
+        raise ValueError(f"{context} must be a finite number")
+    return number if number else 0.0
+
+
+def _option(evaluator, name, value):
+    if name == "method":
+        if not isinstance(value, str) or value not in _METHODS[evaluator]:
+            raise ValueError(f"{evaluator} method must be one of {', '.join(sorted(_METHODS[evaluator]))}")
+        return value
+    if name == "casefold":
+        if type(value) is not bool:
+            raise ValueError("casefold must be a boolean")
+        return value
+    result = _number(value, name)
+    if name == "tolerance" and result < 0:
+        raise ValueError("tolerance cannot be negative")
+    return result
+
+
+@dataclass(frozen=True)
+class Sample:
+    id: str
+    values: tuple
+    expected: float | str
+
+    def to_dict(self):
+        return {"id": self.id, "values": list(self.values), "expected": self.expected}
+
+
+@dataclass(frozen=True)
+class Trial:
+    position: int
+    id: str
+    configuration: dict
+    sample: Sample
+
+    def to_dict(self):
+        return {
+            "position": self.position, "id": self.id, "configuration": self.configuration,
+            "sample_id": self.sample.id,
+        }
+
+
+@dataclass(frozen=True)
+class Plan:
+    name: str
+    evaluator: str
+    matrix: tuple
+    samples: tuple[Sample, ...]
+
+    @classmethod
+    def load(cls, path: Path):
+        return cls.from_dict(load_json(path.read_text(encoding="utf-8")))
+
+    @classmethod
+    def from_dict(cls, data):
+        _fields(data, {"schema_version", "name", "evaluator", "matrix", "samples"}, "Plan")
+        if type(data["schema_version"]) is not int or data["schema_version"] != SCHEMA_VERSION:
+            raise ValueError(f"Plan schema_version must be {SCHEMA_VERSION}")
+        name = _label(data["name"], "Plan name")
+        evaluator = _label(data["evaluator"], "Evaluator")
+        if evaluator not in _AXIS_DEFAULTS:
+            raise ValueError("Evaluator must be numeric or label")
+
+        matrix = data["matrix"]
+        if not isinstance(matrix, dict) or not matrix.keys() <= _AXIS_DEFAULTS[evaluator].keys():
+            raise ValueError(f"Unknown {evaluator} matrix axis")
+        axes = []
+        for field, default in sorted(_AXIS_DEFAULTS[evaluator].items()):
+            options = matrix.get(field, [default])
+            if not isinstance(options, list) or not options:
+                raise ValueError(f"Matrix axis {field} must be a nonempty list")
+            values = tuple(_option(evaluator, field, value) for value in options)
+            if len(set(values)) != len(values):
+                raise ValueError(f"Matrix axis {field} contains duplicate values")
+            axes.append((field, values))
+
+        if not isinstance(data["samples"], list) or not data["samples"]:
+            raise ValueError("Samples must be a nonempty list")
+        samples = []
+        names = set()
+        parse_value = _number if evaluator == "numeric" else _label
+        for item in data["samples"]:
+            _fields(item, {"id", "values", "expected"}, "Sample")
+            sample_id = _label(item["id"], "Sample ID")
+            if sample_id in names:
+                raise ValueError(f"Duplicate sample ID {sample_id!r}")
+            names.add(sample_id)
+            if not isinstance(item["values"], list) or not item["values"]:
+                raise ValueError(f"Values for sample {sample_id!r} must be a nonempty list")
+            values = tuple(parse_value(value, f"Value for {sample_id!r}") for value in item["values"])
+            expected = parse_value(item["expected"], f"Expected value for {sample_id!r}")
+            samples.append(Sample(sample_id, values, expected))
+        return cls(name, evaluator, tuple(axes), tuple(samples))
+
+    def to_dict(self):
+        return {
+            "schema_version": SCHEMA_VERSION, "name": self.name, "evaluator": self.evaluator,
+            "matrix": {name: list(values) for name, values in self.matrix},
+            "samples": [sample.to_dict() for sample in self.samples],
+        }
+
+    @property
+    def id(self):
+        return fingerprint(self.to_dict())
+
+    @property
+    def size(self):
+        return math.prod(len(values) for _, values in self.matrix) * len(self.samples)
+
+    def trials(self):
+        names, axes = zip(*self.matrix)
+        position = 0
+        for values in product(*axes):
+            configuration = dict(zip(names, values))
+            for sample in self.samples:
+                yield self.make_trial(position, configuration, sample)
+                position += 1
+
+    def make_trial(self, position, configuration, sample):
+        trial_id = fingerprint({
+            "schema_version": SCHEMA_VERSION, "evaluator": self.evaluator,
+            "configuration": configuration, "sample": sample.to_dict(),
+        })
+        return Trial(position, trial_id, configuration.copy(), sample)
+
+    def trial_at(self, position):
+        if not 0 <= position < self.size:
+            raise ValueError(f"Trial position {position} is outside the plan")
+        grid, sample = divmod(position, len(self.samples))
+        configuration = {}
+        for name, values in reversed(self.matrix):
+            grid, index = divmod(grid, len(values))
+            configuration[name] = values[index]
+        return self.make_trial(position, configuration, self.samples[sample])
+
+
+def evaluate(evaluator: str, trial: Trial) -> tuple[float | str, bool]:
+    """Evaluate only built-in pure functions defined by the schema."""
+    options = trial.configuration
+    sample = trial.sample
+    if evaluator == "numeric":
+        methods = {"sum": math.fsum, "mean": statistics.fmean, "median": statistics.median}
+        observed = methods[options["method"]](sample.values) * options["scale"]
+        if not math.isfinite(observed):
+            raise ArithmeticError("The numeric result exceeds the finite output range")
+        return observed, math.isclose(
+            observed, sample.expected, rel_tol=0.0, abs_tol=options["tolerance"],
+        )
+
+    labels, expected = sample.values, sample.expected
+    if options["casefold"]:
+        labels = tuple(label.casefold() for label in labels)
+        expected = expected.casefold()
+    observed = labels[0] if options["method"] == "first" else statistics.mode(labels)
+    return observed, observed == expected

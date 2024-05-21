@@ -1,0 +1,230 @@
+"""SQLite persistence for resumable offline experiment trials."""
+
+from contextlib import contextmanager
+from itertools import zip_longest
+from pathlib import Path
+import sqlite3
+
+from .model import Plan, SCHEMA_VERSION, evaluate, fingerprint, json_text, load_json
+
+
+_APPLICATION_ID = 0x414C5632  # ALV2
+STATES = ("pending", "completed", "failed")
+
+_METADATA_SCHEMA = """
+CREATE TABLE metadata (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    plan TEXT NOT NULL,
+    plan_id TEXT NOT NULL
+)
+"""
+_TRIAL_SCHEMA = """
+CREATE TABLE trials (
+    position INTEGER PRIMARY KEY CHECK (position >= 0),
+    id TEXT NOT NULL UNIQUE,
+    configuration TEXT NOT NULL,
+    sample_id TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    outcome TEXT,
+    outcome_hash TEXT,
+    passed INTEGER CHECK (passed IN (0, 1)),
+    CHECK (
+        (state = 'pending' AND outcome IS NULL AND outcome_hash IS NULL AND passed IS NULL)
+        OR (state = 'completed' AND outcome IS NOT NULL AND outcome_hash IS NOT NULL AND passed IS NOT NULL)
+        OR (state = 'failed' AND outcome IS NOT NULL AND outcome_hash IS NOT NULL AND passed IS NULL)
+    )
+)
+"""
+
+
+def _evaluate(plan, trial):
+    try:
+        observed, passed = evaluate(plan.evaluator, trial)
+    except ArithmeticError as error:
+        return "failed", {"error": str(error)}, None
+    return "completed", {"observed": observed, "passed": passed}, int(passed)
+
+
+def _outcome_hash(trial_id, state, attempts, outcome):
+    return fingerprint({"trial": trial_id, "state": state, "attempts": attempts, "outcome": outcome})
+
+
+class ExperimentStore:
+    def __init__(self, path: Path, *, readonly=False, create=False):
+        if create and readonly:
+            raise ValueError("Cannot create a read-only store")
+        mode = "rwc" if create else "ro" if readonly else "rw"
+        self.connection = sqlite3.connect(
+            Path(path).resolve().as_uri() + f"?mode={mode}", uri=True, isolation_level=None,
+        )
+        self.connection.row_factory = sqlite3.Row
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exception):
+        self.connection.close()
+
+    @contextmanager
+    def _transaction(self, *, write=False):
+        self.connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        try:
+            yield
+            self.connection.commit()
+        except BaseException:
+            self.connection.rollback()
+            raise
+
+    def _format(self):
+        app_id = self.connection.execute("PRAGMA application_id").fetchone()[0]
+        version = self.connection.execute("PRAGMA user_version").fetchone()[0]
+        return app_id, version
+
+    def initialize(self, plan: Plan) -> bool:
+        """Create the plan and all pending trials in a single transaction."""
+        with self._transaction(write=True):
+            identity = self._format()
+            if identity == (_APPLICATION_ID, SCHEMA_VERSION):
+                if self.load_plan().id != plan.id:
+                    raise ValueError("Store already contains a different plan")
+                return False
+            if identity != (0, 0) or self.connection.execute(
+                "SELECT 1 FROM sqlite_master LIMIT 1"
+            ).fetchone() is not None:
+                raise ValueError("The file is not an empty or supported AgentLab v2 store")
+            self.connection.execute(_METADATA_SCHEMA)
+            self.connection.execute(_TRIAL_SCHEMA)
+            self.connection.execute("CREATE INDEX trial_state ON trials (state, position)")
+            self.connection.execute(
+                "INSERT INTO metadata VALUES (1, ?, ?)", (json_text(plan.to_dict()), plan.id),
+            )
+            self.connection.executemany(
+                "INSERT INTO trials (position, id, configuration, sample_id) VALUES (?, ?, ?, ?)",
+                (
+                    (trial.position, trial.id, json_text(trial.configuration), trial.sample.id)
+                    for trial in plan.trials()
+                ),
+            )
+            self.connection.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
+            self.connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            return True
+
+    def load_plan(self) -> Plan:
+        if self._format() != (_APPLICATION_ID, SCHEMA_VERSION):
+            raise ValueError("File is not an AgentLab v2 store")
+        row = self.connection.execute("SELECT plan, plan_id FROM metadata WHERE id = 1").fetchone()
+        if row is None:
+            raise ValueError("Store has no experiment plan")
+        plan = Plan.from_dict(load_json(row["plan"]))
+        if row["plan_id"] != plan.id:
+            raise ValueError("Stored plan checksum does not match its contents")
+        return plan
+
+    @staticmethod
+    def _validate_trial(row, trial):
+        if (row["id"], row["configuration"], row["sample_id"], row["position"]) != (
+            trial.id, json_text(trial.configuration), trial.sample.id, trial.position,
+        ):
+            raise ValueError(f"Stored trial at position {row['position']} does not match the plan")
+
+    def run(self, *, limit=None, retry_failed=False):
+        if limit is not None and (type(limit) is not int or limit < 0):
+            raise ValueError("Run limit must be a nonnegative integer")
+        plan = self.load_plan()
+        if retry_failed and limit != 0:
+            with self._transaction(write=True):
+                self.connection.execute(
+                    "UPDATE trials SET state = 'pending', outcome = NULL, outcome_hash = NULL "
+                    "WHERE state = 'failed'"
+                )
+        counts = {"processed": 0, "completed": 0, "failed": 0}
+        while limit is None or counts["processed"] < limit:
+            with self._transaction(write=True):
+                row = self.connection.execute(
+                    "SELECT * FROM trials WHERE state = 'pending' ORDER BY position LIMIT 1"
+                ).fetchone()
+                if row is None:
+                    break
+                trial = plan.trial_at(row["position"])
+                self._validate_trial(row, trial)
+                state, outcome, passed = _evaluate(plan, trial)
+                attempts = row["attempts"] + 1
+                self.connection.execute(
+                    "UPDATE trials SET state = ?, attempts = ?, outcome = ?, outcome_hash = ?, passed = ? "
+                    "WHERE position = ?",
+                    (state, attempts, json_text(outcome), _outcome_hash(trial.id, state, attempts, outcome),
+                     passed, trial.position),
+                )
+            counts["processed"] += 1
+            counts[state] += 1
+        return counts
+
+    def query(self, *, state=None, sample_id=None, limit=None):
+        self.load_plan()
+        if state is not None and state not in STATES:
+            raise ValueError("Unknown trial state")
+        if limit is not None and (type(limit) is not int or limit < 0):
+            raise ValueError("Query limit must be a nonnegative integer")
+        rows = self.connection.execute(
+            "SELECT * FROM trials WHERE (? IS NULL OR state = ?) AND (? IS NULL OR sample_id = ?) "
+            "ORDER BY position LIMIT ?",
+            (state, state, sample_id, sample_id, limit if limit is not None else -1),
+        )
+        for row in rows:
+            yield {
+                "position": row["position"], "id": row["id"], "sample_id": row["sample_id"],
+                "configuration": load_json(row["configuration"]), "state": row["state"],
+                "attempts": row["attempts"],
+                "outcome": None if row["outcome"] is None else load_json(row["outcome"]),
+            }
+
+    def report(self):
+        plan = self.load_plan()
+        groups = self.connection.execute(
+            "SELECT configuration, COUNT(*) AS total, COUNT(CASE WHEN state = 'pending' THEN 1 END) AS pending, "
+            "COUNT(CASE WHEN state = 'completed' THEN 1 END) AS completed, "
+            "COUNT(CASE WHEN state = 'failed' THEN 1 END) AS failed, "
+            "COALESCE(SUM(passed), 0) AS passed FROM trials GROUP BY configuration ORDER BY configuration"
+        )
+        report = {"plan_id": plan.id, "name": plan.name, "evaluator": plan.evaluator,
+                  "total": 0, "pending": 0, "completed": 0, "failed": 0, "passed": 0, "groups": []}
+        for group in groups:
+            summary = dict(group)
+            summary["configuration"] = load_json(summary["configuration"])
+            for metric in ("total", "pending", "completed", "failed", "passed"):
+                report[metric] += summary[metric]
+            report["groups"].append(summary)
+        return report
+
+    def verify(self, *, recompute=False):
+        with self._transaction():
+            results = [row[0] for row in self.connection.execute("PRAGMA quick_check")]
+            if results != ["ok"]:
+                raise ValueError("SQLite integrity check failed: " + "; ".join(results))
+            plan = self.load_plan()
+            rows = self.connection.execute("SELECT * FROM trials ORDER BY position")
+            for row, trial in zip_longest(rows, plan.trials()):
+                if row is None or trial is None:
+                    raise ValueError("Trial count does not match the plan")
+                self._validate_trial(row, trial)
+                if row["state"] == "pending":
+                    continue
+                outcome = load_json(row["outcome"])
+                expected_hash = _outcome_hash(trial.id, row["state"], row["attempts"], outcome)
+                if expected_hash != row["outcome_hash"]:
+                    raise ValueError(f"Outcome checksum failed at position {trial.position}")
+                if not isinstance(outcome, dict) or row["attempts"] < 1:
+                    raise ValueError(f"Invalid outcome at position {trial.position}")
+                if row["state"] == "completed" and (
+                    outcome.keys() != {"observed", "passed"} or type(outcome["passed"]) is not bool
+                    or int(outcome["passed"]) != row["passed"]
+                ):
+                    raise ValueError(f"Pass flag does not match the outcome at position {trial.position}")
+                if row["state"] == "failed" and (
+                    outcome.keys() != {"error"} or not isinstance(outcome["error"], str)
+                ):
+                    raise ValueError(f"Invalid failure record at position {trial.position}")
+                if recompute and (row["state"], outcome, row["passed"]) != _evaluate(plan, trial):
+                    raise ValueError(f"Recomputed trial differs at position {trial.position}")
+        return {"plan_id": plan.id, "trials": plan.size, "recomputed": recompute}

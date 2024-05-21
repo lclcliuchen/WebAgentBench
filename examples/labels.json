@@ -1,0 +1,10 @@
+{
+  "schema_version": 2,
+  "name": "label-consensus",
+  "evaluator": "label",
+  "matrix": {"method": ["majority", "first"], "casefold": [false, true]},
+  "samples": [
+    {"id": "consensus", "values": ["Neutral", "Positive", "positive"], "expected": "positive"},
+    {"id": "single", "values": ["negative"], "expected": "negative"}
+  ]
+}

@@ -1,0 +1,125 @@
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from agentlab import ExperimentStore, Plan
+from agentlab.model import evaluate, load_json
+
+
+ROOT = Path(__file__).resolve().parents[1]
+NUMERIC = ROOT / "examples" / "numeric.json"
+LABELS = ROOT / "examples" / "labels.json"
+
+
+class PlanTests(unittest.TestCase):
+    def test_trial_expansion_is_deterministic_and_positions_allow_direct_access(self):
+        plan = Plan.load(NUMERIC)
+        normalized = plan.to_dict()
+        normalized["matrix"] = dict(reversed(list(normalized["matrix"].items())))
+        equivalent = Plan.from_dict(normalized)
+        self.assertEqual(plan.id, equivalent.id)
+        trials = list(plan.trials())
+        self.assertEqual(plan.size, len(trials))
+        self.assertEqual(len({trial.id for trial in trials}), plan.size)
+        self.assertEqual(trials, list(equivalent.trials()))
+        self.assertEqual(trials, [plan.trial_at(index) for index in range(plan.size)])
+
+    def test_validation_rejects_ambiguous_axis_values_and_json_keys(self):
+        data = Plan.load(NUMERIC).to_dict()
+        data["matrix"]["scale"] = [1, 1.0]
+        with self.assertRaisesRegex(ValueError, "duplicate values"):
+            Plan.from_dict(data)
+        with self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+            load_json('{"matrix": {}, "matrix": {}}')
+        data["matrix"]["scale"] = [True]
+        with self.assertRaisesRegex(ValueError, "finite number"):
+            Plan.from_dict(data)
+
+    def test_label_modes_have_deterministic_ties_and_normalization(self):
+        plan = Plan.load(LABELS)
+        self.assertEqual(evaluate(plan.evaluator, plan.trial_at(0)), ("Neutral", False))
+        self.assertEqual(evaluate(plan.evaluator, plan.trial_at(4)), ("positive", True))
+
+
+class StoreTests(unittest.TestCase):
+    def setUp(self):
+        temporary = self.enterContext(tempfile.TemporaryDirectory())
+        self.path = Path(temporary) / "my study.sqlite"
+        self.plan = Plan.load(NUMERIC)
+
+    def test_interrupted_trial_is_pending_and_can_resume(self):
+        with ExperimentStore(self.path, create=True) as store:
+            self.assertTrue(store.initialize(self.plan))
+            self.assertEqual(store.run(limit=1)["processed"], 1)
+            with patch("agentlab.store._evaluate", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    store.run(limit=1)
+        with ExperimentStore(self.path) as store:
+            self.assertEqual(store.report()["pending"], 7)
+            self.assertEqual(store.run(), {"processed": 7, "completed": 7, "failed": 0})
+            self.assertEqual({row["attempts"] for row in store.query()}, {1})
+            self.assertEqual(store.verify(recompute=True)["trials"], 8)
+
+    def test_nonfinite_computed_outcome_records_a_failed_attempt(self):
+        data = self.plan.to_dict()
+        data["matrix"] = {"scale": [1e308]}
+        data["samples"] = [{"id": "large", "values": [10], "expected": 0}]
+        with ExperimentStore(self.path, create=True) as store:
+            store.initialize(Plan.from_dict(data))
+            self.assertEqual(store.run()["failed"], 1)
+            self.assertEqual(store.run()["processed"], 0)
+            self.assertEqual(store.run(retry_failed=True)["failed"], 1)
+            self.assertEqual(next(store.query(state="failed"))["attempts"], 2)
+            store.verify(recompute=True)
+
+    def test_checksum_verification_rejects_an_edited_outcome(self):
+        with ExperimentStore(self.path, create=True) as store:
+            store.initialize(self.plan)
+            store.run(limit=1)
+        with sqlite3.connect(self.path) as edit:
+            edit.execute(
+                "UPDATE trials SET outcome = ? WHERE position = 0", ('{"observed":17,"passed":true}',)
+            )
+        with ExperimentStore(self.path, readonly=True) as store:
+            with self.assertRaisesRegex(ValueError, "Outcome checksum"):
+                store.verify()
+
+    def test_initialization_is_idempotent_and_guards_foreign_databases(self):
+        with ExperimentStore(self.path, create=True) as store:
+            self.assertTrue(store.initialize(self.plan))
+            self.assertFalse(store.initialize(Plan.load(NUMERIC)))
+            with self.assertRaisesRegex(ValueError, "different plan"):
+                store.initialize(Plan.load(LABELS))
+            self.assertEqual(store.report()["pending"], 8)
+        foreign = self.path.parent / "foreign.sqlite"
+        with sqlite3.connect(foreign) as connection:
+            connection.execute("CREATE TABLE unrelated (id INTEGER)")
+        with ExperimentStore(foreign, create=True) as store:
+            with self.assertRaisesRegex(ValueError, "not an empty"):
+                store.initialize(self.plan)
+
+    def test_cli_workflow_runs_to_completion_and_queries_filtered_results(self):
+        def cli(*arguments):
+            process = subprocess.run(
+                [sys.executable, "-m", "agentlab", *map(str, arguments)], cwd=ROOT,
+                env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(process.returncode, 0, process.stderr)
+            return process.stdout
+
+        self.assertEqual(json.loads(cli("plan", NUMERIC, "--preview", "1"))["trials"], 8)
+        self.assertTrue(json.loads(cli("init", NUMERIC, self.path))["created"])
+        self.assertEqual(json.loads(cli("run", self.path, "--limit", "3"))["processed"], 3)
+        self.assertEqual(json.loads(cli("run", self.path))["processed"], 5)
+        lines = cli("query", self.path, "--sample", "pair", "--state", "completed", "--limit", "2")
+        self.assertEqual([json.loads(line)["position"] for line in lines.splitlines()], [0, 2])
+        report = json.loads(cli("report", self.path))
+        self.assertEqual((report["total"], report["completed"], report["passed"]), (8, 8, 3))
+        self.assertTrue(json.loads(cli("verify", self.path, "--recompute"))["recomputed"])
