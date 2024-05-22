@@ -1,13 +1,12 @@
 """Validated experiment plans and deterministic evaluation."""
 
-from dataclasses import dataclass
 import hashlib
-from itertools import product
 import json
 import math
-from pathlib import Path
 import statistics
-
+from dataclasses import dataclass
+from itertools import product
+from pathlib import Path
 
 SCHEMA_VERSION = 2
 _AXIS_DEFAULTS = {
@@ -196,6 +195,33 @@ class Plan:
             grid, index = divmod(grid, len(values))
             configuration[name] = values[index]
         return self.make_trial(position, configuration, self.samples[sample])
+
+    def select_configuration(self, selector=None):
+        """Resolve a partial selector to exactly one configuration and its trial positions."""
+        if selector is None:
+            selector = {}
+        if not isinstance(selector, dict):
+            raise ValueError("A configuration selector must be a JSON object")
+        unknown = selector.keys() - dict(self.matrix).keys()
+        if unknown:
+            raise ValueError(f"Unknown configuration axes: {', '.join(sorted(map(str, unknown)))}")
+
+        configuration = {}
+        group = 0
+        for name, options in self.matrix:
+            if name in selector:
+                value = _option(self.evaluator, name, selector[name])
+                if value not in options:
+                    raise ValueError(f"Configuration axis {name} does not contain {value!r}")
+            elif len(options) == 1:
+                value = options[0]
+            else:
+                raise ValueError(f"Configuration axis {name} is ambiguous; specify one of {options!r}")
+            configuration[name] = value
+            group = group * len(options) + options.index(value)
+
+        start = group * len(self.samples)
+        return configuration, range(start, start + len(self.samples))
 
 
 def evaluate(evaluator: str, trial: Trial) -> tuple[float | str, bool]:

@@ -1,16 +1,15 @@
 import json
 import os
-from pathlib import Path
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from agentlab import ExperimentStore, Plan
 from agentlab.model import evaluate, load_json
-
 
 ROOT = Path(__file__).resolve().parents[1]
 NUMERIC = ROOT / "examples" / "numeric.json"

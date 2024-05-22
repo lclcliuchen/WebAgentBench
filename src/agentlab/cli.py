@@ -1,13 +1,13 @@
 """AgentLab v2 command-line interface."""
 
 import argparse
+import sqlite3
 from itertools import islice
 from pathlib import Path
-import sqlite3
 
-from . import __version__
-from .model import Plan, json_text
-from .store import ExperimentStore, STATES
+from . import __version__, compare_experiments
+from .model import Plan, json_text, load_json
+from .store import STATES, ExperimentStore
 
 
 def _nonnegative(text):
@@ -18,6 +18,16 @@ def _nonnegative(text):
     if number < 0:
         raise argparse.ArgumentTypeError("expected a nonnegative integer")
     return number
+
+
+def _configuration(text):
+    try:
+        value = load_json(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+    if not isinstance(value, dict):
+        raise argparse.ArgumentTypeError("expected a JSON object")
+    return value
 
 
 def _parser():
@@ -36,6 +46,12 @@ def _parser():
     run.add_argument("store", type=Path)
     run.add_argument("--limit", type=_nonnegative)
     run.add_argument("--retry-failed", action="store_true")
+    run.add_argument(
+        "--lease-seconds", type=_nonnegative, default=60,
+        help="seconds until another local worker may reclaim a trial (default: 60)",
+    )
+    schedule = commands.add_parser("schedule", help="inspect pending work and outstanding worker leases")
+    schedule.add_argument("store", type=Path)
     query = commands.add_parser("query", help="emit trial records as ordered JSON Lines")
     query.add_argument("store", type=Path)
     query.add_argument("--state", choices=STATES)
@@ -46,6 +62,13 @@ def _parser():
     verify = commands.add_parser("verify", help="validate a store against its manifest and checksums")
     verify.add_argument("store", type=Path)
     verify.add_argument("--recompute", action="store_true")
+    compare = commands.add_parser("compare", help="compare two configurations on matched samples")
+    compare.add_argument("baseline", type=Path)
+    compare.add_argument("candidate", type=Path)
+    compare.add_argument("--baseline-config", type=_configuration, metavar="JSON")
+    compare.add_argument("--candidate-config", type=_configuration, metavar="JSON")
+    compare.add_argument("--details", action="store_true", help="include sample-level pass/fail changes")
+    compare.add_argument("--recompute", action="store_true", help="independently reevaluate saved outcomes")
     return parser
 
 
@@ -63,10 +86,19 @@ def main(argv=None):
             plan = Plan.load(args.manifest)
             with ExperimentStore(args.store, create=True) as store:
                 output = {"created": store.initialize(plan), "plan_id": plan.id, "trials": plan.size}
+        elif args.command == "compare":
+            output = compare_experiments(
+                args.baseline, args.candidate, baseline_config=args.baseline_config,
+                candidate_config=args.candidate_config, details=args.details, recompute=args.recompute,
+            )
         else:
             with ExperimentStore(args.store, readonly=args.command != "run") as store:
                 if args.command == "run":
-                    output = store.run(limit=args.limit, retry_failed=args.retry_failed)
+                    output = store.run(
+                        limit=args.limit, retry_failed=args.retry_failed, lease_seconds=args.lease_seconds,
+                    )
+                elif args.command == "schedule":
+                    output = store.schedule()
                 elif args.command == "query":
                     for row in store.query(state=args.state, sample_id=args.sample, limit=args.limit):
                         print(json_text(row))

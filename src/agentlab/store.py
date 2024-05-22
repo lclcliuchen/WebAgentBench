@@ -1,12 +1,13 @@
 """SQLite persistence for resumable offline experiment trials."""
 
-from contextlib import contextmanager
+import sqlite3
+import time
+from contextlib import contextmanager, suppress
 from itertools import zip_longest
 from pathlib import Path
-import sqlite3
+from uuid import uuid4
 
-from .model import Plan, SCHEMA_VERSION, evaluate, fingerprint, json_text, load_json
-
+from .model import SCHEMA_VERSION, Plan, evaluate, fingerprint, json_text, load_json
 
 _APPLICATION_ID = 0x414C5632  # ALV2
 STATES = ("pending", "completed", "failed")
@@ -36,6 +37,17 @@ CREATE TABLE trials (
     )
 )
 """
+_LEASE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS worker_leases (
+    position INTEGER PRIMARY KEY,
+    token TEXT NOT NULL,
+    expires_at_ms INTEGER NOT NULL
+) WITHOUT ROWID
+"""
+
+
+def _now_ms():
+    return time.time_ns() // 1_000_000
 
 
 def _evaluate(plan, trial):
@@ -95,6 +107,7 @@ class ExperimentStore:
                 raise ValueError("The file is not an empty or supported AgentLab v2 store")
             self.connection.execute(_METADATA_SCHEMA)
             self.connection.execute(_TRIAL_SCHEMA)
+            self.connection.execute(_LEASE_SCHEMA)
             self.connection.execute("CREATE INDEX trial_state ON trials (state, position)")
             self.connection.execute(
                 "INSERT INTO metadata VALUES (1, ?, ?)", (json_text(plan.to_dict()), plan.id),
@@ -128,37 +141,111 @@ class ExperimentStore:
         ):
             raise ValueError(f"Stored trial at position {row['position']} does not match the plan")
 
-    def run(self, *, limit=None, retry_failed=False):
+    def run(self, *, limit=None, retry_failed=False, lease_seconds=60):
         if limit is not None and (type(limit) is not int or limit < 0):
             raise ValueError("Run limit must be a nonnegative integer")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 86_400:
+            raise ValueError("Lease duration must be an integer from 1 to 86400 seconds")
         plan = self.load_plan()
-        if retry_failed and limit != 0:
-            with self._transaction(write=True):
+        counts = {"processed": 0, "completed": 0, "failed": 0}
+        if limit == 0:
+            return counts
+        with self._transaction(write=True):
+            self.connection.execute(_LEASE_SCHEMA)
+            if retry_failed:
+                self.connection.execute(
+                    "DELETE FROM worker_leases WHERE position IN "
+                    "(SELECT position FROM trials WHERE state = 'failed')"
+                )
                 self.connection.execute(
                     "UPDATE trials SET state = 'pending', outcome = NULL, outcome_hash = NULL "
                     "WHERE state = 'failed'"
                 )
-        counts = {"processed": 0, "completed": 0, "failed": 0}
         while limit is None or counts["processed"] < limit:
-            with self._transaction(write=True):
-                row = self.connection.execute(
-                    "SELECT * FROM trials WHERE state = 'pending' ORDER BY position LIMIT 1"
-                ).fetchone()
-                if row is None:
-                    break
-                trial = plan.trial_at(row["position"])
-                self._validate_trial(row, trial)
+            claim = self._claim_next(plan, lease_seconds)
+            if claim is None:
+                break
+            trial, token, attempts = claim
+            try:
                 state, outcome, passed = _evaluate(plan, trial)
-                attempts = row["attempts"] + 1
-                self.connection.execute(
-                    "UPDATE trials SET state = ?, attempts = ?, outcome = ?, outcome_hash = ?, passed = ? "
-                    "WHERE position = ?",
-                    (state, attempts, json_text(outcome), _outcome_hash(trial.id, state, attempts, outcome),
-                     passed, trial.position),
-                )
-            counts["processed"] += 1
-            counts[state] += 1
+                committed = self._commit_claim(trial, token, attempts, state, outcome, passed)
+            except BaseException:
+                with suppress(sqlite3.Error), self._transaction(write=True):
+                    self._delete_claim(trial.position, token)
+                raise
+            if committed:
+                counts["processed"] += 1
+                counts[state] += 1
         return counts
+
+    def _claim_next(self, plan, lease_seconds):
+        with self._transaction(write=True):
+            now = _now_ms()
+            row = self.connection.execute(
+                "SELECT trials.* FROM trials LEFT JOIN worker_leases USING (position) "
+                "WHERE state = 'pending' AND (expires_at_ms IS NULL OR expires_at_ms <= ?) "
+                "ORDER BY position LIMIT 1",
+                (now,),
+            ).fetchone()
+            if row is None:
+                return None
+            trial = plan.trial_at(row["position"])
+            self._validate_trial(row, trial)
+            token = uuid4().hex
+            self.connection.execute(
+                "INSERT INTO worker_leases (position, token, expires_at_ms) VALUES (?, ?, ?) "
+                "ON CONFLICT (position) DO UPDATE SET token = excluded.token, "
+                "expires_at_ms = excluded.expires_at_ms",
+                (trial.position, token, now + lease_seconds * 1000),
+            )
+        return trial, token, row["attempts"] + 1
+
+    def _delete_claim(self, position, token):
+        return self.connection.execute(
+            "DELETE FROM worker_leases WHERE position = ? AND token = ?",
+            (position, token),
+        ).rowcount == 1
+
+    def _commit_claim(self, trial, token, attempts, state, outcome, passed):
+        with self._transaction(write=True):
+            if not self._delete_claim(trial.position, token):
+                return False
+            updated = self.connection.execute(
+                "UPDATE trials SET state = ?, attempts = ?, outcome = ?, outcome_hash = ?, passed = ? "
+                "WHERE position = ? AND state = 'pending' AND attempts = ?",
+                (state, attempts, json_text(outcome), _outcome_hash(trial.id, state, attempts, outcome),
+                 passed, trial.position, attempts - 1),
+            )
+            return updated.rowcount == 1
+
+    def schedule(self):
+        """Describe available and leased pending trials without claiming any work."""
+        with self._transaction():
+            plan = self.load_plan()
+            has_leases = self.connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'worker_leases'"
+            ).fetchone() is not None
+            if has_leases:
+                now = _now_ms()
+                row = self.connection.execute(
+                    "SELECT COUNT(*) AS pending, COUNT(CASE WHEN expires_at_ms > ? THEN 1 END) AS leased, "
+                    "COUNT(CASE WHEN expires_at_ms <= ? THEN 1 END) AS expired "
+                    "FROM trials LEFT JOIN worker_leases USING (position) WHERE state = 'pending'",
+                    (now, now),
+                ).fetchone()
+                pending, leased, expired = row["pending"], row["leased"], row["expired"]
+            else:
+                pending = self.connection.execute(
+                    "SELECT COUNT(*) FROM trials WHERE state = 'pending'"
+                ).fetchone()[0]
+                leased = expired = 0
+        return {
+            "plan_id": plan.id,
+            "pending": pending,
+            "queued": pending - leased - expired,
+            "leased": leased,
+            "expired": expired,
+        }
 
     def query(self, *, state=None, sample_id=None, limit=None):
         self.load_plan()
@@ -207,24 +294,50 @@ class ExperimentStore:
             for row, trial in zip_longest(rows, plan.trials()):
                 if row is None or trial is None:
                     raise ValueError("Trial count does not match the plan")
-                self._validate_trial(row, trial)
-                if row["state"] == "pending":
-                    continue
-                outcome = load_json(row["outcome"])
-                expected_hash = _outcome_hash(trial.id, row["state"], row["attempts"], outcome)
-                if expected_hash != row["outcome_hash"]:
-                    raise ValueError(f"Outcome checksum failed at position {trial.position}")
-                if not isinstance(outcome, dict) or row["attempts"] < 1:
-                    raise ValueError(f"Invalid outcome at position {trial.position}")
-                if row["state"] == "completed" and (
-                    outcome.keys() != {"observed", "passed"} or type(outcome["passed"]) is not bool
-                    or int(outcome["passed"]) != row["passed"]
-                ):
-                    raise ValueError(f"Pass flag does not match the outcome at position {trial.position}")
-                if row["state"] == "failed" and (
-                    outcome.keys() != {"error"} or not isinstance(outcome["error"], str)
-                ):
-                    raise ValueError(f"Invalid failure record at position {trial.position}")
-                if recompute and (row["state"], outcome, row["passed"]) != _evaluate(plan, trial):
-                    raise ValueError(f"Recomputed trial differs at position {trial.position}")
+                self._verify_trial(plan, row, trial, recompute=recompute)
         return {"plan_id": plan.id, "trials": plan.size, "recomputed": recompute}
+
+    def _verify_trial(self, plan, row, trial, *, recompute=False):
+        self._validate_trial(row, trial)
+        state = row["state"]
+        if state == "pending":
+            if any(row[column] is not None for column in ("outcome", "outcome_hash", "passed")):
+                raise ValueError(f"Invalid pending record at position {trial.position}")
+            return None
+        if state not in STATES:
+            raise ValueError(f"Unknown trial state at position {trial.position}")
+        outcome = load_json(row["outcome"])
+        expected_hash = _outcome_hash(trial.id, state, row["attempts"], outcome)
+        if expected_hash != row["outcome_hash"]:
+            raise ValueError(f"Outcome checksum failed at position {trial.position}")
+        if not isinstance(outcome, dict) or row["attempts"] < 1:
+            raise ValueError(f"Invalid outcome at position {trial.position}")
+        if state == "completed" and (
+            outcome.keys() != {"observed", "passed"} or type(outcome["passed"]) is not bool
+            or int(outcome["passed"]) != row["passed"]
+        ):
+            raise ValueError(f"Pass flag does not match the outcome at position {trial.position}")
+        if state == "failed" and (
+            outcome.keys() != {"error"} or not isinstance(outcome["error"], str)
+            or row["passed"] is not None
+        ):
+            raise ValueError(f"Invalid failure record at position {trial.position}")
+        if recompute and (state, outcome, row["passed"]) != _evaluate(plan, trial):
+            raise ValueError(f"Recomputed trial differs at position {trial.position}")
+        return outcome
+
+    def _read_cohort(self, plan, selector, *, recompute=False):
+        """Read and verify a configuration within the caller's read transaction."""
+        configuration, positions = plan.select_configuration(selector)
+        rows = self.connection.execute(
+            "SELECT * FROM trials WHERE position >= ? AND position < ? ORDER BY position",
+            (positions.start, positions.stop),
+        )
+        outcomes = {}
+        for row, position in zip_longest(rows, positions):
+            if row is None or position is None or row["position"] != position:
+                raise ValueError("Trial count does not match the selected configuration")
+            trial = plan.trial_at(position)
+            outcome = self._verify_trial(plan, row, trial, recompute=recompute)
+            outcomes[trial.sample.id] = (row["state"], outcome)
+        return configuration, outcomes
