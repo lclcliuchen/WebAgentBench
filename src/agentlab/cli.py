@@ -6,6 +6,7 @@ from itertools import islice
 from pathlib import Path
 
 from . import __version__, compare_experiments
+from .benchmark import BenchmarkDataset, RecordedPredictions, evaluate_predictions
 from .model import Plan, json_text, load_json
 from .store import STATES, ExperimentStore
 
@@ -69,6 +70,15 @@ def _parser():
     compare.add_argument("--candidate-config", type=_configuration, metavar="JSON")
     compare.add_argument("--details", action="store_true", help="include sample-level pass/fail changes")
     compare.add_argument("--recompute", action="store_true", help="independently reevaluate saved outcomes")
+    benchmark = commands.add_parser("benchmark", help="audit local datasets and score recorded predictions")
+    benchmark_commands = benchmark.add_subparsers(dest="benchmark_command", required=True)
+    describe = benchmark_commands.add_parser("describe", help="validate a dataset and show its identity")
+    describe.add_argument("dataset", type=Path)
+    evaluate = benchmark_commands.add_parser("evaluate", help="evaluate a local prediction artifact")
+    evaluate.add_argument("dataset", type=Path)
+    evaluate.add_argument("predictions", type=Path)
+    evaluate.add_argument("--details", action="store_true", help="include each case's status and answers")
+    evaluate.add_argument("--require-complete", action="store_true", help="reject missing answers and abstentions")
     return parser
 
 
@@ -91,6 +101,15 @@ def main(argv=None):
                 args.baseline, args.candidate, baseline_config=args.baseline_config,
                 candidate_config=args.candidate_config, details=args.details, recompute=args.recompute,
             )
+        elif args.command == "benchmark":
+            dataset = BenchmarkDataset.load(args.dataset)
+            if args.benchmark_command == "describe":
+                output = dataset.describe()
+            else:
+                output = evaluate_predictions(
+                    dataset, RecordedPredictions.load(args.predictions),
+                    details=args.details, require_complete=args.require_complete,
+                )
         else:
             with ExperimentStore(args.store, readonly=args.command != "run") as store:
                 if args.command == "run":

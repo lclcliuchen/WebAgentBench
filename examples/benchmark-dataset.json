@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "name": "recorded-answer-basics",
+  "cases": [
+    {"id": "forecast", "group": "numeric", "expected": 0.75, "tolerance": 0.05},
+    {"id": "count", "group": "numeric", "expected": 8},
+    {"id": "fallback", "group": "routing", "expected": "defer"},
+    {"id": "routing", "group": "routing", "expected": "approve", "casefold": true},
+    {"id": "classification", "group": "routing", "expected": "neutral"},
+    {"id": "unanswered", "group": "routing", "expected": "reject"}
+  ]
+}

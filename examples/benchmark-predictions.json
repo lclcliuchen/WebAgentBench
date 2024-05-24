@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "dataset_id": "5dfd02c352cee09b9c7ff7168f381cd976bd7f972ead07382a82792ae19067a7",
+  "source": {"name": "example-runner", "version": "fixture-1"},
+  "predictions": [
+    {"id": "routing", "value": "APPROVE"},
+    {"id": "count", "value": "8"},
+    {"id": "forecast", "value": 0.78},
+    {"id": "fallback", "value": null},
+    {"id": "classification", "value": "positive"}
+  ]
+}

@@ -30,7 +30,7 @@ Use `agentlab schedule experiment.sqlite` to inspect counts of pending trials th
 
 ## Manifest and output
 
-All manifests declare `schema_version: 2`, a name, an evaluator, a matrix, and samples. Each sample has a unique ID, nonempty values, and an expected output. Matrix entries are lists and expand as a Cartesian product. Axis names are sorted. Options and samples retain the order in the manifest.
+Experiment manifests declare `schema_version: 2`, a name, an evaluator, a matrix, and samples. Each sample has a unique ID, nonempty values, and an expected output. Matrix entries are lists and expand as a Cartesian product. Axis names are sorted. Options and samples retain the order in the manifest.
 
 | Evaluator | Accepted values | Parameter axes |
 | --- | --- | --- |
@@ -55,6 +55,23 @@ agentlab compare experiment.sqlite experiment.sqlite \
 The JSON report includes each plan's checksum, the shared dataset checksum, and counts for pending, failed, and completed trials. Only samples completed on both sides contribute to the paired pass rates and the candidate-minus-baseline delta. The paired rates are `null` if there are no completed pairs. `--details` lists samples whose pass status changed. The comparison checks both plans and the selected trials' checksums. `--recompute` also verifies their outcomes with the current evaluator.
 
 For programmatic use, call `agentlab.compare_experiments` with the two store paths and optional `baseline_config` and `candidate_config` dictionaries.
+
+## Score recorded predictions
+
+Evaluate predictions that a system has already recorded locally. The benchmark reads two JSON files and evaluates their contents without calling the recorded system.
+
+```sh
+agentlab benchmark describe examples/benchmark-dataset.json
+agentlab benchmark evaluate examples/benchmark-dataset.json examples/benchmark-predictions.json --details
+```
+
+A dataset declares `schema_version: 1`, a name, and a list of cases. Every case has a unique `id` and an `expected` answer. The optional `group` field defaults to `default`. Text answers use exact matching, with optional Unicode case folding. Numeric answers use an absolute tolerance that defaults to zero. Numeric matching uses the decimal rendering of parsed numbers.
+
+A prediction artifact declares `schema_version: 1`, the dataset's `dataset_id`, a `source` with its declared `name` and `version`, and records with an `id` and `value`. Use `null` to record an abstention and omit a case to record no prediction. Evaluation rejects a mismatched dataset hash or an unknown case ID. Reordering cases or prediction records leaves their SHA-256 identities unchanged.
+
+The report includes overall and per-group results. Coverage is the fraction of cases with a non-null answer. Overall accuracy divides passing answers by all cases. Answered accuracy uses only cases with a non-null answer, including wrong-type answers, and is `null` when nothing was answered. `--details` includes per-case statuses and answers. `--require-complete` rejects a run with missing cases or abstentions.
+
+In Python, load the files with `BenchmarkDataset.load` and `RecordedPredictions.load`, then pass the resulting objects to `evaluate_predictions`.
 
 ## Development
 
