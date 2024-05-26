@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Order review</title>
+    <script src="order.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Order review</h1>
+      <form>
+        <p><label>Quantity <input type="number" min="1" value="1" data-testid="quantity"></label></p>
+        <p>
+          <label>
+            Discount
+            <select data-testid="discount">
+              <option value="standard">Standard</option>
+              <option value="sale">Sale</option>
+            </select>
+          </label>
+        </p>
+        <p><label><input type="checkbox" data-testid="delivery"> Include delivery</label></p>
+        <p><label>Reference <input type="text" data-testid="reference"></label></p>
+        <p><label><input type="checkbox" data-testid="retention" checked> Retain the form</label></p>
+        <button type="button" data-testid="calculate">Calculate total</button>
+        <p>Total <output data-testid="total">12</output></p>
+      </form>
+      <p><a href="receipt.html" data-testid="receipt">Preview receipt</a></p>
+    </main>
+  </body>
+</html>

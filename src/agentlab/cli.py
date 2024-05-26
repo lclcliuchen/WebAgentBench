@@ -7,6 +7,7 @@ from pathlib import Path
 
 from . import __version__, compare_experiments
 from .benchmark import BenchmarkDataset, RecordedPredictions, evaluate_predictions
+from .browser import DEFAULT_TIMEOUT_MS, BrowserPlan, run_browser_benchmark
 from .model import Plan, json_text, load_json
 from .store import STATES, ExperimentStore
 
@@ -79,6 +80,12 @@ def _parser():
     evaluate.add_argument("predictions", type=Path)
     evaluate.add_argument("--details", action="store_true", help="include each case's status and answers")
     evaluate.add_argument("--require-complete", action="store_true", help="reject missing answers and abstentions")
+    browser = benchmark_commands.add_parser("browser", help="execute a plan against local Chromium fixtures")
+    browser.add_argument("dataset", type=Path)
+    browser.add_argument("plan", type=Path)
+    browser.add_argument("--fixture-root", type=Path, help="read fixture files relative to this directory")
+    browser.add_argument("--timeout-ms", type=_nonnegative, default=DEFAULT_TIMEOUT_MS, help="per-case timeout")
+    browser.add_argument("--trace", action="store_true", help="include plan identity and per-case outcomes")
     return parser
 
 
@@ -105,6 +112,10 @@ def main(argv=None):
             dataset = BenchmarkDataset.load(args.dataset)
             if args.benchmark_command == "describe":
                 output = dataset.describe()
+            elif args.benchmark_command == "browser":
+                plan = BrowserPlan.load(args.plan, fixture_root=args.fixture_root)
+                run = run_browser_benchmark(dataset, plan, timeout_ms=args.timeout_ms)
+                output = run.to_dict() if args.trace else run.predictions.to_dict()
             else:
                 output = evaluate_predictions(
                     dataset, RecordedPredictions.load(args.predictions),

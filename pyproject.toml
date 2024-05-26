@@ -5,12 +5,15 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "agentlab"
 version = "2.0.0"
-description = "Deterministic offline experiment plans, resumable trials and verified reports"
+description = "Local experiment plans, resumable trials, and offline browser benchmarks"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 dependencies = []
+
+[project.optional-dependencies]
+browser = ["playwright>=1.48,<2"]
 
 [project.scripts]
 agentlab = "agentlab.cli:main"

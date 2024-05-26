@@ -4,7 +4,7 @@ AgentLab v2 runs reproducible experiments against local sample data. A JSON mani
 
 ## Try it
 
-Use Python 3.11 or later. The runtime uses the standard library.
+Use Python 3.11 or later. Experiment planning and recorded-prediction scoring use the standard library.
 
 ```sh
 python -m pip install -e .
@@ -73,12 +73,50 @@ The report includes overall and per-group results. Coverage is the fraction of c
 
 In Python, load the files with `BenchmarkDataset.load` and `RecordedPredictions.load`, then pass the resulting objects to `evaluate_predictions`.
 
+## Run local browser benchmarks
+
+Use the browser extra to replay a fixed sequence of actions in fresh headless Chromium contexts. The checkout includes an order-review benchmark with a form, numeric calculation, input value, checkbox state, and navigation between local pages.
+
+```sh
+python -m pip install -e '.[browser]'
+python -m playwright install --only-shell chromium
+agentlab benchmark browser examples/browser/dataset.json examples/browser/plan.json > predictions.json
+agentlab benchmark evaluate examples/browser/dataset.json predictions.json --details --require-complete
+```
+
+The browser install selects Playwright's Chromium headless shell. CI and Linux environments can add `--with-deps` to install system packages as well. [Playwright browser setup](https://playwright.dev/python/docs/browsers#chromium-headless-shell)
+
+### Define a browser plan
+
+A browser plan has `schema_version: 1` and the `dataset_id` from `agentlab benchmark describe`. Its `fixtures` list gives each file's relative `path` and lowercase `sha256` digest. Use the plan directory or pass `--fixture-root` to specify another local directory. Include each HTML page and its linked JavaScript, stylesheet, and image files. AgentLab verifies the bytes at load time and serves those snapshots from memory in an offline browser context. Use HTML and scripts you control. See the [example plan](examples/browser/plan.json).
+
+Each task binds a dataset case `id` to a starting `page`, an ordered list of `actions`, and a final `observation`. The plan can select a subset of dataset cases. The scorer counts other cases as missing. Both actions and observations target elements by their `data-testid` attribute.
+
+| Action `type` | Behavior |
+| --- | --- |
+| `click` | Activate a unique target, including a link to a listed HTML page |
+| `fill` | Set an input to the provided string `value` |
+| `select` | Choose the option whose value matches the provided string `value` |
+| `check`, `uncheck` | Set a checkbox state. `check` also selects a radio option. |
+
+| Observation `type` | Recorded answer |
+| --- | --- |
+| `text` | A visible element's rendered text |
+| `value` | An input, select, or textarea's value |
+| `number` | A finite JSON number parsed from rendered text |
+| `checked` | The integer 1 when checked and 0 when unchecked |
+
+Fixtures accept exact GET requests for listed local paths and the expected resource type. The context blocks service workers, WebSockets, and requests for other resources, and disables downloads. The browser starts with a fresh context for every case. Timed-out actions and invalid observations become abstentions, preserving the other results. A case can run up to 32 actions and has a 10-second default deadline, configurable through `--timeout-ms`.
+
+Pass `--trace` to get a JSON record with the plan digest, Chromium version, per-case observed values, number of completed actions, and any failed stages. Use the trace's `predictions` field for scoring. The plan digest reflects changes to fixture bytes and action order. In Python, call `run_browser_benchmark(dataset, BrowserPlan.load(path))` and pass the returned `predictions` to `evaluate_predictions`.
+
 ## Development
 
 ```sh
 PYTHONPATH=src python -m unittest discover -s tests -v
+AGENTLAB_TEST_BROWSER=1 PYTHONPATH=src python -m unittest discover -s tests -p 'test_browser.py' -v
 ```
 
-v2 uses a new Python API, CLI, and result format. Its built-in evaluators consume local JSON samples. The earlier implementation, notebooks, workflows, and browser study tools are preserved in the pre-v2 Git archive.
+v2 uses a new Python API, CLI, and result format. Its built-in evaluators consume local JSON samples and browser fixtures. The earlier implementation, notebooks, workflows, and BrowserGym integrations are preserved in the pre-v2 Git archive.
 
 AgentLab was developed by [ServiceNow Research and contributors](https://github.com/ServiceNow/AgentLab). This checkout uses the [Apache-2.0 license](LICENSE).

@@ -1,0 +1,505 @@
+"""Play fixed action plans against content-addressed local browser fixtures."""
+
+import math
+import re
+from dataclasses import dataclass, field
+from hashlib import sha256
+from pathlib import Path, PurePosixPath
+from time import monotonic
+
+from .benchmark import Answer, BenchmarkDataset, RecordedPredictions, _answer
+from .model import _fields, _label, fingerprint, load_json
+
+BROWSER_SCHEMA_VERSION = 1
+DEFAULT_TIMEOUT_MS = 10_000
+_MAX_ACTIONS = 32
+_MAX_CASES = 256
+_MAX_FILES = 128
+_MAX_FILE_BYTES = 2 << 20
+_MAX_TOTAL_BYTES = 16 << 20
+_MAX_TEXT = 4096
+_ORIGIN = "https://agentlab-fixtures.invalid"
+_PATH = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)*[A-Za-z0-9][A-Za-z0-9_.-]*")
+_TEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+_ACTIONS = {"click", "fill", "select", "check", "uncheck"}
+_ACTION_VALUES = {"fill", "select"}
+_OBSERVATIONS = {"text", "value", "number", "checked"}
+_RESOURCES = {
+    ".html": ("text/html; charset=utf-8", "document"),
+    ".htm": ("text/html; charset=utf-8", "document"),
+    ".css": ("text/css; charset=utf-8", "stylesheet"),
+    ".js": ("text/javascript; charset=utf-8", "script"),
+    ".png": ("image/png", "image"),
+    ".svg": ("image/svg+xml", "image"),
+    ".jpg": ("image/jpeg", "image"),
+    ".jpeg": ("image/jpeg", "image"),
+    ".webp": ("image/webp", "image"),
+}
+_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'; "
+        "sandbox allow-scripts allow-same-origin allow-forms"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+def _bounded_read(path: Path, limit: int) -> bytes:
+    with path.open("rb") as handle:
+        payload = handle.read(limit + 1)
+    if len(payload) > limit:
+        raise ValueError(f"{path.name} exceeds the {limit}-byte limit")
+    return payload
+
+
+def _digest(value, field_name):
+    if not isinstance(value, str) or not _DIGEST.fullmatch(value):
+        raise ValueError(f"{field_name} must be a lowercase SHA-256 digest")
+    return value
+
+
+def _fixture_path(value):
+    if not isinstance(value, str) or len(value) > 256 or not _PATH.fullmatch(value):
+        raise ValueError(
+            "Fixture path must be a relative path with plain filename segments"
+        )
+    if PurePosixPath(value).suffix.lower() not in _RESOURCES:
+        raise ValueError(f"Unsupported fixture file type {value!r}")
+    return value
+
+
+def _target(value):
+    if not isinstance(value, str) or not _TEST_ID.fullmatch(value):
+        raise ValueError("Target must be a plain data-testid of up to 128 characters")
+    return value
+
+
+@dataclass(frozen=True)
+class _Fixture:
+    path: str
+    digest: str
+    body: bytes = field(repr=False)
+
+    @property
+    def resource(self):
+        return _RESOURCES[PurePosixPath(self.path).suffix.lower()]
+
+    @classmethod
+    def load(cls, root, data):
+        _fields(data, {"path", "sha256"}, "Browser fixture")
+        path = _fixture_path(data["path"])
+        digest = _digest(data["sha256"], f"Digest of fixture {path!r}")
+        source = (root / path).resolve(strict=True)
+        if not source.is_relative_to(root) or not source.is_file():
+            raise ValueError(
+                f"Fixture must be a regular file inside the fixture directory: {path!r}"
+            )
+        body = _bounded_read(source, _MAX_FILE_BYTES)
+        if sha256(body).hexdigest() != digest:
+            raise ValueError(f"Fixture checksum mismatch: {path!r}")
+        return cls(path, digest, body)
+
+    def to_dict(self):
+        return {"path": self.path, "sha256": self.digest}
+
+
+@dataclass(frozen=True)
+class _Action:
+    kind: str
+    target: str
+    value: str | None = None
+
+    @classmethod
+    def from_dict(cls, data):
+        kind = data.get("type") if isinstance(data, dict) else None
+        if not isinstance(kind, str) or kind not in _ACTIONS:
+            raise ValueError(
+                "Browser action must be click, fill, select, check or uncheck"
+            )
+        expected = {"type", "target"}
+        value = None
+        if kind in _ACTION_VALUES:
+            expected.add("value")
+        _fields(data, expected, "Browser action")
+        if "value" in expected:
+            value = data["value"]
+            if not isinstance(value, str) or len(value) > _MAX_TEXT:
+                raise ValueError(
+                    f"Browser action value must be a string of up to {_MAX_TEXT} characters"
+                )
+        return cls(kind, _target(data["target"]), value)
+
+    def to_dict(self):
+        result = {"type": self.kind, "target": self.target}
+        if self.value is not None:
+            result["value"] = self.value
+        return result
+
+
+@dataclass(frozen=True)
+class _Observation:
+    kind: str
+    target: str
+
+    @classmethod
+    def from_dict(cls, data):
+        _fields(data, {"type", "target"}, "Browser observation")
+        kind = data["type"]
+        if not isinstance(kind, str) or kind not in _OBSERVATIONS:
+            raise ValueError(
+                "Browser observation must be text, value, number or checked"
+            )
+        return cls(kind, _target(data["target"]))
+
+    def to_dict(self):
+        return {"type": self.kind, "target": self.target}
+
+
+@dataclass(frozen=True)
+class _Task:
+    case_id: str
+    page: str
+    actions: tuple[_Action, ...]
+    observation: _Observation
+
+    @classmethod
+    def from_dict(cls, data):
+        _fields(data, {"id", "page", "actions", "observation"}, "Browser task")
+        case_id = _label(data["id"], "Browser task ID")
+        actions = data["actions"]
+        if len(case_id) > 256:
+            raise ValueError("Browser task ID exceeds 256 characters")
+        if not isinstance(actions, list) or len(actions) > _MAX_ACTIONS:
+            raise ValueError(
+                f"Browser task actions must be a list of up to {_MAX_ACTIONS} actions"
+            )
+        return cls(
+            case_id,
+            _fixture_path(data["page"]),
+            tuple(map(_Action.from_dict, actions)),
+            _Observation.from_dict(data["observation"]),
+        )
+
+    def to_dict(self):
+        return {
+            "id": self.case_id,
+            "page": self.page,
+            "actions": [action.to_dict() for action in self.actions],
+            "observation": self.observation.to_dict(),
+        }
+
+
+@dataclass(frozen=True)
+class BrowserPlan:
+    """A validated browser plan with an immutable snapshot of its fixture files."""
+
+    dataset_id: str
+    fixtures: tuple[_Fixture, ...]
+    tasks: tuple[_Task, ...]
+
+    @classmethod
+    def load(cls, path: Path, *, fixture_root: Path | None = None):
+        path = Path(path)
+        root = (path.parent if fixture_root is None else Path(fixture_root)).resolve(
+            strict=True
+        )
+        if not root.is_dir():
+            raise ValueError("Fixture root must be a directory")
+        data = load_json(_bounded_read(path, _MAX_FILE_BYTES).decode("utf-8"))
+        _fields(
+            data, {"schema_version", "dataset_id", "fixtures", "tasks"}, "Browser plan"
+        )
+        if (
+            type(data["schema_version"]) is not int
+            or data["schema_version"] != BROWSER_SCHEMA_VERSION
+        ):
+            raise ValueError(
+                f"Browser plan schema_version must be {BROWSER_SCHEMA_VERSION}"
+            )
+        dataset_id = _digest(data["dataset_id"], "Browser plan dataset_id")
+        if (
+            not isinstance(data["fixtures"], list)
+            or not 1 <= len(data["fixtures"]) <= _MAX_FILES
+        ):
+            raise ValueError(f"Browser plan requires 1 to {_MAX_FILES} fixture files")
+        if (
+            not isinstance(data["tasks"], list)
+            or not 1 <= len(data["tasks"]) <= _MAX_CASES
+        ):
+            raise ValueError(f"Browser plan requires 1 to {_MAX_CASES} tasks")
+
+        fixtures = {}
+        total_bytes = 0
+        for item in data["fixtures"]:
+            fixture = _Fixture.load(root, item)
+            if fixture.path in fixtures:
+                raise ValueError(f"Duplicate fixture path {fixture.path!r}")
+            total_bytes += len(fixture.body)
+            if total_bytes > _MAX_TOTAL_BYTES:
+                raise ValueError(
+                    f"Plan fixtures exceed the {_MAX_TOTAL_BYTES}-byte limit"
+                )
+            fixtures[fixture.path] = fixture
+        documents = {
+            path
+            for path, fixture in fixtures.items()
+            if fixture.resource[1] == "document"
+        }
+        tasks = {}
+        for item in data["tasks"]:
+            task = _Task.from_dict(item)
+            if task.case_id in tasks:
+                raise ValueError(f"Duplicate browser task ID {task.case_id!r}")
+            if task.page not in documents:
+                raise ValueError(
+                    f"Browser task page must reference a declared HTML fixture: {task.page!r}"
+                )
+            tasks[task.case_id] = task
+        return cls(
+            dataset_id,
+            tuple(fixtures[path] for path in sorted(fixtures)),
+            tuple(tasks[key] for key in sorted(tasks)),
+        )
+
+    def to_dict(self):
+        return {
+            "schema_version": BROWSER_SCHEMA_VERSION,
+            "dataset_id": self.dataset_id,
+            "fixtures": [fixture.to_dict() for fixture in self.fixtures],
+            "tasks": [task.to_dict() for task in self.tasks],
+        }
+
+    @property
+    def id(self):
+        return fingerprint(self.to_dict())
+
+    def require_dataset(self, dataset: BenchmarkDataset) -> None:
+        dataset_id = dataset.id
+        if self.dataset_id != dataset_id:
+            raise ValueError(
+                f"Browser plan dataset_id does not match benchmark dataset {dataset_id}"
+            )
+        unknown = {task.case_id for task in self.tasks} - {
+            case.id for case in dataset.cases
+        }
+        if unknown:
+            raise ValueError(f"Browser task refers to unknown case {min(unknown)!r}")
+
+
+@dataclass(frozen=True)
+class BrowserOutcome:
+    """One observed value or an abstention with the stage and reason for failure."""
+
+    case_id: str
+    value: Answer | None
+    completed_actions: int
+    page: str
+    error: str | None = None
+    stage: str | None = None
+
+    def to_dict(self):
+        result = {
+            "id": self.case_id,
+            "page": self.page,
+            "completed_actions": self.completed_actions,
+            "value": self.value,
+            "status": "abstained" if self.error else "recorded",
+        }
+        if self.error:
+            result.update(error=self.error, stage=self.stage)
+        return result
+
+
+@dataclass(frozen=True)
+class BrowserRun:
+    """A set of browser outcomes that can be scored with the standard benchmark."""
+
+    dataset_id: str
+    plan_id: str
+    browser_version: str
+    timeout_ms: int
+    outcomes: tuple[BrowserOutcome, ...]
+
+    @property
+    def predictions(self):
+        return RecordedPredictions(
+            self.dataset_id,
+            "agentlab-browser-chromium",
+            self.browser_version,
+            tuple((row.case_id, row.value) for row in self.outcomes),
+        )
+
+    def to_dict(self):
+        predictions = self.predictions
+        report = {
+            "schema_version": BROWSER_SCHEMA_VERSION,
+            "plan_id": self.plan_id,
+            "browser": {"engine": "chromium", "version": self.browser_version},
+            "timeout_ms": self.timeout_ms,
+            "prediction_id": predictions.id,
+            "predictions": predictions.to_dict(),
+            "outcomes": [outcome.to_dict() for outcome in self.outcomes],
+        }
+        return {**report, "run_id": fingerprint(report)}
+
+
+class _TaskError(ValueError):
+    pass
+
+
+def _local_routes(context, fixtures):
+    def serve(route):
+        request = route.request
+        fixture = fixtures.get(request.url)
+        if (
+            fixture is None
+            or request.method != "GET"
+            or request.resource_type != fixture.resource[1]
+        ):
+            route.abort()
+        else:
+            route.fulfill(
+                status=200,
+                headers=_HEADERS,
+                content_type=fixture.resource[0],
+                body=fixture.body,
+            )
+
+    context.route("**/*", serve)
+    context.route_web_socket("**/*", lambda route: route.close())
+
+
+def _remaining(deadline):
+    time_ms = math.ceil(1000 * (deadline - monotonic()))
+    if time_ms <= 0:
+        raise _TaskError("timeout")
+    return time_ms
+
+
+def _current_page(page, fixtures):
+    fixture = fixtures.get(page.url.partition("#")[0])
+    if fixture is None or fixture.resource[1] != "document":
+        raise _TaskError("outside_fixture")
+    return fixture.path
+
+
+def _act(page, action, deadline):
+    locator = page.get_by_test_id(action.target)
+    timeout = _remaining(deadline)
+    if action.kind == "fill":
+        locator.fill(action.value, timeout=timeout)
+    elif action.kind == "select":
+        locator.select_option(value=action.value, timeout=timeout)
+    else:
+        commands = {
+            "click": locator.click,
+            "check": locator.check,
+            "uncheck": locator.uncheck,
+        }
+        commands[action.kind](timeout=timeout)
+
+
+def _observe(page, observation, deadline):
+    locator = page.get_by_test_id(observation.target)
+    locator.wait_for(state="visible", timeout=_remaining(deadline))
+    timeout = _remaining(deadline)
+    if observation.kind == "checked":
+        return int(locator.is_checked(timeout=timeout))
+    if observation.kind == "value":
+        value = locator.input_value(timeout=timeout)
+    else:
+        value = locator.inner_text(timeout=timeout)
+    if len(value) > _MAX_TEXT:
+        raise _TaskError("observation_too_long")
+    if observation.kind == "number":
+        try:
+            number = load_json(value.strip())
+            if type(number) not in (int, float):
+                raise ValueError()
+            return _answer(number, "Browser observation")
+        except ValueError as error:
+            raise _TaskError("invalid_number") from error
+    return value
+
+
+def _run_task(context, task, fixtures, timeout_ms, browser_error, timeout_error):
+    page = context.new_page()
+    deadline = monotonic() + timeout_ms / 1000
+    stage, current, completed = "navigation", task.page, 0
+    try:
+        page.goto(
+            f"{_ORIGIN}/{task.page}", wait_until="load", timeout=_remaining(deadline)
+        )
+        current = _current_page(page, fixtures)
+        stage = "action"
+        for action in task.actions:
+            _act(page, action, deadline)
+            current = _current_page(page, fixtures)
+            completed += 1
+        stage = "observation"
+        value = _observe(page, task.observation, deadline)
+        current = _current_page(page, fixtures)
+        return BrowserOutcome(task.case_id, value, completed, current)
+    except _TaskError as error:
+        reason = str(error)
+    except timeout_error:
+        reason = "timeout"
+    except browser_error:
+        reason = "browser_error"
+    return BrowserOutcome(task.case_id, None, completed, current, reason, stage)
+
+
+def run_browser_benchmark(
+    dataset: BenchmarkDataset, plan: BrowserPlan, *, timeout_ms=DEFAULT_TIMEOUT_MS
+) -> BrowserRun:
+    """Execute a dataset-bound plan in isolated headless Chromium contexts."""
+    plan.require_dataset(dataset)
+    if type(timeout_ms) is not int or not 1 <= timeout_ms <= 60_000:
+        raise ValueError(
+            "Browser timeout must be between 1 and 60000 milliseconds per case"
+        )
+    try:
+        from playwright.sync_api import Error, TimeoutError, sync_playwright
+    except ImportError as error:
+        raise ValueError(
+            "Install the AgentLab browser extra to run browser benchmarks"
+        ) from error
+    fixtures = {f"{_ORIGIN}/{fixture.path}": fixture for fixture in plan.fixtures}
+    outcomes = []
+    with sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch(headless=True, timeout=30_000)
+        except Error as error:
+            raise ValueError(
+                "Unable to launch Chromium. Install it with python -m playwright install --only-shell chromium."
+            ) from error
+        try:
+            version = browser.version
+            for task in plan.tasks:
+                context = browser.new_context(
+                    accept_downloads=False,
+                    offline=True,
+                    service_workers="block",
+                    viewport={"width": 1280, "height": 720},
+                    locale="en-US",
+                    timezone_id="UTC",
+                )
+                try:
+                    _local_routes(context, fixtures)
+                    outcomes.append(
+                        _run_task(
+                            context, task, fixtures, timeout_ms, Error, TimeoutError
+                        )
+                    )
+                finally:
+                    context.close()
+        except Error as error:
+            raise ValueError(
+                "Chromium stopped before the browser benchmark could finish"
+            ) from error
+        finally:
+            browser.close()
+    return BrowserRun(plan.dataset_id, plan.id, version, timeout_ms, tuple(outcomes))

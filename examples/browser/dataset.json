@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "name": "order-review",
+  "cases": [
+    {"id": "calculated-total", "group": "form", "expected": 38},
+    {"id": "document-navigation", "group": "navigation", "expected": "Receipt preview"},
+    {"id": "reference-field-value", "group": "form", "expected": "REF-001"},
+    {"id": "retention-setting", "group": "form", "expected": 0}
+  ]
+}
