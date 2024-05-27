@@ -2,6 +2,7 @@
 
 import math
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
@@ -55,6 +56,15 @@ def _bounded_read(path: Path, limit: int) -> bytes:
     return payload
 
 
+def _read_local_fixture(root: Path, path: str) -> bytes:
+    source = (root / path).resolve(strict=True)
+    if not source.is_relative_to(root) or not source.is_file():
+        raise ValueError(
+            f"Fixture must be a regular file inside the fixture directory: {path!r}"
+        )
+    return _bounded_read(source, _MAX_FILE_BYTES)
+
+
 def _digest(value, field_name):
     if not isinstance(value, str) or not _DIGEST.fullmatch(value):
         raise ValueError(f"{field_name} must be a lowercase SHA-256 digest")
@@ -88,16 +98,15 @@ class _Fixture:
         return _RESOURCES[PurePosixPath(self.path).suffix.lower()]
 
     @classmethod
-    def load(cls, root, data):
+    def load(cls, data, read_fixture):
         _fields(data, {"path", "sha256"}, "Browser fixture")
         path = _fixture_path(data["path"])
         digest = _digest(data["sha256"], f"Digest of fixture {path!r}")
-        source = (root / path).resolve(strict=True)
-        if not source.is_relative_to(root) or not source.is_file():
+        body = read_fixture(path)
+        if not isinstance(body, bytes) or len(body) > _MAX_FILE_BYTES:
             raise ValueError(
-                f"Fixture must be a regular file inside the fixture directory: {path!r}"
+                f"Fixture exceeds the {_MAX_FILE_BYTES}-byte limit: {path!r}"
             )
-        body = _bounded_read(source, _MAX_FILE_BYTES)
         if sha256(body).hexdigest() != digest:
             raise ValueError(f"Fixture checksum mismatch: {path!r}")
         return cls(path, digest, body)
@@ -209,6 +218,12 @@ class BrowserPlan:
         if not root.is_dir():
             raise ValueError("Fixture root must be a directory")
         data = load_json(_bounded_read(path, _MAX_FILE_BYTES).decode("utf-8"))
+        return cls._from_manifest(
+            data, lambda filename: _read_local_fixture(root, filename)
+        )
+
+    @classmethod
+    def _from_manifest(cls, data, read_fixture):
         _fields(
             data, {"schema_version", "dataset_id", "fixtures", "tasks"}, "Browser plan"
         )
@@ -234,7 +249,7 @@ class BrowserPlan:
         fixtures = {}
         total_bytes = 0
         for item in data["fixtures"]:
-            fixture = _Fixture.load(root, item)
+            fixture = _Fixture.load(item, read_fixture)
             if fixture.path in fixtures:
                 raise ValueError(f"Duplicate fixture path {fixture.path!r}")
             total_bytes += len(fixture.body)
@@ -299,6 +314,48 @@ class BrowserOutcome:
     page: str
     error: str | None = None
     stage: str | None = None
+
+    @classmethod
+    def _from_dict(cls, data):
+        base = {"id", "page", "completed_actions", "value", "status"}
+        status = data.get("status") if isinstance(data, dict) else None
+        if status == "recorded":
+            _fields(data, base, "Recorded browser outcome")
+            value = _answer(data["value"], "Observed browser value")
+            error = stage = None
+        elif status == "abstained":
+            _fields(data, base | {"error", "stage"}, "Abstained browser outcome")
+            error, stage = data["error"], data["stage"]
+            if (
+                data["value"] is not None
+                or stage not in ("navigation", "action", "observation")
+                or error
+                not in (
+                    "timeout",
+                    "browser_error",
+                    "outside_fixture",
+                    "observation_too_long",
+                    "invalid_number",
+                )
+            ):
+                raise ValueError("Invalid abstained browser outcome")
+            value = None
+        else:
+            raise ValueError("Invalid browser outcome status")
+        completed_actions = data["completed_actions"]
+        if (
+            type(completed_actions) is not int
+            or not 0 <= completed_actions <= _MAX_ACTIONS
+        ):
+            raise ValueError("Invalid completed browser action count")
+        return cls(
+            _label(data["id"], "Browser outcome case ID"),
+            value,
+            completed_actions,
+            _fixture_path(data["page"]),
+            error,
+            stage,
+        )
 
     def to_dict(self):
         result = {
@@ -452,15 +509,15 @@ def _run_task(context, task, fixtures, timeout_ms, browser_error, timeout_error)
     return BrowserOutcome(task.case_id, None, completed, current, reason, stage)
 
 
-def run_browser_benchmark(
-    dataset: BenchmarkDataset, plan: BrowserPlan, *, timeout_ms=DEFAULT_TIMEOUT_MS
-) -> BrowserRun:
-    """Execute a dataset-bound plan in isolated headless Chromium contexts."""
-    plan.require_dataset(dataset)
+def _validate_timeout(timeout_ms):
     if type(timeout_ms) is not int or not 1 <= timeout_ms <= 60_000:
         raise ValueError(
             "Browser timeout must be between 1 and 60000 milliseconds per case"
         )
+
+
+@contextmanager
+def _open_chromium(plan):
     try:
         from playwright.sync_api import Error, TimeoutError, sync_playwright
     except ImportError as error:
@@ -468,7 +525,6 @@ def run_browser_benchmark(
             "Install the AgentLab browser extra to run browser benchmarks"
         ) from error
     fixtures = {f"{_ORIGIN}/{fixture.path}": fixture for fixture in plan.fixtures}
-    outcomes = []
     with sync_playwright() as playwright:
         try:
             browser = playwright.chromium.launch(headless=True, timeout=30_000)
@@ -476,9 +532,9 @@ def run_browser_benchmark(
             raise ValueError(
                 "Unable to launch Chromium. Install it with python -m playwright install --only-shell chromium."
             ) from error
-        try:
-            version = browser.version
-            for task in plan.tasks:
+
+        def execute(task, timeout_ms):
+            try:
                 context = browser.new_context(
                     accept_downloads=False,
                     offline=True,
@@ -489,17 +545,31 @@ def run_browser_benchmark(
                 )
                 try:
                     _local_routes(context, fixtures)
-                    outcomes.append(
-                        _run_task(
-                            context, task, fixtures, timeout_ms, Error, TimeoutError
-                        )
+                    outcome = _run_task(
+                        context, task, fixtures, timeout_ms, Error, TimeoutError
                     )
                 finally:
                     context.close()
-        except Error as error:
-            raise ValueError(
-                "Chromium stopped before the browser benchmark could finish"
-            ) from error
+            except Error as error:
+                raise ValueError(
+                    "Chromium stopped before the browser benchmark could finish"
+                ) from error
+            if not browser.is_connected():
+                raise ValueError("Chromium disconnected during the browser case")
+            return outcome
+
+        try:
+            yield browser.version, execute
         finally:
             browser.close()
-    return BrowserRun(plan.dataset_id, plan.id, version, timeout_ms, tuple(outcomes))
+
+
+def run_browser_benchmark(
+    dataset: BenchmarkDataset, plan: BrowserPlan, *, timeout_ms=DEFAULT_TIMEOUT_MS
+) -> BrowserRun:
+    """Execute a dataset-bound plan in isolated headless Chromium contexts."""
+    plan.require_dataset(dataset)
+    _validate_timeout(timeout_ms)
+    with _open_chromium(plan) as (version, execute):
+        outcomes = tuple(execute(task, timeout_ms) for task in plan.tasks)
+    return BrowserRun(plan.dataset_id, plan.id, version, timeout_ms, outcomes)

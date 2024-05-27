@@ -62,7 +62,7 @@ def _outcome_hash(trial_id, state, attempts, outcome):
     return fingerprint({"trial": trial_id, "state": state, "attempts": attempts, "outcome": outcome})
 
 
-class ExperimentStore:
+class _LeasedStore:
     def __init__(self, path: Path, *, readonly=False, create=False):
         if create and readonly:
             raise ValueError("Cannot create a read-only store")
@@ -93,6 +93,28 @@ class ExperimentStore:
         version = self.connection.execute("PRAGMA user_version").fetchone()[0]
         return app_id, version
 
+    def _lease_position(self, position, expires_at_ms):
+        token = uuid4().hex
+        self.connection.execute(
+            "INSERT INTO worker_leases (position, token, expires_at_ms) VALUES (?, ?, ?) "
+            "ON CONFLICT (position) DO UPDATE SET token = excluded.token, "
+            "expires_at_ms = excluded.expires_at_ms",
+            (position, token, expires_at_ms),
+        )
+        return token
+
+    def _delete_claim(self, position, token):
+        return self.connection.execute(
+            "DELETE FROM worker_leases WHERE position = ? AND token = ?",
+            (position, token),
+        ).rowcount == 1
+
+    def _release_claim(self, position, token):
+        with suppress(sqlite3.Error), self._transaction(write=True):
+            self._delete_claim(position, token)
+
+
+class ExperimentStore(_LeasedStore):
     def initialize(self, plan: Plan) -> bool:
         """Create the plan and all pending trials in a single transaction."""
         with self._transaction(write=True):
@@ -170,8 +192,7 @@ class ExperimentStore:
                 state, outcome, passed = _evaluate(plan, trial)
                 committed = self._commit_claim(trial, token, attempts, state, outcome, passed)
             except BaseException:
-                with suppress(sqlite3.Error), self._transaction(write=True):
-                    self._delete_claim(trial.position, token)
+                self._release_claim(trial.position, token)
                 raise
             if committed:
                 counts["processed"] += 1
@@ -191,20 +212,8 @@ class ExperimentStore:
                 return None
             trial = plan.trial_at(row["position"])
             self._validate_trial(row, trial)
-            token = uuid4().hex
-            self.connection.execute(
-                "INSERT INTO worker_leases (position, token, expires_at_ms) VALUES (?, ?, ?) "
-                "ON CONFLICT (position) DO UPDATE SET token = excluded.token, "
-                "expires_at_ms = excluded.expires_at_ms",
-                (trial.position, token, now + lease_seconds * 1000),
-            )
+            token = self._lease_position(trial.position, now + lease_seconds * 1000)
         return trial, token, row["attempts"] + 1
-
-    def _delete_claim(self, position, token):
-        return self.connection.execute(
-            "DELETE FROM worker_leases WHERE position = ? AND token = ?",
-            (position, token),
-        ).rowcount == 1
 
     def _commit_claim(self, trial, token, attempts, state, outcome, passed):
         with self._transaction(write=True):

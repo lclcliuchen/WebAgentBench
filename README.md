@@ -110,11 +110,33 @@ Fixtures accept exact GET requests for listed local paths and the expected resou
 
 Pass `--trace` to get a JSON record with the plan digest, Chromium version, per-case observed values, number of completed actions, and any failed stages. Use the trace's `predictions` field for scoring. The plan digest reflects changes to fixture bytes and action order. In Python, call `run_browser_benchmark(dataset, BrowserPlan.load(path))` and pass the returned `predictions` to `evaluate_predictions`.
 
+### Resume or shard a browser run
+
+Initialize a SQLite browser store to save the dataset, manifest, timeout, and exact fixture contents together. A worker can run from that store after the original files move.
+
+```sh
+agentlab benchmark browser-init examples/browser/dataset.json examples/browser/plan.json browser.sqlite
+agentlab benchmark browser-work browser.sqlite --limit 1
+agentlab benchmark browser-status browser.sqlite
+agentlab benchmark browser-work browser.sqlite
+agentlab benchmark browser-verify browser.sqlite
+agentlab benchmark browser-export browser.sqlite > predictions.json
+agentlab benchmark browser-score browser.sqlite --details --require-complete
+```
+
+Run `browser-work` from two terminals on the same machine to share work. Each process starts one headless browser and uses a fresh context for each case. The first worker binds the store to its Chromium version. Other workers use the same version. Each worker holds a brief SQLite write transaction for its claim and result, and runs the browser between those transactions. [SQLite transactions](https://sqlite.org/lang_transaction.html)
+
+Workers can share the whole queue or claim disjoint shards. For two fixed shards, start one worker with `--shard 0/2` and the other with `--shard 1/2`. Each case belongs to the shard whose index equals its zero-based position modulo the shard count. Positions use sorted case IDs, so reordering a manifest preserves assignment. Export combines committed results from all shards in the same canonical order as a serial run.
+
+A worker stops when its shard has no claimable work or when it reaches `--limit`. A graceful interruption releases the current claim. If a worker exits abruptly, another worker can reclaim its task after the lease expires. The default lease is 90 seconds and `--lease-seconds` changes it. Once a task has been reclaimed, any result from the older claim is discarded. Use `browser-work --retry-failed` to requeue saved failures in the selected shard. Retry attempts retain their original counts.
+
+`browser-verify` checks the SQLite file, snapshot, task identities, and outcome hashes. Export and scoring verify the saved results and ordinarily require all planned cases to finish. Pass `--allow-partial` to include the results currently committed. Pending cases are missing and failed cases are abstentions when scored. `browser-export --trace` writes the same trace schema as a direct browser run.
+
 ## Development
 
 ```sh
 PYTHONPATH=src python -m unittest discover -s tests -v
-AGENTLAB_TEST_BROWSER=1 PYTHONPATH=src python -m unittest discover -s tests -p 'test_browser.py' -v
+AGENTLAB_TEST_BROWSER=1 PYTHONPATH=src python -m unittest discover -s tests -p 'test_browser*.py' -v
 ```
 
 v2 uses a new Python API, CLI, and result format. Its built-in evaluators consume local JSON samples and browser fixtures. The earlier implementation, notebooks, workflows, and BrowserGym integrations are preserved in the pre-v2 Git archive.
