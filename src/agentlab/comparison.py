@@ -22,30 +22,58 @@ def _summary(plan, configuration, outcomes):
 
 
 def compare_experiments(
-    baseline, candidate, *, baseline_config=None, candidate_config=None,
-    details=False, recompute=False,
+    baseline,
+    candidate,
+    *,
+    baseline_config=None,
+    candidate_config=None,
+    details=False,
+    recompute=False,
 ):
     """Compare two configurations after validating their plans and selected trials.
 
     Each store is opened read-only and read in a consistent transaction. When
     both paths refer to the same store, the two configurations share a snapshot.
+
+    Args:
+        baseline: Path to the baseline experiment database.
+        candidate: Path to the candidate experiment database.
+        baseline_config: Configuration selector for the baseline store.
+        candidate_config: Configuration selector for the candidate store.
+        details: Include individual samples whose pass status changes.
+        recompute: Recompute completed results when checking the saved trials.
+
+    Returns:
+        Dataset identity, cohort summaries, and paired pass-rate results.
+
+    Raises:
+        ValueError: The evaluators or sample definitions differ between plans.
     """
     baseline, candidate = Path(baseline), Path(candidate)
     with ExperimentStore(baseline, readonly=True) as before_store, before_store._transaction():
         before_plan = before_store.load_plan()
         before_config, before = before_store._read_cohort(
-            before_plan, baseline_config, recompute=recompute,
+            before_plan,
+            baseline_config,
+            recompute=recompute,
         )
         if baseline.samefile(candidate):
             after_plan = before_plan
             after_config, after = before_store._read_cohort(
-                after_plan, candidate_config, recompute=recompute,
+                after_plan,
+                candidate_config,
+                recompute=recompute,
             )
         else:
-            with ExperimentStore(candidate, readonly=True) as after_store, after_store._transaction():
+            with (
+                ExperimentStore(candidate, readonly=True) as after_store,
+                after_store._transaction(),
+            ):
                 after_plan = after_store.load_plan()
                 after_config, after = after_store._read_cohort(
-                    after_plan, candidate_config, recompute=recompute,
+                    after_plan,
+                    candidate_config,
+                    recompute=recompute,
                 )
 
     if before_plan.evaluator != after_plan.evaluator:
@@ -53,7 +81,9 @@ def compare_experiments(
     before_samples = {sample.id: sample.to_dict() for sample in before_plan.samples}
     after_samples = {sample.id: sample.to_dict() for sample in after_plan.samples}
     if before_samples != after_samples:
-        raise ValueError("The baseline and candidate must contain the same sample IDs and definitions")
+        raise ValueError(
+            "The baseline and candidate must contain the same sample IDs and definitions"
+        )
 
     counts = dict.fromkeys(("improved", "regressed", "both_passed", "both_incorrect"), 0)
     changes = []
@@ -69,12 +99,14 @@ def compare_experiments(
         direction = "improved" if after_passed else "regressed"
         counts[direction] += 1
         if details:
-            changes.append({
-                "sample_id": sample_id,
-                "direction": direction,
-                "baseline_observed": before_result["observed"],
-                "candidate_observed": after_result["observed"],
-            })
+            changes.append(
+                {
+                    "sample_id": sample_id,
+                    "direction": direction,
+                    "baseline_observed": before_result["observed"],
+                    "candidate_observed": after_result["observed"],
+                }
+            )
 
     completed = sum(counts.values())
     paired = {
@@ -86,11 +118,13 @@ def compare_experiments(
         "pass_rate_delta": None,
     }
     if completed:
-        paired.update({
-            "baseline_pass_rate": (counts["both_passed"] + counts["regressed"]) / completed,
-            "candidate_pass_rate": (counts["both_passed"] + counts["improved"]) / completed,
-            "pass_rate_delta": (counts["improved"] - counts["regressed"]) / completed,
-        })
+        paired.update(
+            {
+                "baseline_pass_rate": (counts["both_passed"] + counts["regressed"]) / completed,
+                "candidate_pass_rate": (counts["both_passed"] + counts["improved"]) / completed,
+                "pass_rate_delta": (counts["improved"] - counts["regressed"]) / completed,
+            }
+        )
     report = {
         "dataset_id": fingerprint(before_samples),
         "evaluator": before_plan.evaluator,

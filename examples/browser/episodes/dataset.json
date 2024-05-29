@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "name": "local-browser-episodes",
+  "cases": [
+    {"id": "copy-reference", "group": "form", "expected": "REC-304"},
+    {"id": "count-items", "group": "counter", "expected": 3},
+    {"id": "navigate-catalog", "group": "navigation", "expected": "Field notebook"}
+  ]
+}

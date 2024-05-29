@@ -17,7 +17,9 @@ _METHODS = {"numeric": {"sum", "mean", "median"}, "label": {"first", "majority"}
 
 
 def json_text(value) -> str:
-    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return json.dumps(
+        value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
 
 
 def fingerprint(value) -> str:
@@ -67,7 +69,9 @@ def _number(value, context):
 def _option(evaluator, name, value):
     if name == "method":
         if not isinstance(value, str) or value not in _METHODS[evaluator]:
-            raise ValueError(f"{evaluator} method must be one of {', '.join(sorted(_METHODS[evaluator]))}")
+            raise ValueError(
+                f"{evaluator} method must be one of {', '.join(sorted(_METHODS[evaluator]))}"
+            )
         return value
     if name == "casefold":
         if type(value) is not bool:
@@ -98,7 +102,9 @@ class Trial:
 
     def to_dict(self):
         return {
-            "position": self.position, "id": self.id, "configuration": self.configuration,
+            "position": self.position,
+            "id": self.id,
+            "configuration": self.configuration,
             "sample_id": self.sample.id,
         }
 
@@ -150,14 +156,18 @@ class Plan:
             names.add(sample_id)
             if not isinstance(item["values"], list) or not item["values"]:
                 raise ValueError(f"Values for sample {sample_id!r} must be a nonempty list")
-            values = tuple(parse_value(value, f"Value for {sample_id!r}") for value in item["values"])
+            values = tuple(
+                parse_value(value, f"Value for {sample_id!r}") for value in item["values"]
+            )
             expected = parse_value(item["expected"], f"Expected value for {sample_id!r}")
             samples.append(Sample(sample_id, values, expected))
         return cls(name, evaluator, tuple(axes), tuple(samples))
 
     def to_dict(self):
         return {
-            "schema_version": SCHEMA_VERSION, "name": self.name, "evaluator": self.evaluator,
+            "schema_version": SCHEMA_VERSION,
+            "name": self.name,
+            "evaluator": self.evaluator,
             "matrix": {name: list(values) for name, values in self.matrix},
             "samples": [sample.to_dict() for sample in self.samples],
         }
@@ -180,10 +190,14 @@ class Plan:
                 position += 1
 
     def make_trial(self, position, configuration, sample):
-        trial_id = fingerprint({
-            "schema_version": SCHEMA_VERSION, "evaluator": self.evaluator,
-            "configuration": configuration, "sample": sample.to_dict(),
-        })
+        trial_id = fingerprint(
+            {
+                "schema_version": SCHEMA_VERSION,
+                "evaluator": self.evaluator,
+                "configuration": configuration,
+                "sample": sample.to_dict(),
+            }
+        )
         return Trial(position, trial_id, configuration.copy(), sample)
 
     def trial_at(self, position):
@@ -216,7 +230,9 @@ class Plan:
             elif len(options) == 1:
                 value = options[0]
             else:
-                raise ValueError(f"Configuration axis {name} is ambiguous; specify one of {options!r}")
+                raise ValueError(
+                    f"Configuration axis {name} is ambiguous; specify one of {options!r}"
+                )
             configuration[name] = value
             group = group * len(options) + options.index(value)
 
@@ -234,7 +250,10 @@ def evaluate(evaluator: str, trial: Trial) -> tuple[float | str, bool]:
         if not math.isfinite(observed):
             raise ArithmeticError("The numeric result exceeds the finite output range")
         return observed, math.isclose(
-            observed, sample.expected, rel_tol=0.0, abs_tol=options["tolerance"],
+            observed,
+            sample.expected,
+            rel_tol=0.0,
+            abs_tol=options["tolerance"],
         )
 
     labels, expected = sample.values, sample.expected

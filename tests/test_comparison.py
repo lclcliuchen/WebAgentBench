@@ -29,23 +29,47 @@ class ComparisonTests(unittest.TestCase):
     def test_compares_two_configurations_in_the_same_store(self):
         path = self.create_store("study SQLite.db", self.plan)
         report = compare_experiments(
-            path, path,
+            path,
+            path,
             baseline_config={"method": "mean", "scale": 1},
             candidate_config={"method": "sum", "scale": 1.0},
-            details=True, recompute=True,
+            details=True,
+            recompute=True,
         )
         self.assertEqual(report["baseline"]["plan_id"], self.plan.id)
         self.assertEqual(report["baseline"]["configuration"]["tolerance"], 0.0)
         self.assertEqual(report["candidate"]["passed"], 2)
-        self.assertEqual(report["paired"], {
-            "completed": 2, "unpaired": 0, "improved": 2, "regressed": 0,
-            "both_passed": 0, "both_incorrect": 0,
-            "baseline_pass_rate": 0.0, "candidate_pass_rate": 1.0, "pass_rate_delta": 1.0,
-        })
-        self.assertEqual(report["changes"], [
-            {"sample_id": "pair", "direction": "improved", "baseline_observed": 2.0, "candidate_observed": 4.0},
-            {"sample_id": "signed", "direction": "improved", "baseline_observed": 1.0, "candidate_observed": 3.0},
-        ])
+        self.assertEqual(
+            report["paired"],
+            {
+                "completed": 2,
+                "unpaired": 0,
+                "improved": 2,
+                "regressed": 0,
+                "both_passed": 0,
+                "both_incorrect": 0,
+                "baseline_pass_rate": 0.0,
+                "candidate_pass_rate": 1.0,
+                "pass_rate_delta": 1.0,
+            },
+        )
+        self.assertEqual(
+            report["changes"],
+            [
+                {
+                    "sample_id": "pair",
+                    "direction": "improved",
+                    "baseline_observed": 2.0,
+                    "candidate_observed": 4.0,
+                },
+                {
+                    "sample_id": "signed",
+                    "direction": "improved",
+                    "baseline_observed": 1.0,
+                    "candidate_observed": 3.0,
+                },
+            ],
+        )
         self.assertTrue(report["recomputed"])
 
     def test_pairs_by_sample_id_and_separates_pending_and_failed_trials(self):
@@ -116,7 +140,8 @@ class ComparisonTests(unittest.TestCase):
         missing = self.create_store("missing.sqlite", plan)
         with sqlite3.connect(changed) as connection:
             connection.execute(
-                "UPDATE trials SET outcome = ? WHERE position = 0", ('{"observed":3,"passed":true}',)
+                "UPDATE trials SET outcome = ? WHERE position = 0",
+                ('{"observed":3,"passed":true}',),
             )
         with sqlite3.connect(missing) as connection:
             connection.execute("DELETE FROM trials WHERE position = 0")
@@ -130,11 +155,19 @@ class ComparisonTests(unittest.TestCase):
         command = [sys.executable, "-m", "agentlab", "compare", str(path), str(path)]
         environment = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
         result = subprocess.run(
-            command + [
-                "--baseline-config", '{"method":"sum","scale":1}',
-                "--candidate-config", '{"method":"mean","scale":1}', "--details",
+            command
+            + [
+                "--baseline-config",
+                '{"method":"sum","scale":1}',
+                "--candidate-config",
+                '{"method":"mean","scale":1}',
+                "--details",
             ],
-            cwd=ROOT, env=environment, text=True, capture_output=True, timeout=10,
+            cwd=ROOT,
+            env=environment,
+            text=True,
+            capture_output=True,
+            timeout=10,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
@@ -144,7 +177,11 @@ class ComparisonTests(unittest.TestCase):
 
         result = subprocess.run(
             command + ["--baseline-config", '{"scale":1,"scale":2}'],
-            cwd=ROOT, env=environment, text=True, capture_output=True, timeout=10,
+            cwd=ROOT,
+            env=environment,
+            text=True,
+            capture_output=True,
+            timeout=10,
         )
         self.assertEqual(result.returncode, 2)
         self.assertIn("Duplicate JSON key", result.stderr)

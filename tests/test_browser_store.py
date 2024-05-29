@@ -37,9 +37,7 @@ def _browser(plan, *, version=FAKE_VERSION, failures=(), interrupt=False):
             raise KeyboardInterrupt
         if task.case_id in failures:
             return BrowserOutcome(task.case_id, None, 0, task.page, "timeout", "action")
-        return BrowserOutcome(
-            task.case_id, OUTCOMES[task.case_id], len(task.actions), task.page
-        )
+        return BrowserOutcome(task.case_id, OUTCOMES[task.case_id], len(task.actions), task.page)
 
     yield version, execute
 
@@ -70,9 +68,7 @@ class BrowserRunStoreTests(unittest.TestCase):
             self.assertFalse(store.initialize(self.dataset, self.plan))
             self.assertEqual(store.status()["pending"], 4)
             self.assertEqual(store.verify()["outcomes"], 0)
-            with self.assertRaisesRegex(
-                ValueError, "different plan, dataset, or timeout"
-            ):
+            with self.assertRaisesRegex(ValueError, "different plan, dataset, or timeout"):
                 store.initialize(self.dataset, self.plan, timeout_ms=1500)
             with self.assertRaisesRegex(ValueError, "pending tasks"):
                 store.export()
@@ -164,9 +160,7 @@ class BrowserRunStoreTests(unittest.TestCase):
     def test_expired_lease_is_reclaimed_and_late_result_is_fenced(self):
         with BrowserRunStore(self.path) as earlier, BrowserRunStore(self.path) as later:
             snapshot = earlier._load_snapshot()
-            browser_id, _ = earlier._bind_browser(
-                snapshot.configuration_id, FAKE_VERSION
-            )
+            browser_id, _ = earlier._bind_browser(snapshot.configuration_id, FAKE_VERSION)
             with patch("agentlab.browser_store._now_ms", return_value=1000):
                 current = earlier._claim_next(snapshot, 0, 4, 1)
                 self.assertEqual(later.status()["leased"], 1)
@@ -176,15 +170,9 @@ class BrowserRunStoreTests(unittest.TestCase):
                 adopted = later._claim_next(snapshot, 0, 4, 1)
             self.assertNotEqual(current.token, adopted.token)
             task = snapshot.plan.tasks[0]
-            result = BrowserOutcome(
-                task.case_id, 38, len(task.actions), task.page
-            ).to_dict()
-            self.assertFalse(
-                earlier._commit_claim(current, browser_id, "completed", result)
-            )
-            self.assertTrue(
-                later._commit_claim(adopted, browser_id, "completed", result)
-            )
+            result = BrowserOutcome(task.case_id, 38, len(task.actions), task.page).to_dict()
+            self.assertFalse(earlier._commit_claim(current, browser_id, "completed", result))
+            self.assertTrue(later._commit_claim(adopted, browser_id, "completed", result))
             self.assertEqual(earlier.verify()["outcomes"], 1)
             self.assertEqual(earlier.status()["attempts"], 1)
 
@@ -247,9 +235,7 @@ os._exit(17)
     def test_cli_status_verify_and_shard_validation_run_without_optional_browser(self):
         status = json.loads(_command("browser-status", self.path).stdout)
         self.assertEqual(status["pending"], 4)
-        self.assertEqual(
-            json.loads(_command("browser-verify", self.path).stdout)["tasks"], 4
-        )
+        self.assertEqual(json.loads(_command("browser-verify", self.path).stdout)["tasks"], 4)
         rejected = _command("browser-work", self.path, "--shard", "3/2", check=False)
         self.assertEqual(rejected.returncode, 2)
         self.assertIn("INDEX/COUNT", rejected.stderr)
@@ -286,9 +272,7 @@ class BrowserWorkerIntegrationTests(unittest.TestCase):
             serial = run_browser_benchmark(dataset, plan)
             path = root / "browser.sqlite"
             self.assertEqual(
-                json.loads(
-                    _command("browser-init", dataset_path, plan_path, path).stdout
-                )["tasks"],
+                json.loads(_command("browser-init", dataset_path, plan_path, path).stdout)["tasks"],
                 12,
             )
             shutil.rmtree(source)
@@ -296,9 +280,7 @@ class BrowserWorkerIntegrationTests(unittest.TestCase):
                 _command("browser-work", path, "--shard", "0/2", "--limit", "2").stdout
             )
             self.assertEqual(first["completed"], 2)
-            self.assertEqual(
-                json.loads(_command("browser-status", path).stdout)["pending"], 10
-            )
+            self.assertEqual(json.loads(_command("browser-status", path).stdout)["pending"], 10)
             with ThreadPoolExecutor(max_workers=2) as workers:
                 even = workers.submit(_command, "browser-work", path, "--shard", "0/2")
                 odd = workers.submit(_command, "browser-work", path, "--shard", "1/2")
@@ -308,10 +290,6 @@ class BrowserWorkerIntegrationTests(unittest.TestCase):
                 _command("browser-export", path, "--trace").stdout,
                 json_text(serial.to_dict()) + "\n",
             )
-            self.assertEqual(
-                json.loads(_command("browser-verify", path).stdout)["outcomes"], 12
-            )
-            score = json.loads(
-                _command("browser-score", path, "--require-complete").stdout
-            )
+            self.assertEqual(json.loads(_command("browser-verify", path).stdout)["outcomes"], 12)
+            score = json.loads(_command("browser-score", path, "--require-complete").stdout)
             self.assertEqual(score["metrics"]["passed"], 12)

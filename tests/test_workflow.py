@@ -83,7 +83,8 @@ class StoreTests(unittest.TestCase):
             store.run(limit=1)
         with sqlite3.connect(self.path) as edit:
             edit.execute(
-                "UPDATE trials SET outcome = ? WHERE position = 0", ('{"observed":17,"passed":true}',)
+                "UPDATE trials SET outcome = ? WHERE position = 0",
+                ('{"observed":17,"passed":true}',),
             )
         with ExperimentStore(self.path, readonly=True) as store:
             with self.assertRaisesRegex(ValueError, "Outcome checksum"):
@@ -106,9 +107,12 @@ class StoreTests(unittest.TestCase):
     def test_cli_workflow_runs_to_completion_and_queries_filtered_results(self):
         def cli(*arguments):
             process = subprocess.run(
-                [sys.executable, "-m", "agentlab", *map(str, arguments)], cwd=ROOT,
+                [sys.executable, "-m", "agentlab", *map(str, arguments)],
+                cwd=ROOT,
                 env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
-                capture_output=True, text=True, timeout=10,
+                capture_output=True,
+                text=True,
+                timeout=10,
             )
             self.assertEqual(process.returncode, 0, process.stderr)
             return process.stdout

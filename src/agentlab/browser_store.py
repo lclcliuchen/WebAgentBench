@@ -14,6 +14,7 @@ from .browser import (
     BrowserRun,
     _open_chromium,
     _validate_timeout,
+    _verify_outcome,
 )
 from .model import fingerprint, json_text, load_json
 from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms, _outcome_hash
@@ -98,11 +99,7 @@ def _validate_shard(shard):
     if not isinstance(shard, tuple) or len(shard) != 2:
         raise ValueError("Shard must be an (index, count) tuple")
     index, count = shard
-    if (
-        type(index) is not int
-        or type(count) is not int
-        or not 0 <= index < count <= _MAX_CASES
-    ):
+    if type(index) is not int or type(count) is not int or not 0 <= index < count <= _MAX_CASES:
         raise ValueError(f"Shard requires 0 <= index < count <= {_MAX_CASES}")
     return index, count
 
@@ -149,14 +146,10 @@ class BrowserRunStore(_LeasedStore):
                 return False
             if (
                 identity != (0, 0)
-                or self.connection.execute(
-                    "SELECT 1 FROM sqlite_master LIMIT 1"
-                ).fetchone()
+                or self.connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
                 is not None
             ):
-                raise ValueError(
-                    "The file is not an empty or supported AgentLab browser store"
-                )
+                raise ValueError("The file is not an empty or supported AgentLab browser store")
             for schema in (
                 _METADATA_SCHEMA,
                 _FIXTURE_SCHEMA,
@@ -164,9 +157,7 @@ class BrowserRunStore(_LeasedStore):
                 _LEASE_SCHEMA,
             ):
                 self.connection.execute(schema)
-            self.connection.execute(
-                "CREATE INDEX browser_task_state ON tasks (state, position)"
-            )
+            self.connection.execute("CREATE INDEX browser_task_state ON tasks (state, position)")
             self.connection.execute(
                 "INSERT INTO benchmark VALUES (1, ?, ?, ?, ?, NULL, NULL)",
                 (
@@ -209,12 +200,8 @@ class BrowserRunStore(_LeasedStore):
             or sizes[1] > _MAX_TOTAL_BYTES
             or sizes[2] > _MAX_FILE_BYTES
         ):
-            raise ValueError(
-                "Browser store fixture snapshot exceeds the supported limits"
-            )
-        fixtures = dict(
-            self.connection.execute("SELECT path, content FROM fixtures").fetchall()
-        )
+            raise ValueError("Browser store fixture snapshot exceeds the supported limits")
+        fixtures = dict(self.connection.execute("SELECT path, content FROM fixtures").fetchall())
 
         def read_fixture(path):
             if path not in fixtures:
@@ -237,9 +224,7 @@ class BrowserRunStore(_LeasedStore):
                 raise ValueError("Browser store runtime checksum failed")
         elif not version or browser_id != _browser_id(configuration_id, version):
             raise ValueError("Browser store runtime checksum failed")
-        return _Snapshot(
-            dataset, plan, timeout_ms, configuration_id, version, browser_id
-        )
+        return _Snapshot(dataset, plan, timeout_ms, configuration_id, version, browser_id)
 
     def _bind_browser(self, configuration_id, version, *, retry_shard=None):
         browser_id = _browser_id(configuration_id, version)
@@ -255,9 +240,7 @@ class BrowserRunStore(_LeasedStore):
                     "UPDATE benchmark SET browser_version = ?, browser_id = ? WHERE id = 1",
                     (version, browser_id),
                 )
-            elif (
-                saved["browser_version"] != version or saved["browser_id"] != browser_id
-            ):
+            elif saved["browser_version"] != version or saved["browser_id"] != browser_id:
                 raise ValueError(
                     f"Store requires Chromium {saved['browser_version']} but the worker uses {version}"
                 )
@@ -274,16 +257,12 @@ class BrowserRunStore(_LeasedStore):
     def _validate_task_row(snapshot, row):
         position = row["position"]
         if not 0 <= position < len(snapshot.plan.tasks):
-            raise ValueError(
-                f"Browser store has an unexpected task position {position}"
-            )
+            raise ValueError(f"Browser store has an unexpected task position {position}")
         task = snapshot.plan.tasks[position]
         if row["case_id"] != task.case_id or row["job_id"] != _job_id(
             snapshot.configuration_id, position, task.case_id
         ):
-            raise ValueError(
-                f"Browser task at position {position} does not match the plan"
-            )
+            raise ValueError(f"Browser task at position {position} does not match the plan")
         if type(row["attempts"]) is not int or row["attempts"] < 0:
             raise ValueError(f"Invalid browser task attempt count for {task.case_id!r}")
         return task
@@ -315,9 +294,7 @@ class BrowserRunStore(_LeasedStore):
                         state,
                         claim.attempts,
                         json_text(outcome),
-                        _saved_hash(
-                            claim.job_id, browser_id, state, claim.attempts, outcome
-                        ),
+                        _saved_hash(claim.job_id, browser_id, state, claim.attempts, outcome),
                         claim.position,
                         claim.job_id,
                         claim.attempts - 1,
@@ -340,9 +317,7 @@ class BrowserRunStore(_LeasedStore):
         if limit is not None and (type(limit) is not int or limit < 0):
             raise ValueError("Run limit must be a nonnegative integer")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 86_400:
-            raise ValueError(
-                "Lease duration must be an integer from 1 to 86400 seconds"
-            )
+            raise ValueError("Lease duration must be an integer from 1 to 86400 seconds")
         counts = {
             "claimed": 0,
             "completed": 0,
@@ -381,13 +356,9 @@ class BrowserRunStore(_LeasedStore):
                     break
                 counts["claimed"] += 1
                 try:
-                    outcome = execute(
-                        snapshot.plan.tasks[claim.position], snapshot.timeout_ms
-                    )
+                    outcome = execute(snapshot.plan.tasks[claim.position], snapshot.timeout_ms)
                     state = "failed" if outcome.error else "completed"
-                    committed = self._commit_claim(
-                        claim, browser_id, state, outcome.to_dict()
-                    )
+                    committed = self._commit_claim(claim, browser_id, state, outcome.to_dict())
                 except BaseException:
                     self._release_claim(claim.position, claim.token)
                     raise
@@ -396,9 +367,7 @@ class BrowserRunStore(_LeasedStore):
 
     def _validated_outcomes(self, snapshot):
         documents = {
-            fixture.path
-            for fixture in snapshot.plan.fixtures
-            if fixture.resource[1] == "document"
+            fixture.path for fixture in snapshot.plan.fixtures if fixture.resource[1] == "document"
         }
         rows = self.connection.execute("SELECT * FROM tasks ORDER BY position")
         outcomes, count = [], 0
@@ -410,38 +379,22 @@ class BrowserRunStore(_LeasedStore):
             state, attempts = row["state"], row["attempts"]
             if state == "pending":
                 if row["outcome"] is not None or row["outcome_hash"] is not None:
-                    raise ValueError(
-                        f"Pending browser task {task.case_id!r} contains an outcome"
-                    )
+                    raise ValueError(f"Pending browser task {task.case_id!r} contains an outcome")
                 continue
-            if (
-                state not in ("completed", "failed")
-                or attempts < 1
-                or snapshot.browser_id is None
-            ):
+            if state not in ("completed", "failed") or attempts < 1 or snapshot.browser_id is None:
                 raise ValueError(f"Invalid browser task state for {task.case_id!r}")
             data = load_json(row["outcome"])
             if (
                 _saved_hash(row["job_id"], snapshot.browser_id, state, attempts, data)
                 != row["outcome_hash"]
             ):
-                raise ValueError(
-                    f"Browser task {task.case_id!r} outcome checksum failed"
-                )
+                raise ValueError(f"Browser task {task.case_id!r} outcome checksum failed")
             outcome = BrowserOutcome._from_dict(data)
-            if (
-                outcome.case_id != task.case_id
-                or outcome.page not in documents
-                or outcome.completed_actions > len(task.actions)
-                or (state == "failed") != (outcome.error is not None)
-                or (
-                    state == "completed"
-                    and outcome.completed_actions != len(task.actions)
-                )
-            ):
+            if (state == "failed") != (outcome.error is not None):
                 raise ValueError(
-                    f"Browser task {task.case_id!r} outcome does not match its plan"
+                    f"Browser task {task.case_id!r} outcome does not match its stored state"
                 )
+            _verify_outcome(task, outcome, documents)
             outcomes.append(outcome)
         if count != len(snapshot.plan.tasks):
             raise ValueError("Browser store task count does not match its plan")
@@ -505,6 +458,7 @@ class BrowserRunStore(_LeasedStore):
             snapshot.browser_version,
             snapshot.timeout_ms,
             outcomes,
+            snapshot.plan.schema_version,
         )
 
     def export(self, *, allow_partial=False) -> BrowserRun:

@@ -107,7 +107,8 @@ class BenchmarkDataset:
 
     def to_dict(self):
         return {
-            "schema_version": BENCHMARK_VERSION, "name": self.name,
+            "schema_version": BENCHMARK_VERSION,
+            "name": self.name,
             "cases": [case.to_dict() for case in self.cases],
         }
 
@@ -117,7 +118,9 @@ class BenchmarkDataset:
 
     def describe(self):
         return {
-            "dataset_id": self.id, "name": self.name, "cases": len(self.cases),
+            "dataset_id": self.id,
+            "name": self.name,
+            "cases": len(self.cases),
             "groups": dict(Counter(case.group for case in self.cases)),
         }
 
@@ -154,7 +157,9 @@ class RecordedPredictions:
             if case_id in records:
                 raise ValueError(f"Duplicate prediction case ID {case_id!r}")
             value = item["value"]
-            records[case_id] = None if value is None else _answer(value, f"Prediction for case {case_id!r}")
+            records[case_id] = (
+                None if value is None else _answer(value, f"Prediction for case {case_id!r}")
+            )
         return cls(dataset_id, source_name, source_version, tuple(sorted(records.items())))
 
     @property
@@ -179,16 +184,26 @@ def _metrics(counts):
     recorded = total - counts["missing"]
     answered = recorded - counts["abstained"]
     return {
-        "total": total, "recorded": recorded, "answered": answered,
-        "passed": counts["passed"], "incorrect": counts["incorrect"], "invalid": counts["invalid"],
-        "abstained": counts["abstained"], "missing": counts["missing"],
-        "coverage": answered / total, "accuracy": counts["passed"] / total,
+        "total": total,
+        "recorded": recorded,
+        "answered": answered,
+        "passed": counts["passed"],
+        "incorrect": counts["incorrect"],
+        "invalid": counts["invalid"],
+        "abstained": counts["abstained"],
+        "missing": counts["missing"],
+        "coverage": answered / total,
+        "accuracy": counts["passed"] / total,
         "answered_accuracy": counts["passed"] / answered if answered else None,
     }
 
 
 def evaluate_predictions(
-    dataset: BenchmarkDataset, predictions: RecordedPredictions, *, details=False, require_complete=False,
+    dataset: BenchmarkDataset,
+    predictions: RecordedPredictions,
+    *,
+    details=False,
+    require_complete=False,
 ):
     """Score a local artifact against the exact dataset identified in it."""
     dataset_id = dataset.id

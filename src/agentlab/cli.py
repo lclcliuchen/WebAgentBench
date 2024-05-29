@@ -7,7 +7,13 @@ from pathlib import Path
 
 from . import __version__, compare_experiments
 from .benchmark import BenchmarkDataset, RecordedPredictions, evaluate_predictions
-from .browser import DEFAULT_TIMEOUT_MS, BrowserPlan, run_browser_benchmark
+from .browser import (
+    DEFAULT_TIMEOUT_MS,
+    BrowserPlan,
+    load_browser_trace,
+    replay_browser_trace,
+    run_browser_benchmark,
+)
 from .browser_store import DEFAULT_LEASE_SECONDS, BrowserRunStore, _validate_shard
 from .model import Plan, json_text, load_json
 from .store import STATES, ExperimentStore
@@ -43,7 +49,8 @@ def _shard(text):
 
 def _parser():
     parser = argparse.ArgumentParser(
-        prog="agentlab", description="Run and inspect deterministic offline experiment plans.",
+        prog="agentlab",
+        description="Run and inspect deterministic offline experiment plans.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -58,19 +65,27 @@ def _parser():
     run.add_argument("--limit", type=_nonnegative)
     run.add_argument("--retry-failed", action="store_true")
     run.add_argument(
-        "--lease-seconds", type=_nonnegative, default=60,
+        "--lease-seconds",
+        type=_nonnegative,
+        default=60,
         help="seconds until another local worker may reclaim a trial (default: 60)",
     )
-    schedule = commands.add_parser("schedule", help="inspect pending work and outstanding worker leases")
+    schedule = commands.add_parser(
+        "schedule", help="inspect pending work and outstanding worker leases"
+    )
     schedule.add_argument("store", type=Path)
     query = commands.add_parser("query", help="emit trial records as ordered JSON Lines")
     query.add_argument("store", type=Path)
     query.add_argument("--state", choices=STATES)
     query.add_argument("--sample")
     query.add_argument("--limit", type=_nonnegative)
-    report = commands.add_parser("report", help="summarize the whole experiment and each configuration")
+    report = commands.add_parser(
+        "report", help="summarize the whole experiment and each configuration"
+    )
     report.add_argument("store", type=Path)
-    verify = commands.add_parser("verify", help="validate a store against its manifest and checksums")
+    verify = commands.add_parser(
+        "verify", help="validate a store against its manifest and checksums"
+    )
     verify.add_argument("store", type=Path)
     verify.add_argument("--recompute", action="store_true")
     compare = commands.add_parser("compare", help="compare two configurations on matched samples")
@@ -78,44 +93,88 @@ def _parser():
     compare.add_argument("candidate", type=Path)
     compare.add_argument("--baseline-config", type=_configuration, metavar="JSON")
     compare.add_argument("--candidate-config", type=_configuration, metavar="JSON")
-    compare.add_argument("--details", action="store_true", help="include sample-level pass/fail changes")
-    compare.add_argument("--recompute", action="store_true", help="independently reevaluate saved outcomes")
-    benchmark = commands.add_parser("benchmark", help="audit local datasets and score recorded predictions")
+    compare.add_argument(
+        "--details", action="store_true", help="include sample-level pass/fail changes"
+    )
+    compare.add_argument(
+        "--recompute", action="store_true", help="independently reevaluate saved outcomes"
+    )
+    benchmark = commands.add_parser(
+        "benchmark", help="audit local datasets and score recorded predictions"
+    )
     benchmark_commands = benchmark.add_subparsers(dest="benchmark_command", required=True)
-    describe = benchmark_commands.add_parser("describe", help="validate a dataset and show its identity")
+    describe = benchmark_commands.add_parser(
+        "describe", help="validate a dataset and show its identity"
+    )
     describe.add_argument("dataset", type=Path)
-    evaluate = benchmark_commands.add_parser("evaluate", help="evaluate a local prediction artifact")
+    evaluate = benchmark_commands.add_parser(
+        "evaluate", help="evaluate a local prediction artifact"
+    )
     evaluate.add_argument("dataset", type=Path)
     evaluate.add_argument("predictions", type=Path)
-    evaluate.add_argument("--details", action="store_true", help="include each case's status and answers")
-    evaluate.add_argument("--require-complete", action="store_true", help="reject missing answers and abstentions")
-    browser = benchmark_commands.add_parser("browser", help="execute a plan against local Chromium fixtures")
+    evaluate.add_argument(
+        "--details", action="store_true", help="include each case's status and answers"
+    )
+    evaluate.add_argument(
+        "--require-complete", action="store_true", help="reject missing answers and abstentions"
+    )
+    browser = benchmark_commands.add_parser(
+        "browser", help="execute a plan against local Chromium fixtures"
+    )
     browser.add_argument("dataset", type=Path)
     browser.add_argument("plan", type=Path)
-    browser.add_argument("--fixture-root", type=Path, help="read fixture files relative to this directory")
-    browser.add_argument("--timeout-ms", type=_nonnegative, default=DEFAULT_TIMEOUT_MS, help="per-case timeout")
-    browser.add_argument("--trace", action="store_true", help="include plan identity and per-case outcomes")
-    browser_init = benchmark_commands.add_parser("browser-init", help="snapshot a browser plan in SQLite")
+    browser.add_argument(
+        "--fixture-root", type=Path, help="read fixture files relative to this directory"
+    )
+    browser.add_argument(
+        "--timeout-ms", type=_nonnegative, default=DEFAULT_TIMEOUT_MS, help="per-case timeout"
+    )
+    browser.add_argument(
+        "--trace", action="store_true", help="include plan identity and per-case outcomes"
+    )
+    browser_replay = benchmark_commands.add_parser(
+        "browser-replay", help="replay decisions from a saved browser trace"
+    )
+    browser_replay.add_argument("dataset", type=Path)
+    browser_replay.add_argument("plan", type=Path)
+    browser_replay.add_argument("trace", type=Path)
+    browser_replay.add_argument("--fixture-root", type=Path)
+    browser_replay.add_argument(
+        "--rerun", action="store_true", help="rerun every case in a fresh Chromium context"
+    )
+    browser_init = benchmark_commands.add_parser(
+        "browser-init", help="snapshot a browser plan in SQLite"
+    )
     browser_init.add_argument("dataset", type=Path)
     browser_init.add_argument("plan", type=Path)
     browser_init.add_argument("store", type=Path)
     browser_init.add_argument("--fixture-root", type=Path)
     browser_init.add_argument("--timeout-ms", type=_nonnegative, default=DEFAULT_TIMEOUT_MS)
-    browser_work = benchmark_commands.add_parser("browser-work", help="run a worker against a browser store")
+    browser_work = benchmark_commands.add_parser(
+        "browser-work", help="run a worker against a browser store"
+    )
     browser_work.add_argument("store", type=Path)
     browser_work.add_argument("--limit", type=_nonnegative, help="maximum number of case claims")
     browser_work.add_argument("--shard", type=_shard, default=(0, 1), metavar="INDEX/COUNT")
     browser_work.add_argument("--lease-seconds", type=_nonnegative, default=DEFAULT_LEASE_SECONDS)
     browser_work.add_argument("--retry-failed", action="store_true")
-    browser_status = benchmark_commands.add_parser("browser-status", help="inspect a browser store's progress")
+    browser_status = benchmark_commands.add_parser(
+        "browser-status", help="inspect a browser store's progress"
+    )
     browser_status.add_argument("store", type=Path)
-    browser_verify = benchmark_commands.add_parser("browser-verify", help="check saved browser data and hashes")
+    browser_verify = benchmark_commands.add_parser(
+        "browser-verify", help="check saved browser data and hashes"
+    )
     browser_verify.add_argument("store", type=Path)
-    browser_export = benchmark_commands.add_parser("browser-export", help="export verified results from all shards")
+    browser_export = benchmark_commands.add_parser(
+        "browser-export", help="export verified results from all shards"
+    )
     browser_export.add_argument("store", type=Path)
     browser_export.add_argument("--trace", action="store_true")
     browser_export.add_argument("--allow-partial", action="store_true")
-    browser_score = benchmark_commands.add_parser("browser-score", help="score verified outcomes against the saved dataset")
+    browser_score = benchmark_commands.add_parser(
+        "browser-score", help="score verified outcomes against the saved dataset"
+    )
     browser_score.add_argument("store", type=Path)
     browser_score.add_argument("--details", action="store_true")
     browser_score.add_argument("--require-complete", action="store_true")
@@ -125,27 +184,41 @@ def _parser():
 
 def _benchmark(args):
     command = args.benchmark_command
-    if command in ("describe", "evaluate", "browser", "browser-init"):
+    if command in ("describe", "evaluate", "browser", "browser-init", "browser-replay"):
         dataset = BenchmarkDataset.load(args.dataset)
         if command == "describe":
             return dataset.describe()
         if command == "evaluate":
             return evaluate_predictions(
-                dataset, RecordedPredictions.load(args.predictions),
-                details=args.details, require_complete=args.require_complete,
+                dataset,
+                RecordedPredictions.load(args.predictions),
+                details=args.details,
+                require_complete=args.require_complete,
             )
         plan = BrowserPlan.load(args.plan, fixture_root=args.fixture_root)
+        if command == "browser-replay":
+            return replay_browser_trace(
+                dataset, plan, load_browser_trace(args.trace), rerun=args.rerun
+            )
         if command == "browser":
             run = run_browser_benchmark(dataset, plan, timeout_ms=args.timeout_ms)
             return run.to_dict() if args.trace else run.predictions.to_dict()
         with BrowserRunStore(args.store, create=True) as store:
             created = store.initialize(dataset, plan, timeout_ms=args.timeout_ms)
-        return {"created": created, "plan_id": plan.id, "dataset_id": dataset.id, "tasks": len(plan.tasks)}
+        return {
+            "created": created,
+            "plan_id": plan.id,
+            "dataset_id": dataset.id,
+            "tasks": len(plan.tasks),
+        }
 
     with BrowserRunStore(args.store, readonly=command != "browser-work") as store:
         if command == "browser-work":
             return store.run(
-                limit=args.limit, shard=args.shard, retry_failed=args.retry_failed, lease_seconds=args.lease_seconds,
+                limit=args.limit,
+                shard=args.shard,
+                retry_failed=args.retry_failed,
+                lease_seconds=args.lease_seconds,
             )
         if command == "browser-status":
             return store.status()
@@ -155,7 +228,9 @@ def _benchmark(args):
             run = store.export(allow_partial=args.allow_partial)
             return run.to_dict() if args.trace else run.predictions.to_dict()
         return store.score(
-            allow_partial=args.allow_partial, details=args.details, require_complete=args.require_complete,
+            allow_partial=args.allow_partial,
+            details=args.details,
+            require_complete=args.require_complete,
         )
 
 
@@ -166,17 +241,28 @@ def main(argv=None):
         if args.command == "plan":
             plan = Plan.load(args.manifest)
             output = {
-                "plan_id": plan.id, "name": plan.name, "evaluator": plan.evaluator, "trials": plan.size,
+                "plan_id": plan.id,
+                "name": plan.name,
+                "evaluator": plan.evaluator,
+                "trials": plan.size,
                 "preview": [trial.to_dict() for trial in islice(plan.trials(), args.preview)],
             }
         elif args.command == "init":
             plan = Plan.load(args.manifest)
             with ExperimentStore(args.store, create=True) as store:
-                output = {"created": store.initialize(plan), "plan_id": plan.id, "trials": plan.size}
+                output = {
+                    "created": store.initialize(plan),
+                    "plan_id": plan.id,
+                    "trials": plan.size,
+                }
         elif args.command == "compare":
             output = compare_experiments(
-                args.baseline, args.candidate, baseline_config=args.baseline_config,
-                candidate_config=args.candidate_config, details=args.details, recompute=args.recompute,
+                args.baseline,
+                args.candidate,
+                baseline_config=args.baseline_config,
+                candidate_config=args.candidate_config,
+                details=args.details,
+                recompute=args.recompute,
             )
         elif args.command == "benchmark":
             output = _benchmark(args)
@@ -184,12 +270,16 @@ def main(argv=None):
             with ExperimentStore(args.store, readonly=args.command != "run") as store:
                 if args.command == "run":
                     output = store.run(
-                        limit=args.limit, retry_failed=args.retry_failed, lease_seconds=args.lease_seconds,
+                        limit=args.limit,
+                        retry_failed=args.retry_failed,
+                        lease_seconds=args.lease_seconds,
                     )
                 elif args.command == "schedule":
                     output = store.schedule()
                 elif args.command == "query":
-                    for row in store.query(state=args.state, sample_id=args.sample, limit=args.limit):
+                    for row in store.query(
+                        state=args.state, sample_id=args.sample, limit=args.limit
+                    ):
                         print(json_text(row))
                     return 0
                 elif args.command == "report":

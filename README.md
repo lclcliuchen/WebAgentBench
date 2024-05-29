@@ -86,7 +86,7 @@ agentlab benchmark evaluate examples/browser/dataset.json predictions.json --det
 
 The browser install selects Playwright's Chromium headless shell. CI and Linux environments can add `--with-deps` to install system packages as well. [Playwright browser setup](https://playwright.dev/python/docs/browsers#chromium-headless-shell)
 
-### Define a browser plan
+### Define a fixed-action browser plan
 
 A browser plan has `schema_version: 1` and the `dataset_id` from `agentlab benchmark describe`. Its `fixtures` list gives each file's relative `path` and lowercase `sha256` digest. Use the plan directory or pass `--fixture-root` to specify another local directory. Include each HTML page and its linked JavaScript, stylesheet, and image files. AgentLab verifies the bytes at load time and serves those snapshots from memory in an offline browser context. Use HTML and scripts you control. See the [example plan](examples/browser/plan.json).
 
@@ -109,6 +109,24 @@ Each task binds a dataset case `id` to a starting `page`, an ordered list of `ac
 Fixtures accept exact GET requests for listed local paths and the expected resource type. The context blocks service workers, WebSockets, and requests for other resources, and disables downloads. The browser starts with a fresh context for every case. Timed-out actions and invalid observations become abstentions, preserving the other results. A case can run up to 32 actions and has a 10-second default deadline, configurable through `--timeout-ms`.
 
 Pass `--trace` to get a JSON record with the plan digest, Chromium version, per-case observed values, number of completed actions, and any failed stages. Use the trace's `predictions` field for scoring. The plan digest reflects changes to fixture bytes and action order. In Python, call `run_browser_benchmark(dataset, BrowserPlan.load(path))` and pass the returned `predictions` to `evaluate_predictions`.
+
+### Run and replay observation-driven episodes
+
+A plan with `schema_version: 2` uses a finite-state policy for each case. Every step observes named DOM values and chooses an action based on those observations. The example copies a reference into a form, counts to a numeric goal, and navigates to a detail view. [Example episode plan](examples/browser/episodes/plan.json)
+
+```sh
+agentlab benchmark browser examples/browser/episodes/dataset.json examples/browser/episodes/plan.json --trace > episodes.json
+agentlab benchmark browser-replay examples/browser/episodes/dataset.json examples/browser/episodes/plan.json episodes.json
+agentlab benchmark browser-replay examples/browser/episodes/dataset.json examples/browser/episodes/plan.json episodes.json --rerun
+```
+
+An episode declares its starting `page`, an action budget `max_steps` from 1 to 32, and `observations` with unique `name` fields. An observation with `optional: true` yields null when its target is absent or hidden. The `result` names the observation to score when the episode succeeds.
+
+The `policy` declares an `initial_state` and ordered rules within each state. A rule selects an `action` and a `next_state` when all its `when` conditions match. The first matching rule wins. A final rule with `when: []` is a fallback. Conditions reference an observation and an `op`. Use `eq` or `ne` for typed equality, `lt`, `le`, `gt`, or `ge` for numbers, `contains` for text, or `present` and `missing` to test availability. A `fill` or `select` action can use `value_from` to take its value from a named observation.
+
+The runner checks the optional `failure` conditions, then the `success` conditions, on each observation frame. These checks include the initial frame and the frame after the final allowed action. Terminal success earns reward 1 and emits the observed answer. Terminal failure, exhausted budgets, unavailable action values, unmatched policy rules, and browser errors earn reward 0 and emit an abstention. The dataset scorer evaluates successful answers independently. Per-case trace steps include the state, fixture page, values, and resolved action, plus `terminated` and `truncated` flags at the episode level.
+
+`browser-replay` recomputes decisions, terminal reasons, rewards, and predictions from the saved steps. `--rerun` also opens fresh Chromium contexts and compares the recorded values, actions, and terminal outcomes with a new execution on the same browser version. In Python, use `replay_browser_trace(dataset, plan, trace, rerun=True)` with the saved JSON object. The SQLite worker, verification, export, and scoring commands also support episode plans.
 
 ### Resume or shard a browser run
 

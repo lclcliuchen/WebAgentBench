@@ -1,7 +1,14 @@
 """Local experiment planning, execution and verification."""
 
 from .benchmark import BenchmarkDataset, RecordedPredictions, evaluate_predictions
-from .browser import BrowserOutcome, BrowserPlan, BrowserRun, run_browser_benchmark
+from .browser import (
+    BrowserOutcome,
+    BrowserPlan,
+    BrowserRun,
+    replay_browser_trace,
+    run_browser_benchmark,
+)
+from .browser_episode import EpisodePolicy, EpisodeStep, EpisodeTask, EpisodeTrace
 from .browser_store import BrowserRunStore
 from .comparison import compare_experiments
 from .model import Plan, Sample, Trial
@@ -9,7 +16,22 @@ from .store import ExperimentStore
 
 __version__ = "2.0.0"
 __all__ = [
-    "BenchmarkDataset", "BrowserOutcome", "BrowserPlan", "BrowserRun", "BrowserRunStore", "ExperimentStore",
-    "Plan", "RecordedPredictions", "Sample", "Trial", "compare_experiments", "evaluate_predictions",
+    "BenchmarkDataset",
+    "BrowserOutcome",
+    "BrowserPlan",
+    "BrowserRun",
+    "BrowserRunStore",
+    "ExperimentStore",
+    "EpisodePolicy",
+    "EpisodeStep",
+    "EpisodeTask",
+    "EpisodeTrace",
+    "Plan",
+    "RecordedPredictions",
+    "Sample",
+    "Trial",
+    "compare_experiments",
+    "evaluate_predictions",
+    "replay_browser_trace",
     "run_browser_benchmark",
 ]

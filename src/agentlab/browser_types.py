@@ -1,0 +1,67 @@
+"""Declarative actions and observations for local browser fixtures."""
+
+import re
+from dataclasses import dataclass
+
+from .model import _fields
+
+_MAX_ACTIONS = 32
+_MAX_TEXT = 4096
+_TEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
+_ACTIONS = {"click", "fill", "select", "check", "uncheck"}
+_ACTION_VALUES = {"fill", "select"}
+_OBSERVATIONS = {"text", "value", "number", "checked"}
+
+
+def _target(value):
+    if not isinstance(value, str) or not _TEST_ID.fullmatch(value):
+        raise ValueError("Target must be a plain data-testid of up to 128 characters")
+    return value
+
+
+@dataclass(frozen=True)
+class _Action:
+    kind: str
+    target: str
+    value: str | None = None
+
+    @classmethod
+    def from_dict(cls, data):
+        kind = data.get("type") if isinstance(data, dict) else None
+        if not isinstance(kind, str) or kind not in _ACTIONS:
+            raise ValueError("Browser action must be click, fill, select, check or uncheck")
+        expected = {"type", "target"}
+        value = None
+        if kind in _ACTION_VALUES:
+            expected.add("value")
+        _fields(data, expected, "Browser action")
+        if "value" in expected:
+            value = data["value"]
+            if not isinstance(value, str) or len(value) > _MAX_TEXT:
+                raise ValueError(
+                    f"Browser action value must be a string of up to {_MAX_TEXT} characters"
+                )
+        return cls(kind, _target(data["target"]), value)
+
+    def to_dict(self):
+        result = {"type": self.kind, "target": self.target}
+        if self.value is not None:
+            result["value"] = self.value
+        return result
+
+
+@dataclass(frozen=True)
+class _Observation:
+    kind: str
+    target: str
+
+    @classmethod
+    def from_dict(cls, data):
+        _fields(data, {"type", "target"}, "Browser observation")
+        kind = data["type"]
+        if not isinstance(kind, str) or kind not in _OBSERVATIONS:
+            raise ValueError("Browser observation must be text, value, number or checked")
+        return cls(kind, _target(data["target"]))
+
+    def to_dict(self):
+        return {"type": self.kind, "target": self.target}

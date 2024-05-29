@@ -1,4 +1,4 @@
-"""Play fixed action plans against content-addressed local browser fixtures."""
+"""Run deterministic plans against content-addressed local browser fixtures."""
 
 import math
 import re
@@ -9,23 +9,28 @@ from pathlib import Path, PurePosixPath
 from time import monotonic
 
 from .benchmark import Answer, BenchmarkDataset, RecordedPredictions, _answer
-from .model import _fields, _label, fingerprint, load_json
+from .browser_episode import (
+    _EPISODE_ERRORS,
+    _MAX_CASE_TRACE_BYTES,
+    EPISODE_SCHEMA_VERSION,
+    EpisodeStep,
+    EpisodeTask,
+    EpisodeTrace,
+    _verify_episode,
+)
+from .browser_types import _MAX_ACTIONS, _MAX_TEXT, _Action, _Observation
+from .model import _fields, _label, fingerprint, json_text, load_json
 
 BROWSER_SCHEMA_VERSION = 1
 DEFAULT_TIMEOUT_MS = 10_000
-_MAX_ACTIONS = 32
 _MAX_CASES = 256
 _MAX_FILES = 128
 _MAX_FILE_BYTES = 2 << 20
 _MAX_TOTAL_BYTES = 16 << 20
-_MAX_TEXT = 4096
+_MAX_TRACE_BYTES = 72 << 20
 _ORIGIN = "https://agentlab-fixtures.invalid"
 _PATH = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)*[A-Za-z0-9][A-Za-z0-9_.-]*")
-_TEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
-_ACTIONS = {"click", "fill", "select", "check", "uncheck"}
-_ACTION_VALUES = {"fill", "select"}
-_OBSERVATIONS = {"text", "value", "number", "checked"}
 _RESOURCES = {
     ".html": ("text/html; charset=utf-8", "document"),
     ".htm": ("text/html; charset=utf-8", "document"),
@@ -59,9 +64,7 @@ def _bounded_read(path: Path, limit: int) -> bytes:
 def _read_local_fixture(root: Path, path: str) -> bytes:
     source = (root / path).resolve(strict=True)
     if not source.is_relative_to(root) or not source.is_file():
-        raise ValueError(
-            f"Fixture must be a regular file inside the fixture directory: {path!r}"
-        )
+        raise ValueError(f"Fixture must be a regular file inside the fixture directory: {path!r}")
     return _bounded_read(source, _MAX_FILE_BYTES)
 
 
@@ -73,17 +76,9 @@ def _digest(value, field_name):
 
 def _fixture_path(value):
     if not isinstance(value, str) or len(value) > 256 or not _PATH.fullmatch(value):
-        raise ValueError(
-            "Fixture path must be a relative path with plain filename segments"
-        )
+        raise ValueError("Fixture path must be a relative path with plain filename segments")
     if PurePosixPath(value).suffix.lower() not in _RESOURCES:
         raise ValueError(f"Unsupported fixture file type {value!r}")
-    return value
-
-
-def _target(value):
-    if not isinstance(value, str) or not _TEST_ID.fullmatch(value):
-        raise ValueError("Target must be a plain data-testid of up to 128 characters")
     return value
 
 
@@ -104,67 +99,13 @@ class _Fixture:
         digest = _digest(data["sha256"], f"Digest of fixture {path!r}")
         body = read_fixture(path)
         if not isinstance(body, bytes) or len(body) > _MAX_FILE_BYTES:
-            raise ValueError(
-                f"Fixture exceeds the {_MAX_FILE_BYTES}-byte limit: {path!r}"
-            )
+            raise ValueError(f"Fixture exceeds the {_MAX_FILE_BYTES}-byte limit: {path!r}")
         if sha256(body).hexdigest() != digest:
             raise ValueError(f"Fixture checksum mismatch: {path!r}")
         return cls(path, digest, body)
 
     def to_dict(self):
         return {"path": self.path, "sha256": self.digest}
-
-
-@dataclass(frozen=True)
-class _Action:
-    kind: str
-    target: str
-    value: str | None = None
-
-    @classmethod
-    def from_dict(cls, data):
-        kind = data.get("type") if isinstance(data, dict) else None
-        if not isinstance(kind, str) or kind not in _ACTIONS:
-            raise ValueError(
-                "Browser action must be click, fill, select, check or uncheck"
-            )
-        expected = {"type", "target"}
-        value = None
-        if kind in _ACTION_VALUES:
-            expected.add("value")
-        _fields(data, expected, "Browser action")
-        if "value" in expected:
-            value = data["value"]
-            if not isinstance(value, str) or len(value) > _MAX_TEXT:
-                raise ValueError(
-                    f"Browser action value must be a string of up to {_MAX_TEXT} characters"
-                )
-        return cls(kind, _target(data["target"]), value)
-
-    def to_dict(self):
-        result = {"type": self.kind, "target": self.target}
-        if self.value is not None:
-            result["value"] = self.value
-        return result
-
-
-@dataclass(frozen=True)
-class _Observation:
-    kind: str
-    target: str
-
-    @classmethod
-    def from_dict(cls, data):
-        _fields(data, {"type", "target"}, "Browser observation")
-        kind = data["type"]
-        if not isinstance(kind, str) or kind not in _OBSERVATIONS:
-            raise ValueError(
-                "Browser observation must be text, value, number or checked"
-            )
-        return cls(kind, _target(data["target"]))
-
-    def to_dict(self):
-        return {"type": self.kind, "target": self.target}
 
 
 @dataclass(frozen=True)
@@ -182,9 +123,7 @@ class _Task:
         if len(case_id) > 256:
             raise ValueError("Browser task ID exceeds 256 characters")
         if not isinstance(actions, list) or len(actions) > _MAX_ACTIONS:
-            raise ValueError(
-                f"Browser task actions must be a list of up to {_MAX_ACTIONS} actions"
-            )
+            raise ValueError(f"Browser task actions must be a list of up to {_MAX_ACTIONS} actions")
         return cls(
             case_id,
             _fixture_path(data["page"]),
@@ -207,43 +146,33 @@ class BrowserPlan:
 
     dataset_id: str
     fixtures: tuple[_Fixture, ...]
-    tasks: tuple[_Task, ...]
+    tasks: tuple[_Task | EpisodeTask, ...]
+    schema_version: int = BROWSER_SCHEMA_VERSION
 
     @classmethod
     def load(cls, path: Path, *, fixture_root: Path | None = None):
         path = Path(path)
-        root = (path.parent if fixture_root is None else Path(fixture_root)).resolve(
-            strict=True
-        )
+        root = (path.parent if fixture_root is None else Path(fixture_root)).resolve(strict=True)
         if not root.is_dir():
             raise ValueError("Fixture root must be a directory")
         data = load_json(_bounded_read(path, _MAX_FILE_BYTES).decode("utf-8"))
-        return cls._from_manifest(
-            data, lambda filename: _read_local_fixture(root, filename)
-        )
+        return cls._from_manifest(data, lambda filename: _read_local_fixture(root, filename))
 
     @classmethod
     def _from_manifest(cls, data, read_fixture):
-        _fields(
-            data, {"schema_version", "dataset_id", "fixtures", "tasks"}, "Browser plan"
-        )
-        if (
-            type(data["schema_version"]) is not int
-            or data["schema_version"] != BROWSER_SCHEMA_VERSION
+        _fields(data, {"schema_version", "dataset_id", "fixtures", "tasks"}, "Browser plan")
+        version = data["schema_version"]
+        if type(version) is not int or version not in (
+            BROWSER_SCHEMA_VERSION,
+            EPISODE_SCHEMA_VERSION,
         ):
             raise ValueError(
-                f"Browser plan schema_version must be {BROWSER_SCHEMA_VERSION}"
+                f"Browser plan schema_version must be {BROWSER_SCHEMA_VERSION} or {EPISODE_SCHEMA_VERSION}"
             )
         dataset_id = _digest(data["dataset_id"], "Browser plan dataset_id")
-        if (
-            not isinstance(data["fixtures"], list)
-            or not 1 <= len(data["fixtures"]) <= _MAX_FILES
-        ):
+        if not isinstance(data["fixtures"], list) or not 1 <= len(data["fixtures"]) <= _MAX_FILES:
             raise ValueError(f"Browser plan requires 1 to {_MAX_FILES} fixture files")
-        if (
-            not isinstance(data["tasks"], list)
-            or not 1 <= len(data["tasks"]) <= _MAX_CASES
-        ):
+        if not isinstance(data["tasks"], list) or not 1 <= len(data["tasks"]) <= _MAX_CASES:
             raise ValueError(f"Browser plan requires 1 to {_MAX_CASES} tasks")
 
         fixtures = {}
@@ -254,18 +183,15 @@ class BrowserPlan:
                 raise ValueError(f"Duplicate fixture path {fixture.path!r}")
             total_bytes += len(fixture.body)
             if total_bytes > _MAX_TOTAL_BYTES:
-                raise ValueError(
-                    f"Plan fixtures exceed the {_MAX_TOTAL_BYTES}-byte limit"
-                )
+                raise ValueError(f"Plan fixtures exceed the {_MAX_TOTAL_BYTES}-byte limit")
             fixtures[fixture.path] = fixture
         documents = {
-            path
-            for path, fixture in fixtures.items()
-            if fixture.resource[1] == "document"
+            path for path, fixture in fixtures.items() if fixture.resource[1] == "document"
         }
         tasks = {}
+        task_type = _Task if version == BROWSER_SCHEMA_VERSION else EpisodeTask
         for item in data["tasks"]:
-            task = _Task.from_dict(item)
+            task = task_type.from_dict(item)
             if task.case_id in tasks:
                 raise ValueError(f"Duplicate browser task ID {task.case_id!r}")
             if task.page not in documents:
@@ -277,11 +203,12 @@ class BrowserPlan:
             dataset_id,
             tuple(fixtures[path] for path in sorted(fixtures)),
             tuple(tasks[key] for key in sorted(tasks)),
+            version,
         )
 
     def to_dict(self):
         return {
-            "schema_version": BROWSER_SCHEMA_VERSION,
+            "schema_version": self.schema_version,
             "dataset_id": self.dataset_id,
             "fixtures": [fixture.to_dict() for fixture in self.fixtures],
             "tasks": [task.to_dict() for task in self.tasks],
@@ -297,9 +224,7 @@ class BrowserPlan:
             raise ValueError(
                 f"Browser plan dataset_id does not match benchmark dataset {dataset_id}"
             )
-        unknown = {task.case_id for task in self.tasks} - {
-            case.id for case in dataset.cases
-        }
+        unknown = {task.case_id for task in self.tasks} - {case.id for case in dataset.cases}
         if unknown:
             raise ValueError(f"Browser task refers to unknown case {min(unknown)!r}")
 
@@ -314,11 +239,16 @@ class BrowserOutcome:
     page: str
     error: str | None = None
     stage: str | None = None
+    episode: EpisodeTrace | None = None
 
     @classmethod
     def _from_dict(cls, data):
         base = {"id", "page", "completed_actions", "value", "status"}
         status = data.get("status") if isinstance(data, dict) else None
+        episode = None
+        if isinstance(data, dict) and "episode" in data:
+            base.add("episode")
+            episode = EpisodeTrace._from_dict(data["episode"])
         if status == "recorded":
             _fields(data, base, "Recorded browser outcome")
             value = _answer(data["value"], "Observed browser value")
@@ -326,27 +256,24 @@ class BrowserOutcome:
         elif status == "abstained":
             _fields(data, base | {"error", "stage"}, "Abstained browser outcome")
             error, stage = data["error"], data["stage"]
-            if (
-                data["value"] is not None
-                or stage not in ("navigation", "action", "observation")
-                or error
-                not in (
-                    "timeout",
-                    "browser_error",
-                    "outside_fixture",
-                    "observation_too_long",
-                    "invalid_number",
-                )
-            ):
+            stages = ("navigation", "action", "observation")
+            errors = (
+                "timeout",
+                "browser_error",
+                "outside_fixture",
+                "observation_too_long",
+                "invalid_number",
+            )
+            if episode is not None:
+                stages = (*stages, "policy")
+                errors = tuple(_EPISODE_ERRORS - {"success"})
+            if data["value"] is not None or stage not in stages or error not in errors:
                 raise ValueError("Invalid abstained browser outcome")
             value = None
         else:
             raise ValueError("Invalid browser outcome status")
         completed_actions = data["completed_actions"]
-        if (
-            type(completed_actions) is not int
-            or not 0 <= completed_actions <= _MAX_ACTIONS
-        ):
+        if type(completed_actions) is not int or not 0 <= completed_actions <= _MAX_ACTIONS:
             raise ValueError("Invalid completed browser action count")
         return cls(
             _label(data["id"], "Browser outcome case ID"),
@@ -355,6 +282,7 @@ class BrowserOutcome:
             _fixture_path(data["page"]),
             error,
             stage,
+            episode,
         )
 
     def to_dict(self):
@@ -367,6 +295,8 @@ class BrowserOutcome:
         }
         if self.error:
             result.update(error=self.error, stage=self.stage)
+        if self.episode is not None:
+            result["episode"] = self.episode.to_dict()
         return result
 
 
@@ -379,6 +309,7 @@ class BrowserRun:
     browser_version: str
     timeout_ms: int
     outcomes: tuple[BrowserOutcome, ...]
+    schema_version: int = BROWSER_SCHEMA_VERSION
 
     @property
     def predictions(self):
@@ -392,7 +323,7 @@ class BrowserRun:
     def to_dict(self):
         predictions = self.predictions
         report = {
-            "schema_version": BROWSER_SCHEMA_VERSION,
+            "schema_version": self.schema_version,
             "plan_id": self.plan_id,
             "browser": {"engine": "chromium", "version": self.browser_version},
             "timeout_ms": self.timeout_ms,
@@ -487,9 +418,7 @@ def _run_task(context, task, fixtures, timeout_ms, browser_error, timeout_error)
     deadline = monotonic() + timeout_ms / 1000
     stage, current, completed = "navigation", task.page, 0
     try:
-        page.goto(
-            f"{_ORIGIN}/{task.page}", wait_until="load", timeout=_remaining(deadline)
-        )
+        page.goto(f"{_ORIGIN}/{task.page}", wait_until="load", timeout=_remaining(deadline))
         current = _current_page(page, fixtures)
         stage = "action"
         for action in task.actions:
@@ -509,11 +438,89 @@ def _run_task(context, task, fixtures, timeout_ms, browser_error, timeout_error)
     return BrowserOutcome(task.case_id, None, completed, current, reason, stage)
 
 
+def _episode_frame(page, task, deadline):
+    values = []
+    for signal in task.observations:
+        if signal.optional:
+            _remaining(deadline)
+            locator = page.get_by_test_id(signal.observation.target)
+            count = locator.count()
+            if count > 1:
+                raise _TaskError("ambiguous_observation")
+            if count == 0 or not locator.is_visible():
+                values.append((signal.name, None))
+                continue
+        values.append((signal.name, _observe(page, signal.observation, deadline)))
+    return tuple(values)
+
+
+def _run_episode(context, task, fixtures, timeout_ms, browser_error, timeout_error):
+    page = context.new_page()
+    deadline = monotonic() + timeout_ms / 1000
+    state = task.policy.initial_state
+    stage, current, completed = "navigation", task.page, 0
+    steps, trace_bytes = [], 0
+    try:
+        page.goto(f"{_ORIGIN}/{task.page}", wait_until="load", timeout=_remaining(deadline))
+        current = _current_page(page, fixtures)
+        while True:
+            stage = "observation"
+            frame = _episode_frame(page, task, deadline)
+            if _current_page(page, fixtures) != current:
+                raise _TaskError("observation_page_changed")
+            decision, reason, result = task._evaluate(state, frame, completed)
+            step = EpisodeStep(current, state, frame, decision)
+            trace_bytes += len(json_text(step.to_dict()))
+            if trace_bytes > _MAX_CASE_TRACE_BYTES:
+                raise _TaskError("trace_limit")
+            steps.append(step)
+            if reason is not None:
+                trace = EpisodeTrace(reason, tuple(steps))
+                if reason == "success":
+                    return BrowserOutcome(task.case_id, result, completed, current, episode=trace)
+                return BrowserOutcome(
+                    task.case_id, None, completed, current, reason, "policy", trace
+                )
+            stage = "action"
+            _act(page, decision.action, deadline)
+            current = _current_page(page, fixtures)
+            completed += 1
+            state = decision.next_state
+    except _TaskError as error:
+        reason = str(error)
+    except timeout_error:
+        reason = "timeout"
+    except browser_error:
+        reason = "browser_error"
+    return BrowserOutcome(
+        task.case_id,
+        None,
+        completed,
+        current,
+        reason,
+        stage,
+        EpisodeTrace(reason, tuple(steps)),
+    )
+
+
+def _verify_outcome(task, outcome, documents):
+    if outcome.case_id != task.case_id or outcome.page not in documents:
+        raise ValueError(f"Browser outcome for {task.case_id!r} does not match its task or fixture")
+    if isinstance(task, EpisodeTask):
+        _verify_episode(task, outcome, documents)
+    elif (
+        outcome.episode is not None
+        or outcome.completed_actions > len(task.actions)
+        or (outcome.error is None and outcome.completed_actions != len(task.actions))
+    ):
+        raise ValueError(
+            f"Browser outcome for {task.case_id!r} does not match its original action plan"
+        )
+
+
 def _validate_timeout(timeout_ms):
     if type(timeout_ms) is not int or not 1 <= timeout_ms <= 60_000:
-        raise ValueError(
-            "Browser timeout must be between 1 and 60000 milliseconds per case"
-        )
+        raise ValueError("Browser timeout must be between 1 and 60000 milliseconds per case")
 
 
 @contextmanager
@@ -521,9 +528,7 @@ def _open_chromium(plan):
     try:
         from playwright.sync_api import Error, TimeoutError, sync_playwright
     except ImportError as error:
-        raise ValueError(
-            "Install the AgentLab browser extra to run browser benchmarks"
-        ) from error
+        raise ValueError("Install the AgentLab browser extra to run browser benchmarks") from error
     fixtures = {f"{_ORIGIN}/{fixture.path}": fixture for fixture in plan.fixtures}
     with sync_playwright() as playwright:
         try:
@@ -545,9 +550,8 @@ def _open_chromium(plan):
                 )
                 try:
                     _local_routes(context, fixtures)
-                    outcome = _run_task(
-                        context, task, fixtures, timeout_ms, Error, TimeoutError
-                    )
+                    run = _run_episode if isinstance(task, EpisodeTask) else _run_task
+                    outcome = run(context, task, fixtures, timeout_ms, Error, TimeoutError)
                 finally:
                     context.close()
             except Error as error:
@@ -572,4 +576,75 @@ def run_browser_benchmark(
     _validate_timeout(timeout_ms)
     with _open_chromium(plan) as (version, execute):
         outcomes = tuple(execute(task, timeout_ms) for task in plan.tasks)
-    return BrowserRun(plan.dataset_id, plan.id, version, timeout_ms, outcomes)
+    return BrowserRun(plan.dataset_id, plan.id, version, timeout_ms, outcomes, plan.schema_version)
+
+
+def replay_browser_trace(dataset: BenchmarkDataset, plan: BrowserPlan, trace, *, rerun=False):
+    """Recompute an exported trace's decisions and optionally rerun its browser cases."""
+    plan.require_dataset(dataset)
+    _fields(
+        trace,
+        {
+            "schema_version",
+            "plan_id",
+            "browser",
+            "timeout_ms",
+            "prediction_id",
+            "predictions",
+            "outcomes",
+            "run_id",
+        },
+        "Browser run trace",
+    )
+    if (
+        type(trace["schema_version"]) is not int
+        or trace["schema_version"] != plan.schema_version
+        or trace["plan_id"] != plan.id
+    ):
+        raise ValueError("Browser trace does not match the plan version or checksum")
+    _validate_timeout(trace["timeout_ms"])
+    browser = trace["browser"]
+    _fields(browser, {"engine", "version"}, "Trace browser")
+    if browser["engine"] != "chromium":
+        raise ValueError("Browser trace uses an unknown engine")
+    version = _label(browser["version"], "Trace Chromium version")
+    outcomes = trace["outcomes"]
+    if not isinstance(outcomes, list) or len(outcomes) != len(plan.tasks):
+        raise ValueError("Replay requires a complete browser run trace")
+    outcomes = tuple(BrowserOutcome._from_dict(item) for item in outcomes)
+    documents = {fixture.path for fixture in plan.fixtures if fixture.resource[1] == "document"}
+    for task, outcome in zip(plan.tasks, outcomes):
+        _verify_outcome(task, outcome, documents)
+    run = BrowserRun(
+        plan.dataset_id,
+        plan.id,
+        version,
+        trace["timeout_ms"],
+        outcomes,
+        plan.schema_version,
+    )
+    if json_text(run.to_dict()) != json_text(trace):
+        raise ValueError("Browser trace predictions or checksums differ from its outcomes")
+    if rerun:
+        with _open_chromium(plan) as (actual_version, execute):
+            if actual_version != version:
+                raise ValueError(
+                    f"Trace uses Chromium {version} but the browser uses {actual_version}"
+                )
+            for task, saved in zip(plan.tasks, outcomes):
+                actual = execute(task, run.timeout_ms)
+                if actual != saved:
+                    raise ValueError(f"Browser replay differs for case {task.case_id!r}")
+    episodes = tuple(item.episode for item in outcomes if item.episode is not None)
+    return {
+        "run_id": trace["run_id"],
+        "plan_id": plan.id,
+        "cases": len(outcomes),
+        "rerun": rerun,
+        "steps": sum(len(episode.steps) for episode in episodes),
+        "reward": sum(episode.reward for episode in episodes),
+    }
+
+
+def load_browser_trace(path: Path):
+    return load_json(_bounded_read(Path(path), _MAX_TRACE_BYTES).decode("utf-8"))

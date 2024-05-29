@@ -59,7 +59,9 @@ def _evaluate(plan, trial):
 
 
 def _outcome_hash(trial_id, state, attempts, outcome):
-    return fingerprint({"trial": trial_id, "state": state, "attempts": attempts, "outcome": outcome})
+    return fingerprint(
+        {"trial": trial_id, "state": state, "attempts": attempts, "outcome": outcome}
+    )
 
 
 class _LeasedStore:
@@ -68,7 +70,9 @@ class _LeasedStore:
             raise ValueError("Cannot create a read-only store")
         mode = "rwc" if create else "ro" if readonly else "rw"
         self.connection = sqlite3.connect(
-            Path(path).resolve().as_uri() + f"?mode={mode}", uri=True, isolation_level=None,
+            Path(path).resolve().as_uri() + f"?mode={mode}",
+            uri=True,
+            isolation_level=None,
         )
         self.connection.row_factory = sqlite3.Row
 
@@ -104,10 +108,13 @@ class _LeasedStore:
         return token
 
     def _delete_claim(self, position, token):
-        return self.connection.execute(
-            "DELETE FROM worker_leases WHERE position = ? AND token = ?",
-            (position, token),
-        ).rowcount == 1
+        return (
+            self.connection.execute(
+                "DELETE FROM worker_leases WHERE position = ? AND token = ?",
+                (position, token),
+            ).rowcount
+            == 1
+        )
 
     def _release_claim(self, position, token):
         with suppress(sqlite3.Error), self._transaction(write=True):
@@ -123,16 +130,19 @@ class ExperimentStore(_LeasedStore):
                 if self.load_plan().id != plan.id:
                     raise ValueError("Store already contains a different plan")
                 return False
-            if identity != (0, 0) or self.connection.execute(
-                "SELECT 1 FROM sqlite_master LIMIT 1"
-            ).fetchone() is not None:
+            if (
+                identity != (0, 0)
+                or self.connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+                is not None
+            ):
                 raise ValueError("The file is not an empty or supported AgentLab v2 store")
             self.connection.execute(_METADATA_SCHEMA)
             self.connection.execute(_TRIAL_SCHEMA)
             self.connection.execute(_LEASE_SCHEMA)
             self.connection.execute("CREATE INDEX trial_state ON trials (state, position)")
             self.connection.execute(
-                "INSERT INTO metadata VALUES (1, ?, ?)", (json_text(plan.to_dict()), plan.id),
+                "INSERT INTO metadata VALUES (1, ?, ?)",
+                (json_text(plan.to_dict()), plan.id),
             )
             self.connection.executemany(
                 "INSERT INTO trials (position, id, configuration, sample_id) VALUES (?, ?, ?, ?)",
@@ -159,7 +169,10 @@ class ExperimentStore(_LeasedStore):
     @staticmethod
     def _validate_trial(row, trial):
         if (row["id"], row["configuration"], row["sample_id"], row["position"]) != (
-            trial.id, json_text(trial.configuration), trial.sample.id, trial.position,
+            trial.id,
+            json_text(trial.configuration),
+            trial.sample.id,
+            trial.position,
         ):
             raise ValueError(f"Stored trial at position {row['position']} does not match the plan")
 
@@ -222,8 +235,15 @@ class ExperimentStore(_LeasedStore):
             updated = self.connection.execute(
                 "UPDATE trials SET state = ?, attempts = ?, outcome = ?, outcome_hash = ?, passed = ? "
                 "WHERE position = ? AND state = 'pending' AND attempts = ?",
-                (state, attempts, json_text(outcome), _outcome_hash(trial.id, state, attempts, outcome),
-                 passed, trial.position, attempts - 1),
+                (
+                    state,
+                    attempts,
+                    json_text(outcome),
+                    _outcome_hash(trial.id, state, attempts, outcome),
+                    passed,
+                    trial.position,
+                    attempts - 1,
+                ),
             )
             return updated.rowcount == 1
 
@@ -231,9 +251,12 @@ class ExperimentStore(_LeasedStore):
         """Describe available and leased pending trials without claiming any work."""
         with self._transaction():
             plan = self.load_plan()
-            has_leases = self.connection.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'worker_leases'"
-            ).fetchone() is not None
+            has_leases = (
+                self.connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'worker_leases'"
+                ).fetchone()
+                is not None
+            )
             if has_leases:
                 now = _now_ms()
                 row = self.connection.execute(
@@ -269,8 +292,11 @@ class ExperimentStore(_LeasedStore):
         )
         for row in rows:
             yield {
-                "position": row["position"], "id": row["id"], "sample_id": row["sample_id"],
-                "configuration": load_json(row["configuration"]), "state": row["state"],
+                "position": row["position"],
+                "id": row["id"],
+                "sample_id": row["sample_id"],
+                "configuration": load_json(row["configuration"]),
+                "state": row["state"],
                 "attempts": row["attempts"],
                 "outcome": None if row["outcome"] is None else load_json(row["outcome"]),
             }
@@ -283,8 +309,17 @@ class ExperimentStore(_LeasedStore):
             "COUNT(CASE WHEN state = 'failed' THEN 1 END) AS failed, "
             "COALESCE(SUM(passed), 0) AS passed FROM trials GROUP BY configuration ORDER BY configuration"
         )
-        report = {"plan_id": plan.id, "name": plan.name, "evaluator": plan.evaluator,
-                  "total": 0, "pending": 0, "completed": 0, "failed": 0, "passed": 0, "groups": []}
+        report = {
+            "plan_id": plan.id,
+            "name": plan.name,
+            "evaluator": plan.evaluator,
+            "total": 0,
+            "pending": 0,
+            "completed": 0,
+            "failed": 0,
+            "passed": 0,
+            "groups": [],
+        }
         for group in groups:
             summary = dict(group)
             summary["configuration"] = load_json(summary["configuration"])
@@ -322,12 +357,14 @@ class ExperimentStore(_LeasedStore):
         if not isinstance(outcome, dict) or row["attempts"] < 1:
             raise ValueError(f"Invalid outcome at position {trial.position}")
         if state == "completed" and (
-            outcome.keys() != {"observed", "passed"} or type(outcome["passed"]) is not bool
+            outcome.keys() != {"observed", "passed"}
+            or type(outcome["passed"]) is not bool
             or int(outcome["passed"]) != row["passed"]
         ):
             raise ValueError(f"Pass flag does not match the outcome at position {trial.position}")
         if state == "failed" and (
-            outcome.keys() != {"error"} or not isinstance(outcome["error"], str)
+            outcome.keys() != {"error"}
+            or not isinstance(outcome["error"], str)
             or row["passed"] is not None
         ):
             raise ValueError(f"Invalid failure record at position {trial.position}")

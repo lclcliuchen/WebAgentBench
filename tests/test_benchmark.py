@@ -31,18 +31,37 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(report["dataset_id"], self.dataset.id)
         self.assertEqual(report["prediction_id"], self.predictions.id)
         self.assertEqual(report["source"], {"name": "example-runner", "version": "fixture-1"})
-        self.assertEqual(report["metrics"], {
-            "total": 6, "recorded": 5, "answered": 4, "passed": 2, "incorrect": 1, "invalid": 1,
-            "abstained": 1, "missing": 1, "coverage": 4 / 6, "accuracy": 2 / 6, "answered_accuracy": 0.5,
-        })
+        self.assertEqual(
+            report["metrics"],
+            {
+                "total": 6,
+                "recorded": 5,
+                "answered": 4,
+                "passed": 2,
+                "incorrect": 1,
+                "invalid": 1,
+                "abstained": 1,
+                "missing": 1,
+                "coverage": 4 / 6,
+                "accuracy": 2 / 6,
+                "answered_accuracy": 0.5,
+            },
+        )
         self.assertEqual(report["groups"]["numeric"]["coverage"], 1.0)
         self.assertEqual(report["groups"]["routing"]["coverage"], 0.5)
         self.assertEqual(report["groups"]["routing"]["accuracy"], 0.25)
         statuses = {row["id"]: row["status"] for row in report["cases"]}
-        self.assertEqual(statuses, {
-            "classification": "incorrect", "count": "invalid", "fallback": "abstained",
-            "forecast": "passed", "routing": "passed", "unanswered": "missing",
-        })
+        self.assertEqual(
+            statuses,
+            {
+                "classification": "incorrect",
+                "count": "invalid",
+                "fallback": "abstained",
+                "forecast": "passed",
+                "routing": "passed",
+                "unanswered": "missing",
+            },
+        )
 
     def test_hashes_are_stable_across_order_and_detect_mutated_answers_or_source(self):
         reordered = self.dataset.to_dict()
@@ -62,23 +81,37 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(self.predictions.source["version"], "fixture-1")
 
     def test_numeric_tolerance_boundaries_and_large_integer_precision(self):
-        dataset = BenchmarkDataset.from_dict({
-            "schema_version": 1, "name": "precision",
-            "cases": [
-                {"id": "boundary", "expected": 1, "tolerance": 0.1},
-                {"id": "large", "expected": 9007199254740993},
-                {"id": "large-exponent", "expected": 1e308},
-                {"id": "unicode", "expected": "Straße", "casefold": True},
-            ],
-        })
-        predictions = RecordedPredictions.from_dict(_predictions(
-            dataset, ("boundary", 1.1), ("large", 9007199254740992.0),
-            ("large-exponent", 10**308), ("unicode", "STRASSE"),
-        ))
+        dataset = BenchmarkDataset.from_dict(
+            {
+                "schema_version": 1,
+                "name": "precision",
+                "cases": [
+                    {"id": "boundary", "expected": 1, "tolerance": 0.1},
+                    {"id": "large", "expected": 9007199254740993},
+                    {"id": "large-exponent", "expected": 1e308},
+                    {"id": "unicode", "expected": "Straße", "casefold": True},
+                ],
+            }
+        )
+        predictions = RecordedPredictions.from_dict(
+            _predictions(
+                dataset,
+                ("boundary", 1.1),
+                ("large", 9007199254740992.0),
+                ("large-exponent", 10**308),
+                ("unicode", "STRASSE"),
+            )
+        )
         report = evaluate_predictions(dataset, predictions, details=True, require_complete=True)
-        self.assertEqual([case["status"] for case in report["cases"]], [
-            "passed", "incorrect", "passed", "passed",
-        ])
+        self.assertEqual(
+            [case["status"] for case in report["cases"]],
+            [
+                "passed",
+                "incorrect",
+                "passed",
+                "passed",
+            ],
+        )
 
     def test_empty_and_incomplete_artifacts_report_missing_coverage(self):
         empty = RecordedPredictions.from_dict(_predictions(self.dataset))
@@ -106,10 +139,14 @@ class BenchmarkTests(unittest.TestCase):
             ({"id": "a", "expected": "pass", "casefold": 1}, "must be a boolean"),
         ):
             with self.subTest(case=case), self.assertRaisesRegex(ValueError, error):
-                BenchmarkDataset.from_dict({"schema_version": 1, "name": "invalid", "cases": [case]})
+                BenchmarkDataset.from_dict(
+                    {"schema_version": 1, "name": "invalid", "cases": [case]}
+                )
         duplicate = {"id": "a", "expected": 1}
         with self.assertRaisesRegex(ValueError, "Duplicate benchmark case ID"):
-            BenchmarkDataset.from_dict({"schema_version": 1, "name": "duplicate", "cases": [duplicate, duplicate]})
+            BenchmarkDataset.from_dict(
+                {"schema_version": 1, "name": "duplicate", "cases": [duplicate, duplicate]}
+            )
         for value in (float("inf"), True, {"answer": "text"}):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "finite number"):
                 RecordedPredictions.from_dict(_predictions(self.dataset, ("forecast", value)))
@@ -124,16 +161,25 @@ class BenchmarkTests(unittest.TestCase):
 
         def cli(*args):
             return subprocess.run(
-                cmd + [str(arg) for arg in args], cwd=ROOT, env=env,
-                capture_output=True, text=True, timeout=10,
+                cmd + [str(arg) for arg in args],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
             )
 
         result = cli("describe", DATASET)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {
-            "dataset_id": self.dataset.id, "name": "recorded-answer-basics",
-            "cases": 6, "groups": {"numeric": 2, "routing": 4},
-        })
+        self.assertEqual(
+            json.loads(result.stdout),
+            {
+                "dataset_id": self.dataset.id,
+                "name": "recorded-answer-basics",
+                "cases": 6,
+                "groups": {"numeric": 2, "routing": 4},
+            },
+        )
         result = cli("evaluate", DATASET, PREDICTIONS, "--details")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["metrics"]["passed"], 2)

@@ -1,0 +1,223 @@
+{
+  "schema_version": 2,
+  "dataset_id": "6094bc5b135b17b747e667391522faf683b00bf2b06b896a0114ece0663dc109",
+  "fixtures": [
+    {
+      "path": "pages/catalog.html",
+      "sha256": "752425d02c32db3c9aff7d9e421af253f4ad0a618ba3225cd7d8b9849a0a3731"
+    },
+    {
+      "path": "pages/counter.html",
+      "sha256": "1986cbdd0fc47fa287cbe9b80e8e96419b861ecc2ccdb1ec17dc52432e8ea7ac"
+    },
+    {
+      "path": "pages/counter.js",
+      "sha256": "bb20a9a0d93625436d8961a635680af1263cd7bb92145a30be456250a03c2ef9"
+    },
+    {
+      "path": "pages/form.html",
+      "sha256": "5cce0716f1f857d715c13bce7301c390f73406b42965174062e52abb16ac8d15"
+    },
+    {
+      "path": "pages/form.js",
+      "sha256": "6c0e7acf22e3e3643cc8a4db474f79b3a1576e14d8eb40bca8080f394d3e4de7"
+    },
+    {
+      "path": "pages/item.html",
+      "sha256": "2549e316e3fcd3e1a385148c20847d1fe41d900b881d802400c2461e779334e4"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "copy-reference",
+      "page": "pages/form.html",
+      "max_steps": 2,
+      "observations": [
+        {
+          "name": "state",
+          "type": "text",
+          "target": "state"
+        },
+        {
+          "name": "reference",
+          "type": "text",
+          "target": "reference"
+        },
+        {
+          "name": "receipt",
+          "type": "text",
+          "target": "receipt",
+          "optional": true
+        }
+      ],
+      "result": "receipt",
+      "success": [
+        {
+          "observation": "state",
+          "op": "eq",
+          "value": "approved"
+        }
+      ],
+      "failure": [
+        {
+          "observation": "state",
+          "op": "eq",
+          "value": "invalid"
+        }
+      ],
+      "policy": {
+        "initial_state": "enter",
+        "states": [
+          {
+            "name": "enter",
+            "rules": [
+              {
+                "when": [
+                  {
+                    "observation": "state",
+                    "op": "eq",
+                    "value": "waiting"
+                  }
+                ],
+                "action": {
+                  "type": "fill",
+                  "target": "entry",
+                  "value_from": "reference"
+                },
+                "next_state": "submit"
+              }
+            ]
+          },
+          {
+            "name": "submit",
+            "rules": [
+              {
+                "when": [
+                  {
+                    "observation": "receipt",
+                    "op": "missing"
+                  }
+                ],
+                "action": {
+                  "type": "click",
+                  "target": "submit"
+                },
+                "next_state": "done"
+              }
+            ]
+          },
+          {
+            "name": "done",
+            "rules": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "count-items",
+      "page": "pages/counter.html",
+      "max_steps": 3,
+      "observations": [
+        {
+          "name": "count",
+          "type": "number",
+          "target": "count"
+        }
+      ],
+      "result": "count",
+      "success": [
+        {
+          "observation": "count",
+          "op": "eq",
+          "value": 3
+        }
+      ],
+      "policy": {
+        "initial_state": "count",
+        "states": [
+          {
+            "name": "count",
+            "rules": [
+              {
+                "when": [
+                  {
+                    "observation": "count",
+                    "op": "lt",
+                    "value": 3
+                  }
+                ],
+                "action": {
+                  "type": "click",
+                  "target": "add"
+                },
+                "next_state": "count"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "navigate-catalog",
+      "page": "pages/catalog.html",
+      "max_steps": 2,
+      "observations": [
+        {
+          "name": "state",
+          "type": "text",
+          "target": "state"
+        },
+        {
+          "name": "item",
+          "type": "text",
+          "target": "item",
+          "optional": true
+        }
+      ],
+      "result": "item",
+      "success": [
+        {
+          "observation": "state",
+          "op": "eq",
+          "value": "item"
+        },
+        {
+          "observation": "item",
+          "op": "present"
+        }
+      ],
+      "policy": {
+        "initial_state": "browse",
+        "states": [
+          {
+            "name": "browse",
+            "rules": [
+              {
+                "when": [
+                  {
+                    "observation": "item",
+                    "op": "missing"
+                  },
+                  {
+                    "observation": "state",
+                    "op": "eq",
+                    "value": "catalog"
+                  }
+                ],
+                "action": {
+                  "type": "click",
+                  "target": "inspect"
+                },
+                "next_state": "detail"
+              }
+            ]
+          },
+          {
+            "name": "detail",
+            "rules": []
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -80,9 +80,7 @@ class BrowserPlanTests(unittest.TestCase):
             ]
             tasks = [_task("a", actions=actions), _task("b")]
             original = BrowserPlan.load(_write_plan(root, dataset, fixtures, tasks))
-            reordered = BrowserPlan.load(
-                _write_plan(root, dataset, fixtures[::-1], tasks[::-1])
-            )
+            reordered = BrowserPlan.load(_write_plan(root, dataset, fixtures[::-1], tasks[::-1]))
             changed = BrowserPlan.load(
                 _write_plan(
                     root,
@@ -123,9 +121,7 @@ class BrowserPlanTests(unittest.TestCase):
                     path = _write_plan(
                         root, dataset, [{**fixture, "path": reference}], [_task("a")]
                     )
-                    with self.assertRaisesRegex(
-                        ValueError, "relative path|inside the fixture"
-                    ):
+                    with self.assertRaisesRegex(ValueError, "relative path|inside the fixture"):
                         BrowserPlan.load(path, fixture_root=fixture_root)
 
     def test_rejects_other_action_types_selectors_and_excess_actions(self):
@@ -142,9 +138,7 @@ class BrowserPlanTests(unittest.TestCase):
             )
             for actions in rejected:
                 with self.subTest(actions=actions[:1]):
-                    path = _write_plan(
-                        root, dataset, [fixture], [_task("a", actions=actions)]
-                    )
+                    path = _write_plan(root, dataset, [fixture], [_task("a", actions=actions)])
                     with self.assertRaises(ValueError):
                         BrowserPlan.load(path)
 
@@ -153,9 +147,7 @@ class BrowserPlanTests(unittest.TestCase):
             root = Path(tmp)
             dataset = _dataset(("a", "text"))
             fixture = _file(root, "page.html", "text")
-            plan = BrowserPlan.load(
-                _write_plan(root, dataset, [fixture], [_task("unknown")])
-            )
+            plan = BrowserPlan.load(_write_plan(root, dataset, [fixture], [_task("unknown")]))
             with self.assertRaisesRegex(ValueError, "dataset_id does not match"):
                 run_browser_benchmark(_dataset(("a", "different")), plan)
             with self.assertRaisesRegex(ValueError, "unknown case 'unknown'"):
@@ -175,22 +167,14 @@ class BrowserPlanTests(unittest.TestCase):
             (valid_url, "GET", "script"),
         ):
             with self.subTest(url=url, method=method, kind=kind):
-                route = Mock(
-                    request=SimpleNamespace(url=url, method=method, resource_type=kind)
-                )
+                route = Mock(request=SimpleNamespace(url=url, method=method, resource_type=kind))
                 serve(route)
                 route.abort.assert_called_once_with()
                 route.fulfill.assert_not_called()
-        route = Mock(
-            request=SimpleNamespace(
-                url=valid_url, method="GET", resource_type="document"
-            )
-        )
+        route = Mock(request=SimpleNamespace(url=valid_url, method="GET", resource_type="document"))
         serve(route)
         route.abort.assert_not_called()
-        self.assertEqual(
-            route.fulfill.call_args.kwargs["body"], fixtures[valid_url].body
-        )
+        self.assertEqual(route.fulfill.call_args.kwargs["body"], fixtures[valid_url].body)
         self.assertEqual(route.fulfill.call_args.kwargs["status"], 200)
         websocket = Mock()
         context.route_web_socket.call_args.args[1](websocket)

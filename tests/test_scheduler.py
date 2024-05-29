@@ -36,7 +36,10 @@ class SchedulerTests(unittest.TestCase):
                     self.assertEqual(other.run(limit=1)["processed"], 1)
             return _evaluate(plan, trial)
 
-        with ExperimentStore(self.path) as store, patch("agentlab.store._evaluate", side_effect=interleave):
+        with (
+            ExperimentStore(self.path) as store,
+            patch("agentlab.store._evaluate", side_effect=interleave),
+        ):
             self.assertEqual(store.run(limit=1), {"processed": 1, "completed": 1, "failed": 0})
             self.assertEqual(order, [0, 1])
             self.assertEqual([row["attempts"] for row in store.query()], [1, 1])
@@ -57,15 +60,26 @@ with ExperimentStore(sys.argv[1]) as store:
             store.run(lease_seconds=1)
 """
         result = subprocess.run(
-            [sys.executable, "-c", abruptly_exit, str(self.path)], cwd=ROOT, timeout=10,
-            env={**os.environ, "PYTHONPATH": str(ROOT / "src")}, capture_output=True, text=True,
+            [sys.executable, "-c", abruptly_exit, str(self.path)],
+            cwd=ROOT,
+            timeout=10,
+            env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+            capture_output=True,
+            text=True,
         )
         self.assertEqual(result.returncode, 17, result.stderr)
         with ExperimentStore(self.path) as store:
             with patch("agentlab.store._now_ms", return_value=1500):
-                self.assertEqual(store.schedule(), {
-                    "plan_id": self.plan.id, "pending": 2, "queued": 1, "leased": 1, "expired": 0,
-                })
+                self.assertEqual(
+                    store.schedule(),
+                    {
+                        "plan_id": self.plan.id,
+                        "pending": 2,
+                        "queued": 1,
+                        "leased": 1,
+                        "expired": 0,
+                    },
+                )
                 self.assertEqual(store.run(limit=1)["completed"], 1)
                 self.assertEqual(store.run()["processed"], 0)
                 self.assertEqual([row["position"] for row in store.query(state="pending")], [0])
@@ -83,11 +97,20 @@ with ExperimentStore(sys.argv[1]) as store:
                 replacement, token, attempt = store._claim_next(self.plan, 1)
                 self.assertEqual(trial, replacement)
                 self.assertNotEqual(expired_token, token)
-                self.assertFalse(store._commit_claim(
-                    trial, expired_token, old_attempt, "failed", {"error": "stale"}, None,
-                ))
+                self.assertFalse(
+                    store._commit_claim(
+                        trial,
+                        expired_token,
+                        old_attempt,
+                        "failed",
+                        {"error": "stale"},
+                        None,
+                    )
+                )
                 self.assertEqual(store.schedule()["leased"], 1)
-                self.assertTrue(store._commit_claim(trial, token, attempt, *_evaluate(self.plan, trial)))
+                self.assertTrue(
+                    store._commit_claim(trial, token, attempt, *_evaluate(self.plan, trial))
+                )
             result = next(store.query())
             self.assertEqual((result["state"], result["attempts"]), ("completed", 1))
 
@@ -95,9 +118,16 @@ with ExperimentStore(sys.argv[1]) as store:
         with sqlite3.connect(self.path) as old_store:
             old_store.execute("DROP TABLE worker_leases")
         with ExperimentStore(self.path, readonly=True) as store:
-            self.assertEqual(store.schedule(), {
-                "plan_id": self.plan.id, "pending": 2, "queued": 2, "leased": 0, "expired": 0,
-            })
+            self.assertEqual(
+                store.schedule(),
+                {
+                    "plan_id": self.plan.id,
+                    "pending": 2,
+                    "queued": 2,
+                    "leased": 0,
+                    "expired": 0,
+                },
+            )
         with ExperimentStore(self.path) as store:
             self.assertEqual(store.run()["completed"], 2)
             self.assertEqual(store.schedule()["pending"], 0)
@@ -108,13 +138,21 @@ with ExperimentStore(sys.argv[1]) as store:
         command = [sys.executable, "-m", "agentlab"]
         result = subprocess.run(
             command + ["schedule", str(self.path)],
-            cwd=ROOT, env=env, capture_output=True, text=True, timeout=10,
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["queued"], 2)
         result = subprocess.run(
             command + ["run", str(self.path), "--lease-seconds", "0"],
-            cwd=ROOT, env=env, capture_output=True, text=True, timeout=10,
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
         self.assertEqual(result.returncode, 2)
         self.assertIn("Lease duration", result.stderr)
