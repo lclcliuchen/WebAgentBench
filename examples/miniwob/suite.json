@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "name": "official-miniwob-smoke",
+  "cases": [
+    {"id": "button", "task": "click-button", "seed": 42, "max_actions": 1, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "checkboxes", "task": "click-checkboxes", "seed": 42, "max_actions": 12, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "link", "task": "click-link", "seed": 73, "max_actions": 1, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "option", "task": "click-option", "seed": 73, "max_actions": 2, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "sequence", "task": "click-button-sequence", "seed": 73, "max_actions": 2, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "sequence-budget", "task": "click-button-sequence", "seed": 42, "max_actions": 1, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "text", "task": "enter-text", "seed": 42, "max_actions": 2, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {
+      "id": "text-failure",
+      "task": "enter-text",
+      "seed": 73,
+      "max_actions": 2,
+      "timeout_ms": 5000,
+      "policy": {
+        "type": "script",
+        "actions": [{"type": "fill", "text": "wrong fixture response"}, {"type": "submit"}]
+      }
+    }
+  ]
+}

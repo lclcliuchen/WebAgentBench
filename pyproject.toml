@@ -14,6 +14,10 @@ dependencies = []
 
 [project.optional-dependencies]
 browser = ["playwright>=1.48,<2"]
+miniwob = ["browsergym-miniwob==0.14.2", "gymnasium==1.2.0"]
+
+[tool.uv]
+conflicts = [[{ extra = "browser" }, { extra = "miniwob" }]]
 
 [project.scripts]
 agentlab = "agentlab.cli:main"

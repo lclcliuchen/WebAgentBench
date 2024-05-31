@@ -14,7 +14,9 @@ from .browser import (
     replay_browser_trace,
     run_browser_benchmark,
 )
+from .browser_report import compare_browser_runs
 from .browser_store import DEFAULT_LEASE_SECONDS, BrowserRunStore, _validate_shard
+from .miniwob import MiniWoBSuite, load_miniwob_trace, replay_miniwob, run_miniwob
 from .model import Plan, json_text, load_json
 from .store import STATES, ExperimentStore
 
@@ -179,11 +181,57 @@ def _parser():
     browser_score.add_argument("--details", action="store_true")
     browser_score.add_argument("--require-complete", action="store_true")
     browser_score.add_argument("--allow-partial", action="store_true")
+    browser_compare = benchmark_commands.add_parser(
+        "browser-compare", help="compare paired outcomes in two verified browser traces"
+    )
+    browser_compare.add_argument("dataset", type=Path)
+    browser_compare.add_argument("baseline_plan", type=Path)
+    browser_compare.add_argument("baseline_trace", type=Path)
+    browser_compare.add_argument("candidate_plan", type=Path)
+    browser_compare.add_argument("candidate_trace", type=Path)
+    browser_compare.add_argument("--fixture-root", type=Path)
+    browser_compare.add_argument("--allow-partial", action="store_true")
+    browser_compare.add_argument("--details", action="store_true")
+    miniwob = benchmark_commands.add_parser(
+        "miniwob", help="run pinned official local MiniWoB tasks"
+    )
+    miniwob.add_argument("suite", type=Path)
+    miniwob.add_argument("--assets", type=Path, required=True, help="local MiniWoB HTML root")
+    miniwob_replay = benchmark_commands.add_parser(
+        "miniwob-replay", help="verify a recorded MiniWoB run"
+    )
+    miniwob_replay.add_argument("suite", type=Path)
+    miniwob_replay.add_argument("trace", type=Path)
+    miniwob_replay.add_argument(
+        "--assets", type=Path, help="local MiniWoB HTML root for live replay"
+    )
+    miniwob_replay.add_argument(
+        "--rerun", action="store_true", help="repeat the recorded cases in Chromium"
+    )
     return parser
 
 
 def _benchmark(args):
     command = args.benchmark_command
+    if command == "miniwob":
+        return run_miniwob(MiniWoBSuite.load(args.suite), args.assets)
+    if command == "miniwob-replay":
+        return replay_miniwob(
+            MiniWoBSuite.load(args.suite),
+            load_miniwob_trace(args.trace),
+            assets=args.assets,
+            rerun=args.rerun,
+        )
+    if command == "browser-compare":
+        return compare_browser_runs(
+            BenchmarkDataset.load(args.dataset),
+            BrowserPlan.load(args.baseline_plan, fixture_root=args.fixture_root),
+            load_browser_trace(args.baseline_trace),
+            BrowserPlan.load(args.candidate_plan, fixture_root=args.fixture_root),
+            load_browser_trace(args.candidate_trace),
+            allow_partial=args.allow_partial,
+            details=args.details,
+        )
     if command in ("describe", "evaluate", "browser", "browser-init", "browser-replay"):
         dataset = BenchmarkDataset.load(args.dataset)
         if command == "describe":

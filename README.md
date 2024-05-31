@@ -128,6 +128,24 @@ The runner checks the optional `failure` conditions, then the `success` conditio
 
 `browser-replay` recomputes decisions, terminal reasons, rewards, and predictions from the saved steps. `--rerun` also opens fresh Chromium contexts and compares the recorded values, actions, and terminal outcomes with a new execution on the same browser version. In Python, use `replay_browser_trace(dataset, plan, trace, rerun=True)` with the saved JSON object. The SQLite worker, verification, export, and scoring commands also support episode plans.
 
+### Compare two browser runs
+
+Save a trace for each policy with `browser --trace` or `browser-export --trace`.
+Use the same dataset, fixture contents, Chromium version, and timeout for both
+runs.
+
+```sh
+agentlab benchmark browser-compare dataset.json baseline-plan.json baseline-trace.json \
+  candidate-plan.json candidate-trace.json --details
+```
+
+The report verifies both runs and counts improvements and regressions overall
+and within each task group. It keeps runtime errors and terminal failures
+visible alongside dataset scores. Use `--allow-partial` for exports with
+pending cases. Missing outcomes are excluded from paired statistics, and the
+exact McNemar test assumes independent pairs. The Python equivalent is
+`compare_browser_runs(dataset, baseline_plan, baseline_trace, candidate_plan, candidate_trace)`.
+
 ### Resume or shard a browser run
 
 Initialize a SQLite browser store to save the dataset, manifest, timeout, and exact fixture contents together. A worker can run from that store after the original files move.
@@ -150,13 +168,32 @@ A worker stops when its shard has no claimable work or when it reaches `--limit`
 
 `browser-verify` checks the SQLite file, snapshot, task identities, and outcome hashes. Export and scoring verify the saved results and ordinarily require all planned cases to finish. Pass `--allow-partial` to include the results currently committed. Pending cases are missing and failed cases are abstentions when scored. `browser-export --trace` writes the same trace schema as a direct browser run.
 
+## Run official MiniWoB tasks locally
+
+The optional MiniWoB adapter calls BrowserGym 0.14.2's task setup and validator on the original MiniWoB++ pages. The supported tasks are `click-button`, `click-button-sequence`, `click-checkboxes`, `click-link`, `click-option`, and `enter-text`. The adapter serves SHA-256-verified assets from memory in an offline Chromium context for each case. [BrowserGym MiniWoB setup](https://github.com/ServiceNow/BrowserGym/blob/b9e68945ef28dfbdae6304a19a39f1fc977c9d63/browsergym/miniwob/README.md)
+
+Install `.[miniwob]` in a separate Python 3.11 or 3.12 environment. The pinned BrowserGym release uses Playwright 1.44, so this extra and the regular `.[browser]` extra use separate environments. Point `--assets` at the official repository's `miniwob/html` directory at commit `7fd85d71a4b60325c6585396ec4f48377d049838`. [Pinned MiniWoB++ source](https://github.com/Farama-Foundation/miniwob-plusplus/tree/7fd85d71a4b60325c6585396ec4f48377d049838)
+
+```sh
+python -m pip install '.[miniwob]'
+python -m playwright install chromium
+agentlab benchmark miniwob examples/miniwob/suite.json --assets "$MINIWOB_HTML" > miniwob.json
+agentlab benchmark miniwob-replay examples/miniwob/suite.json miniwob.json
+agentlab benchmark miniwob-replay examples/miniwob/suite.json miniwob.json --assets "$MINIWOB_HTML" --rerun
+```
+
+A suite's cases specify `id`, `task`, `seed`, `max_actions`, `timeout_ms`, and `policy`. A reference policy follows the known task goal. A script policy provides an ordered `actions` list, with exact `label` values for `click`, `check`, or `uncheck`, `text` for `fill`, and no value for `submit`. Actions are constrained to each task's recognized controls. [Example suite](examples/miniwob/suite.json)
+
+The trace records the original goal, observations, completed actions, binary and raw task rewards, and whether BrowserGym ended the episode or the local budget or policy stopped it. Replay checks the typed steps and asset identities from the saved record. Live replay repeats the cases and compares the full trace on the recorded runtime versions. In Python, use `run_miniwob(MiniWoBSuite.load(path), assets)` and `replay_miniwob(suite, trace)`.
+
 ## Development
 
 ```sh
 PYTHONPATH=src python -m unittest discover -s tests -v
 AGENTLAB_TEST_BROWSER=1 PYTHONPATH=src python -m unittest discover -s tests -p 'test_browser*.py' -v
+AGENTLAB_MINIWOB_ASSETS="$MINIWOB_HTML" PYTHONPATH=src python -m unittest discover -s tests -p 'test_miniwob.py' -v
 ```
 
-v2 uses a new Python API, CLI, and result format. Its built-in evaluators consume local JSON samples and browser fixtures. The earlier implementation, notebooks, workflows, and BrowserGym integrations are preserved in the pre-v2 Git archive.
+v2 uses a new Python API, CLI, and result format. Its evaluators consume local JSON samples, browser fixtures, and pinned MiniWoB pages. The earlier implementation, notebooks, workflows, and additional BrowserGym integrations are preserved in the pre-v2 Git archive.
 
 AgentLab was developed by [ServiceNow Research and contributors](https://github.com/ServiceNow/AgentLab). This checkout uses the [Apache-2.0 license](LICENSE).
