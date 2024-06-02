@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "name": "order-policy-study",
+  "baseline": "control",
+  "runs": [
+    {"variant": "control", "seed": 42, "dataset": "dataset.json", "plan": "plan.json"},
+    {"variant": "larger-order", "seed": 42, "dataset": "dataset.json", "plan": "study-candidate-plan.json"},
+    {"variant": "control", "seed": 73, "dataset": "dataset.json", "plan": "plan.json"},
+    {"variant": "larger-order", "seed": 73, "dataset": "dataset.json", "plan": "study-candidate-plan.json"}
+  ]
+}

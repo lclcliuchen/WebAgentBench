@@ -5,6 +5,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version
+from operator import add, mul, sub
 from pathlib import Path, PurePosixPath
 from time import monotonic
 
@@ -15,6 +16,7 @@ from ._miniwob_tasks import (
     PLAYWRIGHT_VERSION,
     TASKS,
     WIDGET_ASSETS,
+    WIDGET_HACKS,
 )
 from .browser import (
     _RESOURCES,
@@ -32,6 +34,8 @@ _MAX_CASES = 256
 _MAX_ACTIONS = 32
 _MAX_TEXT = 4096
 _MAX_CONTROLS = 32
+_MAX_RULES = 32
+_MAX_PREDICATES = 8
 _MANIFEST_BYTES = 2 << 20
 _RUN_BYTES = 80 << 20
 _HEADERS = {
@@ -43,7 +47,7 @@ _HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
-_TARGET_ACTIONS = {"click", "check", "uncheck"}
+_TARGET_ACTIONS = ("click", "check", "uncheck", "select")
 _REASONS = {
     "terminated",
     "step_limit",
@@ -70,7 +74,7 @@ def _text(value, context, *, empty=False):
 
 @dataclass(frozen=True)
 class MiniWoBAction:
-    """A typed interaction with a label, fixed text field, or submit button."""
+    """A typed interaction with an observed control or fixed form field."""
 
     kind: str
     value: str | None = None
@@ -79,7 +83,7 @@ class MiniWoBAction:
     def from_dict(cls, data):
         """Parse a semantic action."""
         kind = data.get("type") if isinstance(data, dict) else None
-        if kind in tuple(_TARGET_ACTIONS):
+        if kind in _TARGET_ACTIONS:
             _fields(data, {"type", "label"}, "MiniWoB target action")
             return cls(kind, _text(data["label"], "MiniWoB target label"))
         if kind == "fill":
@@ -100,6 +104,90 @@ class MiniWoBAction:
         return result
 
 
+def _case_action(data, task):
+    action = MiniWoBAction.from_dict(data)
+    if action.kind not in TASKS[task].actions:
+        raise ValueError(f"MiniWoB policy contains an action unsupported by {task!r}")
+    return action
+
+
+@dataclass(frozen=True)
+class _Predicate:
+    kind: str
+    value: str | int
+    checked: bool | None = None
+
+    @classmethod
+    def from_dict(cls, data, spec):
+        kind = data.get("type") if isinstance(data, dict) else None
+        if kind == "step":
+            _fields(data, {"type", "index"}, "MiniWoB step condition")
+            if type(data["index"]) is not int or not 0 <= data["index"] < _MAX_ACTIONS:
+                raise ValueError("MiniWoB step condition has an invalid index")
+            return cls(kind, data["index"])
+        if kind == "checked" and spec.checks:
+            _fields(data, {"type", "label", "state"}, "MiniWoB check condition")
+            if type(data["state"]) is not bool:
+                raise ValueError("MiniWoB check condition needs a boolean state")
+            return cls(kind, _text(data["label"], "MiniWoB check condition label"), data["state"])
+        if kind == "label" and spec.labels:
+            _fields(data, {"type", "label"}, "MiniWoB label condition")
+            return cls(kind, _text(data["label"], "MiniWoB label condition value"))
+        if (kind == "value" and spec.field) or (kind == "context" and spec.context):
+            _fields(data, {"type", "text"}, "MiniWoB text condition")
+            return cls(kind, _text(data["text"], "MiniWoB text condition value", empty=True))
+        raise ValueError("Condition refers to an observation unavailable to this MiniWoB task")
+
+    def matches(self, frame, step):
+        if self.kind == "step":
+            return step == self.value
+        if self.kind == "label":
+            return self.value in frame.labels
+        if self.kind == "checked":
+            return any(
+                label == self.value and state == self.checked
+                for label, state in zip(frame.labels, frame.checked, strict=True)
+            )
+        if self.kind == "context":
+            return self.value in frame.context
+        return frame.value == self.value
+
+    def to_dict(self):
+        if self.kind == "step":
+            return {"type": self.kind, "index": self.value}
+        if self.kind == "label":
+            return {"type": self.kind, "label": self.value}
+        if self.kind == "checked":
+            return {"type": self.kind, "label": self.value, "state": self.checked}
+        return {"type": self.kind, "text": self.value}
+
+
+@dataclass(frozen=True)
+class _Rule:
+    when: tuple[_Predicate, ...]
+    action: MiniWoBAction
+
+    @classmethod
+    def from_dict(cls, data, task):
+        _fields(data, {"when", "action"}, "MiniWoB policy rule")
+        when = data["when"]
+        if not isinstance(when, list) or len(when) > _MAX_PREDICATES:
+            raise ValueError(f"A MiniWoB rule permits at most {_MAX_PREDICATES} conditions")
+        return cls(
+            tuple(_Predicate.from_dict(condition, TASKS[task]) for condition in when),
+            _case_action(data["action"], task),
+        )
+
+    def matches(self, frame, step):
+        return all(condition.matches(frame, step) for condition in self.when)
+
+    def to_dict(self):
+        return {
+            "when": [condition.to_dict() for condition in self.when],
+            "action": self.action.to_dict(),
+        }
+
+
 @dataclass(frozen=True)
 class _Case:
     identifier: str
@@ -107,7 +195,8 @@ class _Case:
     seed: int
     max_actions: int
     timeout_ms: int
-    actions: tuple[MiniWoBAction, ...] | None
+    actions: tuple[MiniWoBAction, ...] | None = None
+    rules: tuple[_Rule, ...] | None = None
 
     @classmethod
     def from_dict(cls, data):
@@ -126,25 +215,33 @@ class _Case:
         _validate_timeout(data["timeout_ms"])
         policy = data["policy"]
         kind = policy.get("type") if isinstance(policy, dict) else None
+        actions = rules = None
         if kind == "reference":
             _fields(policy, {"type"}, "MiniWoB reference policy")
-            actions = None
         elif kind == "script":
             _fields(policy, {"type", "actions"}, "MiniWoB script policy")
             sequence = policy["actions"]
             if not isinstance(sequence, list) or len(sequence) > _MAX_ACTIONS:
                 raise ValueError(f"MiniWoB script must contain at most {_MAX_ACTIONS} actions")
-            actions = tuple(MiniWoBAction.from_dict(item) for item in sequence)
-            if any(action.kind not in TASKS[task].actions for action in actions):
-                raise ValueError(f"MiniWoB script contains an action unsupported by {task!r}")
+            actions = tuple(_case_action(item, task) for item in sequence)
+        elif kind == "rules":
+            _fields(policy, {"type", "rules"}, "MiniWoB observation policy")
+            entries = policy["rules"]
+            if not isinstance(entries, list) or not 1 <= len(entries) <= _MAX_RULES:
+                raise ValueError(f"MiniWoB policy requires 1 to {_MAX_RULES} rules")
+            rules = tuple(_Rule.from_dict(entry, task) for entry in entries)
+            if any(not rule.when for rule in rules[:-1]):
+                raise ValueError("An unconditional MiniWoB rule must be last")
         else:
-            raise ValueError("MiniWoB policy must be reference or script")
-        return cls(identifier, task, seed, budget, data["timeout_ms"], actions)
+            raise ValueError("MiniWoB policy must be reference, script or rules")
+        return cls(identifier, task, seed, budget, data["timeout_ms"], actions, rules)
 
     def to_dict(self):
         policy = {"type": "reference"}
         if self.actions is not None:
             policy = {"type": "script", "actions": [action.to_dict() for action in self.actions]}
+        elif self.rules is not None:
+            policy = {"type": "rules", "rules": [rule.to_dict() for rule in self.rules]}
         return {
             "id": self.identifier,
             "task": self.task,
@@ -208,6 +305,8 @@ class MiniWoBSuite:
             files[f"miniwob/{case.task}.html"] = task.digest
             if task.widget_assets:
                 files.update(WIDGET_ASSETS)
+            if task.widget_hacks:
+                files.update(WIDGET_HACKS)
         return dict(sorted(files.items()))
 
 
@@ -219,12 +318,14 @@ class _Frame:
     reward: float
     raw_reward: float
     terminated: bool
+    context: tuple[str, ...] | None = None
 
     @classmethod
     def from_dict(cls, data, spec):
         _fields(
             data,
-            {"labels", "checked", "value", "reward", "raw_reward", "terminated"},
+            {"labels", "checked", "value", "reward", "raw_reward", "terminated"}
+            | ({"context"} if spec.context else set()),
             "MiniWoB frame",
         )
         labels, checked, value = data["labels"], data["checked"], data["value"]
@@ -235,6 +336,9 @@ class _Frame:
         ):
             raise ValueError("Invalid MiniWoB control labels")
         labels = tuple(_text(label, "MiniWoB control label") for label in labels)
+        navigation = tuple(label for label in labels if label in spec.navigation_labels)
+        if navigation != spec.navigation_labels:
+            raise ValueError("MiniWoB navigation controls are missing or out of order")
         if not isinstance(checked, list) or any(type(item) is not bool for item in checked):
             raise ValueError("Invalid MiniWoB check states")
         if len(checked) != (len(labels) if spec.checks else 0):
@@ -248,10 +352,15 @@ class _Frame:
             raise ValueError("MiniWoB raw reward is outside the task reward range")
         if type(reward) not in (int, float) or reward != int(raw > 0) or type(done) is not bool:
             raise ValueError("MiniWoB task reward or termination is invalid")
-        return cls(labels, tuple(checked), value, float(reward), float(raw), done)
+        context = data.get("context")
+        if spec.context:
+            if not isinstance(context, list) or len(context) != spec.context_size:
+                raise ValueError("MiniWoB context does not match the task's visible text")
+            context = tuple(_text(text, "MiniWoB context text", empty=True) for text in context)
+        return cls(labels, tuple(checked), value, float(reward), float(raw), done, context)
 
     def to_dict(self):
-        return {
+        data = {
             "labels": list(self.labels),
             "checked": list(self.checked),
             "value": self.value,
@@ -259,6 +368,9 @@ class _Frame:
             "raw_reward": self.raw_reward,
             "terminated": self.terminated,
         }
+        if self.context is not None:
+            data["context"] = list(self.context)
+        return data
 
 
 def _reference_actions(task, goal, frame):
@@ -292,6 +404,54 @@ def _reference_actions(task, goal, frame):
                 MiniWoBAction("submit"),
             )
     raise ValueError(f"Unrecognized goal for pinned MiniWoB task {task!r}")
+
+
+def _navigation_action(task, goal, frame, steps):
+    pattern = (
+        r'Switch between the tabs to find and click on the link "(.+)"\.'
+        if task == "click-tab-2"
+        else r'Expand the sections below, to find and click on the link "(.+)"\.'
+    )
+    match = re.fullmatch(pattern, goal)
+    if match is None:
+        raise ValueError(f"Unrecognized goal for pinned MiniWoB task {task!r}")
+    if match[1] in frame.labels:
+        return MiniWoBAction("click", match[1])
+    visited = {step["action"]["label"] for step in steps}
+    controls = TASKS[task].navigation_labels
+    if task == "click-tab-2":
+        controls = controls[1:]
+    return next((MiniWoBAction("click", label) for label in controls if label not in visited), None)
+
+
+def _form_action(task, goal, frame):
+    answer = None
+    if task == "choose-list":
+        match = re.fullmatch(r"Select (.+) from the list and click Submit\.", goal)
+        if match is not None:
+            answer = match[1]
+    elif task == "enter-text-dynamic":
+        match = re.fullmatch(r'Enter "(.+)" into the text field and press Submit\.', goal)
+        if match is not None:
+            answer = match[1]
+    elif task == "read-table":
+        match = re.fullmatch(
+            r"Enter the value of (.+) into the text field and press Submit\.", goal
+        )
+        if match is not None:
+            cells = iter(frame.context)
+            rows = dict(zip(cells, cells, strict=True))
+            answer = rows.get(match[1])
+    elif task == "simple-arithmetic":
+        match = re.fullmatch(r"([0-9]) ([-+x]) ([0-9]) =", frame.context[0])
+        if match is not None:
+            operation = {"+": add, "-": sub, "x": mul}[match[2]]
+            answer = str(operation(int(match[1]), int(match[3])))
+    if answer is None:
+        raise ValueError(f"Unrecognized goal or visible content for pinned MiniWoB task {task!r}")
+    if frame.value == answer:
+        return MiniWoBAction("submit")
+    return MiniWoBAction("select" if task == "choose-list" else "fill", answer)
 
 
 def _load_fixtures(suite, assets):
@@ -345,17 +505,17 @@ def _frame(page, instance, spec, deadline):
     value = (
         page.locator(spec.field).input_value(timeout=_remaining(deadline)) if spec.field else None
     )
-    return _Frame.from_dict(
-        {
-            "labels": labels,
-            "checked": checked,
-            "value": value,
-            "reward": reward,
-            "raw_reward": info["RAW_REWARD_GLOBAL"],
-            "terminated": done,
-        },
-        spec,
-    )
+    data = {
+        "labels": labels,
+        "checked": checked,
+        "value": value,
+        "reward": reward,
+        "raw_reward": info["RAW_REWARD_GLOBAL"],
+        "terminated": done,
+    }
+    if spec.context:
+        data["context"] = [text.strip() for text in page.locator(spec.context).all_inner_texts()]
+    return _Frame.from_dict(data, spec)
 
 
 def _label_index(frame, action):
@@ -388,26 +548,37 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
     if action.kind == "fill":
         page.locator(spec.field).fill(action.value, timeout=timeout)
     elif action.kind == "submit":
-        page.locator("#subbtn").click(timeout=timeout)
+        page.locator(spec.submit).click(timeout=timeout)
     else:
         if tuple(_labels(page, spec)) != frame.labels:
             raise _TaskError("changed_controls")
         index = _label_index(frame, action)
         if index is None:
             raise _TaskError("invalid_target")
-        controls = page.locator(spec.labels if action.kind == "click" else spec.checks)
+        controls = page.locator(spec.checks if action.kind in ("check", "uncheck") else spec.labels)
         if controls.count() != len(frame.labels):
             raise _TaskError("changed_controls")
         target = controls.nth(index)
         if action.kind == "click":
             _click_visible(target, deadline, timeout_error)
+        elif action.kind == "select":
+            page.locator(spec.field).select_option(index=index, timeout=_remaining(deadline))
         else:
             operation = target.check if action.kind == "check" else target.uncheck
             operation(timeout=_remaining(deadline))
 
 
-def _case_actions(case, goal, frame):
-    return case.actions if case.actions is not None else _reference_actions(case.task, goal, frame)
+def _choose_action(case, goal, frame, steps):
+    if case.rules is not None:
+        return next((rule.action for rule in case.rules if rule.matches(frame, len(steps))), None)
+    if case.actions is not None:
+        return case.actions[len(steps)] if len(steps) < len(case.actions) else None
+    if TASKS[case.task].navigation_labels:
+        return _navigation_action(case.task, goal, frame, steps)
+    if case.task in ("choose-list", "enter-text-dynamic", "read-table", "simple-arithmetic"):
+        return _form_action(case.task, goal, frame)
+    actions = _reference_actions(case.task, goal, frame)
+    return actions[len(steps)] if len(steps) < len(actions) else None
 
 
 def _episode_summary(case, goal, initial, steps, reason):
@@ -444,9 +615,11 @@ def _execute_case(page, case, task_class, browser_error, timeout_error):
         goal = _text(goal_text, "MiniWoB goal")
         frame = _frame(page, instance, spec, deadline)
         initial = frame.to_dict()
-        actions = _case_actions(case, goal, frame) if not frame.terminated else ()
-        for action in actions[: case.max_actions]:
+        for _ in range(case.max_actions):
             if frame.terminated:
+                break
+            action = _choose_action(case, goal, frame, steps)
+            if action is None:
                 break
             _act(page, instance, spec, action, frame, deadline, timeout_error)
             frame = _frame(page, instance, spec, deadline)
@@ -600,42 +773,43 @@ def _verify_episode(case, episode):
     frame = _Frame.from_dict(initial, spec) if initial is not None else None
     if frame is not None and goal is None:
         raise ValueError("MiniWoB initial observation lacks its task goal")
-    actions = _case_actions(case, goal, frame) if frame and not frame.terminated else ()
     for index, step in enumerate(steps):
         _fields(step, {"action", "after"}, "MiniWoB completed step")
         action = MiniWoBAction.from_dict(step["action"])
-        if frame is None or frame.terminated or index >= len(actions) or action != actions[index]:
+        if (
+            frame is None
+            or frame.terminated
+            or action != _choose_action(case, goal, frame, steps[:index])
+        ):
             raise ValueError("MiniWoB trace action differs from the policy")
         target = _label_index(frame, action) if action.kind in _TARGET_ACTIONS else None
         if action.kind in _TARGET_ACTIONS and target is None:
             raise ValueError("MiniWoB trace acted on an absent or ambiguous control")
         observed = _Frame.from_dict(step["after"], spec)
-        if observed.labels != frame.labels:
+        if observed.labels != frame.labels and action.value not in spec.navigation_labels:
             raise ValueError("MiniWoB trace controls changed during a completed action")
-        if action.kind == "fill" and observed.value != action.value:
+        if observed.context != frame.context:
+            raise ValueError("MiniWoB trace visible context changed during a completed action")
+        if action.kind in ("fill", "select") and observed.value != action.value:
             raise ValueError("MiniWoB trace did not record the requested field value")
         if action.kind in ("check", "uncheck") and observed.checked[target] != (
             action.kind == "check"
         ):
             raise ValueError("MiniWoB trace did not record the requested check state")
         frame = observed
+    can_act = frame is not None and not frame.terminated and len(steps) < case.max_actions
     if reason == "terminated":
         valid = frame is not None and frame.terminated
     elif reason == "step_limit":
         valid = frame is not None and not frame.terminated and len(steps) == case.max_actions
     elif reason == "actions_exhausted":
-        valid = (
-            frame is not None
-            and not frame.terminated
-            and len(steps) == len(actions) < case.max_actions
-        )
+        valid = can_act and _choose_action(case, goal, frame, steps) is None
     elif reason == "invalid_target":
+        next_action = _choose_action(case, goal, frame, steps) if can_act else None
         valid = (
-            frame is not None
-            and not frame.terminated
-            and len(steps) < min(len(actions), case.max_actions)
-            and actions[len(steps)].kind in _TARGET_ACTIONS
-            and _label_index(frame, actions[len(steps)]) is None
+            next_action is not None
+            and next_action.kind in _TARGET_ACTIONS
+            and _label_index(frame, next_action) is None
         )
     else:
         valid = (frame is None or not frame.terminated) and len(steps) < case.max_actions

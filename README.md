@@ -168,9 +168,33 @@ A worker stops when its shard has no claimable work or when it reaches `--limit`
 
 `browser-verify` checks the SQLite file, snapshot, task identities, and outcome hashes. Export and scoring verify the saved results and ordinarily require all planned cases to finish. Pass `--allow-partial` to include the results currently committed. Pending cases are missing and failed cases are abstentions when scored. `browser-export --trace` writes the same trace schema as a direct browser run.
 
+### Compare variants across a browser study
+
+Use a study manifest to assign local datasets and browser plans to named variants and seeds. Each entry records a seed label for matching related runs. The plan defines the browser actions and fixture inputs. An optional baseline names the variant to pair with the others.
+
+```sh
+agentlab benchmark study init examples/browser/study.json browser-study
+agentlab benchmark study prepare browser-study
+agentlab benchmark study run browser-study --limit 3
+agentlab benchmark study report browser-study
+agentlab benchmark study run browser-study
+agentlab benchmark study report browser-study --details
+agentlab benchmark study export browser-study control 42 > control-42.json
+```
+
+Initialization snapshots the dataset, plan, and exact fixture bytes. Prepare creates a resumable store for each variant and seed. Its optional limit counts new member stores. The run limit counts case claims across all prepared stores. Repeating the command resumes pending cases on the Chromium version recorded in the study.
+
+The report distinguishes unprepared runs, missing cases, execution failures, and scoring outcomes. It pairs a candidate and baseline on shared seeds and compatible datasets, and records how many matched cases were scored. Export returns a verified browser trace for one variant and seed. Use `--allow-partial` when exporting before all its cases finish. The Python entry points are `BrowserStudy`, `BrowserStudyRun`, and `BrowserStudyStore`.
+
 ## Run official MiniWoB tasks locally
 
-The optional MiniWoB adapter calls BrowserGym 0.14.2's task setup and validator on the original MiniWoB++ pages. The supported tasks are `click-button`, `click-button-sequence`, `click-checkboxes`, `click-link`, `click-option`, and `enter-text`. The adapter serves SHA-256-verified assets from memory in an offline Chromium context for each case. [BrowserGym MiniWoB setup](https://github.com/ServiceNow/BrowserGym/blob/b9e68945ef28dfbdae6304a19a39f1fc977c9d63/browsergym/miniwob/README.md)
+The optional MiniWoB adapter calls BrowserGym 0.14.2's task setup and validator on the original MiniWoB++ pages. The adapter serves SHA-256-verified assets from memory in a fresh offline Chromium context for each case. [BrowserGym MiniWoB setup](https://github.com/ServiceNow/BrowserGym/blob/b9e68945ef28dfbdae6304a19a39f1fc977c9d63/browsergym/miniwob/README.md)
+
+| Task group | Supported tasks |
+| --- | --- |
+| Buttons, links, and choices | `choose-list`, `click-button`, `click-button-sequence`, `click-checkboxes`, `click-link`, `click-option` |
+| Revealing content | `click-collapsible-2-nodelay`, `click-tab-2` |
+| Text and forms | `enter-text`, `enter-text-dynamic`, `read-table`, `simple-arithmetic` |
 
 Install `.[miniwob]` in a separate Python 3.11 or 3.12 environment. The pinned BrowserGym release uses Playwright 1.44, so this extra and the regular `.[browser]` extra use separate environments. Point `--assets` at the official repository's `miniwob/html` directory at commit `7fd85d71a4b60325c6585396ec4f48377d049838`. [Pinned MiniWoB++ source](https://github.com/Farama-Foundation/miniwob-plusplus/tree/7fd85d71a4b60325c6585396ec4f48377d049838)
 
@@ -180,11 +204,22 @@ python -m playwright install chromium
 agentlab benchmark miniwob examples/miniwob/suite.json --assets "$MINIWOB_HTML" > miniwob.json
 agentlab benchmark miniwob-replay examples/miniwob/suite.json miniwob.json
 agentlab benchmark miniwob-replay examples/miniwob/suite.json miniwob.json --assets "$MINIWOB_HTML" --rerun
+agentlab benchmark miniwob examples/miniwob/observation-suite.json --assets "$MINIWOB_HTML"
 ```
 
-A suite's cases specify `id`, `task`, `seed`, `max_actions`, `timeout_ms`, and `policy`. A reference policy follows the known task goal. A script policy provides an ordered `actions` list, with exact `label` values for `click`, `check`, or `uncheck`, `text` for `fill`, and no value for `submit`. Actions are constrained to each task's recognized controls. [Example suite](examples/miniwob/suite.json)
+A suite's cases specify `id`, `task`, `seed`, `max_actions`, `timeout_ms`, and `policy`. A `reference` policy uses the task's goal and observations. A `script` policy supplies an ordered `actions` list. A `rules` policy evaluates its ordered rules after each observation and executes the first rule whose `when` conditions all match. The last rule may have an empty `when` for a fallback. With no match, the episode ends as `actions_exhausted`. The observation suite uses one rule set to take different tab paths on two seeds. [Reference and script suite](examples/miniwob/suite.json) [Observation suite](examples/miniwob/observation-suite.json)
 
-The trace records the original goal, observations, completed actions, binary and raw task rewards, and whether BrowserGym ended the episode or the local budget or policy stopped it. Replay checks the typed steps and asset identities from the saved record. Live replay repeats the cases and compares the full trace on the recorded runtime versions. In Python, use `run_miniwob(MiniWoBSuite.load(path), assets)` and `replay_miniwob(suite, trace)`.
+| Condition `type` | Fields | Match |
+| --- | --- | --- |
+| `label` | `label` | Observed control has this exact label |
+| `checked` | `label`, boolean `state` | The observed checkbox or radio has this state |
+| `value` | `text` | The current input or selection equals this text |
+| `context` | `text` | An observed table cell or arithmetic expression equals this text |
+| `step` | zero-based `index` | The number of completed steps equals this index |
+
+Each rule has an `action`. Use the exact `label` for `click`, `check`, `uncheck`, or `select`, `text` for `fill`, and only `type` for `submit`. Actions and observations are constrained to the controls declared for each task.
+
+The trace records the original goal, observations, completed actions, binary and raw task rewards, and whether BrowserGym ended the episode or the local budget or policy stopped it. Replay recomputes each action from the preceding observation and checks the trace and asset identities. Live replay repeats the cases and compares the full trace on the recorded runtime versions. In Python, use `run_miniwob(MiniWoBSuite.load(path), assets)` and `replay_miniwob(suite, trace)`.
 
 ## Development
 

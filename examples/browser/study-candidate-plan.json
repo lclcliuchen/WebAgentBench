@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "dataset_id": "1dfec267c1c45167c32c63bcb07c4516bef312aa3aa89a1e5eb5f514f316f242",
+  "fixtures": [
+    {
+      "path": "pages/order.html",
+      "sha256": "a1313b74dc8476909e5bd29e42b9117a29c26b03fac193c744258926f2e22fde"
+    },
+    {
+      "path": "pages/order.js",
+      "sha256": "59bc581b12bcf804716b69d6f849eb103fc390003604483c5de8a92e98f58f40"
+    },
+    {
+      "path": "pages/receipt.html",
+      "sha256": "9a7b6b8bce5b5895b396abb28f6621b0e273aecac9ae67390a76be1b3edb3cfc"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "calculated-total",
+      "page": "pages/order.html",
+      "actions": [
+        {
+          "type": "fill",
+          "target": "quantity",
+          "value": "4"
+        },
+        {
+          "type": "select",
+          "target": "discount",
+          "value": "sale"
+        },
+        {
+          "type": "check",
+          "target": "delivery"
+        },
+        {
+          "type": "click",
+          "target": "calculate"
+        }
+      ],
+      "observation": {
+        "type": "number",
+        "target": "total"
+      }
+    },
+    {
+      "id": "document-navigation",
+      "page": "pages/order.html",
+      "actions": [
+        {
+          "type": "click",
+          "target": "receipt"
+        }
+      ],
+      "observation": {
+        "type": "text",
+        "target": "heading"
+      }
+    },
+    {
+      "id": "reference-field-value",
+      "page": "pages/order.html",
+      "actions": [
+        {
+          "type": "fill",
+          "target": "reference",
+          "value": "REF-001"
+        }
+      ],
+      "observation": {
+        "type": "value",
+        "target": "reference"
+      }
+    },
+    {
+      "id": "retention-setting",
+      "page": "pages/order.html",
+      "actions": [
+        {
+          "type": "uncheck",
+          "target": "retention"
+        }
+      ],
+      "observation": {
+        "type": "checked",
+        "target": "retention"
+      }
+    }
+  ]
+}

@@ -16,6 +16,7 @@ from .browser import (
 )
 from .browser_report import compare_browser_runs
 from .browser_store import DEFAULT_LEASE_SECONDS, BrowserRunStore, _validate_shard
+from .browser_study import BrowserStudy, BrowserStudyStore
 from .miniwob import MiniWoBSuite, load_miniwob_trace, replay_miniwob, run_miniwob
 from .model import Plan, json_text, load_json
 from .store import STATES, ExperimentStore
@@ -192,6 +193,30 @@ def _parser():
     browser_compare.add_argument("--fixture-root", type=Path)
     browser_compare.add_argument("--allow-partial", action="store_true")
     browser_compare.add_argument("--details", action="store_true")
+    study = benchmark_commands.add_parser("study", help="run a local browser study")
+    study_commands = study.add_subparsers(dest="study_command", required=True)
+    study_init = study_commands.add_parser("init", help="snapshot the study manifest and fixtures")
+    study_init.add_argument("manifest", type=Path)
+    study_init.add_argument("directory", type=Path)
+    study_prepare = study_commands.add_parser(
+        "prepare", help="prepare planned variant and seed runs"
+    )
+    study_prepare.add_argument("directory", type=Path)
+    study_prepare.add_argument("--limit", type=_nonnegative)
+    study_run = study_commands.add_parser("run", help="resume prepared browser runs")
+    study_run.add_argument("directory", type=Path)
+    study_run.add_argument("--limit", type=_nonnegative, help="total case claims across the study")
+    study_run.add_argument("--lease-seconds", type=_nonnegative, default=DEFAULT_LEASE_SECONDS)
+    study_report = study_commands.add_parser(
+        "report", help="compare matched runs and report coverage"
+    )
+    study_report.add_argument("directory", type=Path)
+    study_report.add_argument("--details", action="store_true")
+    study_export = study_commands.add_parser("export", help="export a verified member trace")
+    study_export.add_argument("directory", type=Path)
+    study_export.add_argument("variant")
+    study_export.add_argument("seed", type=_nonnegative)
+    study_export.add_argument("--allow-partial", action="store_true")
     miniwob = benchmark_commands.add_parser(
         "miniwob", help="run pinned official local MiniWoB tasks"
     )
@@ -211,8 +236,27 @@ def _parser():
     return parser
 
 
+def _study(args):
+    command = args.study_command
+    if command == "init":
+        study = BrowserStudy.load(args.manifest)
+        with BrowserStudyStore(args.directory, create=True) as store:
+            created = store.initialize(study)
+        return {"created": created, "study_id": study.id, "runs": len(study.runs)}
+    with BrowserStudyStore(args.directory, readonly=command in ("export", "report")) as store:
+        if command == "prepare":
+            return store.prepare(limit=args.limit)
+        if command == "run":
+            return store.run(limit=args.limit, lease_seconds=args.lease_seconds)
+        if command == "report":
+            return store.report(details=args.details)
+        return store.export(args.variant, args.seed, allow_partial=args.allow_partial).to_dict()
+
+
 def _benchmark(args):
     command = args.benchmark_command
+    if command == "study":
+        return _study(args)
     if command == "miniwob":
         return run_miniwob(MiniWoBSuite.load(args.suite), args.assets)
     if command == "miniwob-replay":

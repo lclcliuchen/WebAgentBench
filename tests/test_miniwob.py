@@ -13,7 +13,10 @@ from agentlab import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
 from agentlab.miniwob import (
     _FIXED_DEPENDENCIES,
     _ORIGIN,
+    TASKS,
+    _choose_action,
     _episode_summary,
+    _Frame,
     _load_fixtures,
     _report,
     _route_fixtures,
@@ -21,6 +24,7 @@ from agentlab.miniwob import (
 from agentlab.model import fingerprint
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "miniwob" / "suite.json"
+OBSERVATION_EXAMPLE = EXAMPLE.with_name("observation-suite.json")
 
 
 def _case(**changes):
@@ -108,6 +112,49 @@ class MiniWoBTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             MiniWoBAction.from_dict({"type": "click", "label": "", "text": "extra"})
 
+    def test_rules_are_ordered_roundtripped_and_check_actual_checkbox_state(self):
+        check = {"type": "check", "label": "Tea"}
+        submit = {"type": "submit"}
+        rules = [
+            {
+                "when": [{"type": "checked", "label": "Tea", "state": False}],
+                "action": check,
+            },
+            {
+                "when": [{"type": "label", "label": "Tea"}],
+                "action": submit,
+            },
+        ]
+        case = _case(task="click-checkboxes", policy={"type": "rules", "rules": rules})
+        suite = _suite(case)
+        self.assertEqual(MiniWoBSuite.from_dict(suite.to_dict()).id, suite.id)
+        reversed_case = {**case, "policy": {"type": "rules", "rules": rules[::-1]}}
+        self.assertNotEqual(_suite(reversed_case).id, suite.id)
+        for checked, expected in ((False, check), (True, submit)):
+            frame = _Frame(("Tea",), (checked,), None, 0, 0, False)
+            self.assertEqual(_choose_action(suite.cases[0], "", frame, []).to_dict(), expected)
+
+    def test_rule_validation_rejects_undeclared_observations_and_actions(self):
+        action = {"type": "click", "label": "Keep"}
+        for condition in (
+            {"type": "checked", "label": "Keep", "state": True},
+            {"type": "label", "label": "Keep", "selector": "button"},
+            {"type": "context", "text": "unobserved"},
+            {"type": "step", "index": True},
+        ):
+            with self.subTest(condition=condition), self.assertRaises(ValueError):
+                _suite(
+                    _case(
+                        policy={"type": "rules", "rules": [{"when": [condition], "action": action}]}
+                    )
+                )
+        for rules in (
+            [{"when": [], "action": action}] * 2,
+            [{"when": [], "action": {"type": "fill", "text": "outside field"}}],
+        ):
+            with self.assertRaises(ValueError):
+                _suite(_case(policy={"type": "rules", "rules": rules}))
+
     def test_assets_reject_changed_contents_and_outside_symlinks(self):
         suite = _suite(_case())
         with tempfile.TemporaryDirectory() as directory:
@@ -178,6 +225,47 @@ class MiniWoBTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "asset identities"):
             replay_miniwob(suite, trace)
 
+    def test_rule_replay_recomputes_branch_after_each_observation(self):
+        manifest = MiniWoBSuite.load(OBSERVATION_EXAMPLE).to_dict()
+        case = next(item for item in manifest["cases"] if item["id"] == "choose")
+        suite = _suite(case)
+        initial = {
+            "labels": ["Croatia", "Other"],
+            "checked": [],
+            "value": "Other",
+            "reward": 0.0,
+            "raw_reward": 0.0,
+            "terminated": False,
+        }
+        observed = {**initial, "value": "Croatia"}
+        after = {**observed, "reward": 1.0, "raw_reward": 1.0, "terminated": True}
+        episode = _episode_summary(
+            suite.cases[0],
+            "Select Croatia from the list and click Submit.",
+            initial,
+            [
+                {"action": {"type": "select", "label": "Croatia"}, "after": observed},
+                {"action": {"type": "submit"}, "after": after},
+            ],
+            "terminated",
+        )
+        trace = _report(
+            suite, {**_FIXED_DEPENDENCIES, "numpy": "2.5.5", "chromium": "160.0.8195.19"}, [episode]
+        )
+        self.assertEqual(replay_miniwob(suite, trace)["successes"], 1)
+        episode["initial"]["value"] = "Croatia"
+        _rehash(trace)
+        with self.assertRaisesRegex(ValueError, "differs from the policy"):
+            replay_miniwob(suite, trace)
+
+    def test_context_and_dynamic_controls_only_apply_to_supported_tasks(self):
+        suite, trace = _sample_trace()
+        trace["episodes"][0]["initial"]["context"] = ["unobserved text"]
+        _rehash(trace)
+        with self.assertRaisesRegex(ValueError, "MiniWoB frame"):
+            replay_miniwob(suite, trace)
+        self.assertEqual(TASKS["read-table"].context_size, 10)
+
 
 @unittest.skipUnless(
     os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB asset root is opt-in"
@@ -223,3 +311,35 @@ class OfficialMiniWoBTests(unittest.TestCase):
                 timeout=30,
             )
         self.assertEqual(json.loads(result.stdout)["run_id"], trace["run_id"])
+
+    def test_observation_suite_matches_official_rewards_and_live_replay(self):
+        suite = MiniWoBSuite.load(OBSERVATION_EXAMPLE)
+        assets = Path(os.environ["AGENTLAB_MINIWOB_ASSETS"])
+        trace = run_miniwob(suite, assets)
+        self.assertEqual(trace["metrics"]["successes"], 7)
+        self.assertEqual(trace["metrics"]["terminated"], 8)
+        self.assertEqual(trace["metrics"]["truncated"], 1)
+        by_id = {item["id"]: item for item in trace["episodes"]}
+        self.assertEqual(by_id["arithmetic-failure"]["raw_reward"], -1.0)
+        self.assertEqual(by_id["no-matching-rule"]["reason"], "actions_exhausted")
+        self.assertEqual(by_id["no-matching-rule"]["steps"], [])
+
+        revealed = by_id["tabs-reveal"]
+        self.assertNotIn("dignissim", revealed["initial"]["labels"])
+        self.assertIn("dignissim", revealed["steps"][0]["after"]["labels"])
+        self.assertEqual(
+            [step["action"]["label"] for step in revealed["steps"]], ["Tab #2", "dignissim"]
+        )
+        direct = by_id["tabs-direct"]
+        self.assertEqual([step["action"]["label"] for step in direct["steps"]], ["tortor"])
+        table = by_id["table"]
+        self.assertIn("Male", table["initial"]["context"])
+        self.assertEqual(table["steps"][0]["action"], {"type": "fill", "text": "Male"})
+        self.assertEqual(
+            replay_miniwob(suite, trace, assets=assets, rerun=True)["run_id"], trace["run_id"]
+        )
+
+        table["steps"][0]["after"]["context"][0] = "unobserved text"
+        _rehash(trace)
+        with self.assertRaisesRegex(ValueError, "visible context changed"):
+            replay_miniwob(suite, trace)

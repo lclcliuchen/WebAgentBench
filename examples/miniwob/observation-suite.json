@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "name": "official-miniwob-observations",
+  "cases": [
+    {
+      "id": "accordion",
+      "task": "click-collapsible-2-nodelay",
+      "seed": 42,
+      "max_actions": 4,
+      "timeout_ms": 5000,
+      "policy": {"type": "reference"}
+    },
+    {
+      "id": "arithmetic",
+      "task": "simple-arithmetic",
+      "seed": 73,
+      "max_actions": 2,
+      "timeout_ms": 5000,
+      "policy": {"type": "reference"}
+    },
+    {
+      "id": "arithmetic-failure",
+      "task": "simple-arithmetic",
+      "seed": 73,
+      "max_actions": 2,
+      "timeout_ms": 5000,
+      "policy": {
+        "type": "rules",
+        "rules": [
+          {"when": [{"type": "value", "text": "0"}], "action": {"type": "submit"}},
+          {"when": [{"type": "context", "text": "4 - 7 ="}], "action": {"type": "fill", "text": "0"}}
+        ]
+      }
+    },
+    {
+      "id": "choose",
+      "task": "choose-list",
+      "seed": 42,
+      "max_actions": 2,
+      "timeout_ms": 5000,
+      "policy": {
+        "type": "rules",
+        "rules": [
+          {"when": [{"type": "value", "text": "Croatia"}], "action": {"type": "submit"}},
+          {"when": [{"type": "label", "label": "Croatia"}], "action": {"type": "select", "label": "Croatia"}}
+        ]
+      }
+    },
+    {
+      "id": "dynamic-text",
+      "task": "enter-text-dynamic",
+      "seed": 73,
+      "max_actions": 2,
+      "timeout_ms": 5000,
+      "policy": {"type": "reference"}
+    },
+    {
+      "id": "no-matching-rule",
+      "task": "click-tab-2",
+      "seed": 42,
+      "max_actions": 3,
+      "timeout_ms": 5000,
+      "policy": {
+        "type": "rules",
+        "rules": [
+          {"when": [{"type": "label", "label": "dignissim"}], "action": {"type": "click", "label": "dignissim"}}
+        ]
+      }
+    },
+    {
+      "id": "table",
+      "task": "read-table",
+      "seed": 42,
+      "max_actions": 2,
+      "timeout_ms": 5000,
+      "policy": {"type": "reference"}
+    },
+    {
+      "id": "tabs-direct",
+      "task": "click-tab-2",
+      "seed": 73,
+      "max_actions": 3,
+      "timeout_ms": 5000,
+      "policy": {
+        "type": "rules",
+        "rules": [
+          {"when": [{"type": "label", "label": "dignissim"}], "action": {"type": "click", "label": "dignissim"}},
+          {"when": [{"type": "label", "label": "tortor"}], "action": {"type": "click", "label": "tortor"}},
+          {"when": [{"type": "step", "index": 0}], "action": {"type": "click", "label": "Tab #2"}}
+        ]
+      }
+    },
+    {
+      "id": "tabs-reveal",
+      "task": "click-tab-2",
+      "seed": 42,
+      "max_actions": 3,
+      "timeout_ms": 5000,
+      "policy": {
+        "type": "rules",
+        "rules": [
+          {"when": [{"type": "label", "label": "dignissim"}], "action": {"type": "click", "label": "dignissim"}},
+          {"when": [{"type": "label", "label": "tortor"}], "action": {"type": "click", "label": "tortor"}},
+          {"when": [{"type": "step", "index": 0}], "action": {"type": "click", "label": "Tab #2"}}
+        ]
+      }
+    }
+  ]
+}

@@ -17,6 +17,9 @@ WIDGET_ASSETS = {
     "core/jquery-ui/jquery-ui.min.css": "ac1c8f94750b39b12327a5d0c56fdf946dabfb6d91e5d2a202879ff9a5d67e29",
     "core/jquery-ui/jquery-ui.min.js": "28ce75d953678c4942df47a11707a15e3c756021cf89090e3e6aa7ad6b6971c3",
 }
+WIDGET_HACKS = {
+    "core/jquery-ui-hacks.js": "42ad1a94c796b11cf1556ae57a9cf705b74135bdc50807908da6ba0aa8e03610"
+}
 
 
 @dataclass(frozen=True)
@@ -27,10 +30,23 @@ class _TaskSpec:
     labels: str | None = None
     checks: str | None = None
     field: str | None = None
+    submit: str = "#subbtn"
     widget_assets: bool = False
+    widget_hacks: bool = False
+    navigation_labels: tuple[str, ...] = ()
+    context: str | None = None
+    context_size: int = 0
 
 
 TASKS = {
+    "choose-list": _TaskSpec(
+        "ChooseListTask",
+        "ecf216009d4a0dda4d8beab574d03c2919ee6d44f7b9c6e850e26f3d8abe9586",
+        ("select", "submit"),
+        labels="#options option",
+        field="#options",
+        submit="#area button",
+    ),
     "click-button": _TaskSpec(
         "ClickButtonTask",
         "54568526a8cfb37c2fc90fc09e41d4186065f955d4ee68ec58bbe39b005ac5b3",
@@ -51,6 +67,15 @@ TASKS = {
         checks="#boxes input[type=checkbox]",
         widget_assets=True,
     ),
+    "click-collapsible-2-nodelay": _TaskSpec(
+        "ClickCollapsible2NodelayTask",
+        "ca2bc054b140e3570f88d74d0e212cd7bb7543d59727011566f03b1829a937ad",
+        ("click",),
+        labels="#area h3, #area .alink:visible",
+        widget_assets=True,
+        widget_hacks=True,
+        navigation_labels=("Section #1", "Section #2", "Section #3"),
+    ),
     "click-link": _TaskSpec(
         "ClickLinkTask",
         "dc73e507c54a4be03b0c3b64fc6c02ea58ec845b17b000532f2f4782e7c7d729",
@@ -65,11 +90,42 @@ TASKS = {
         checks="#boxes input[type=radio]",
         widget_assets=True,
     ),
+    "click-tab-2": _TaskSpec(
+        "ClickTab2Task",
+        "ef8e2e6c354889fb5269f4d25517331c696b15bc798a42d11f7678301d4f4399",
+        ("click",),
+        labels="#area .ui-tabs-anchor, #area .alink:visible",
+        widget_assets=True,
+        widget_hacks=True,
+        navigation_labels=("Tab #1", "Tab #2", "Tab #3"),
+    ),
     "enter-text": _TaskSpec(
         "EnterTextTask",
         "cea0bd69c5070d069552879007c935fe6d715a05642127fa465b87f7e4bcaf05",
         ("fill", "submit"),
         field="#tt",
         widget_assets=True,
+    ),
+    "enter-text-dynamic": _TaskSpec(
+        "EnterTextDynamicTask",
+        "eed2d8aa9da773f4c20342a80ec9f3b022c11bdd2d48b74721b31ae80f2e013f",
+        ("fill", "submit"),
+        field="#tt",
+    ),
+    "read-table": _TaskSpec(
+        "ReadTableTask",
+        "f6367d296342c7302f2fe303f0111b1b10104cea6a201f2fe545462f2ee4dd84",
+        ("fill", "submit"),
+        field="#tt",
+        context="#tab td:visible",
+        context_size=10,
+    ),
+    "simple-arithmetic": _TaskSpec(
+        "SimpleArithmeticTask",
+        "aaec2577df9838ea8301820dfbecf257e87f7a9cdf88cfc9e5787200d8294561",
+        ("fill", "submit"),
+        field="#math-answer",
+        context="#math-problem:visible",
+        context_size=1,
     ),
 }
