@@ -4,6 +4,7 @@ import argparse
 import sqlite3
 from itertools import islice
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from . import __version__, compare_experiments
 from .benchmark import BenchmarkDataset, RecordedPredictions, evaluate_predictions
@@ -14,6 +15,7 @@ from .browser import (
     replay_browser_trace,
     run_browser_benchmark,
 )
+from .browser_html import write_browser_report
 from .browser_report import compare_browser_runs
 from .browser_store import DEFAULT_LEASE_SECONDS, BrowserRunStore, _validate_shard
 from .browser_study import BrowserStudy, BrowserStudyStore
@@ -193,6 +195,15 @@ def _parser():
     browser_compare.add_argument("--fixture-root", type=Path)
     browser_compare.add_argument("--allow-partial", action="store_true")
     browser_compare.add_argument("--details", action="store_true")
+    browser_html = benchmark_commands.add_parser(
+        "browser-html", help="write an offline report of verified cases and episode steps"
+    )
+    browser_html.add_argument("dataset", type=Path)
+    browser_html.add_argument("plan", type=Path)
+    browser_html.add_argument("trace", type=Path)
+    browser_html.add_argument("output", type=Path)
+    browser_html.add_argument("--fixture-root", type=Path)
+    browser_html.add_argument("--allow-partial", action="store_true")
     study = benchmark_commands.add_parser("study", help="run a local browser study")
     study_commands = study.add_subparsers(dest="study_command", required=True)
     study_init = study_commands.add_parser("init", help="snapshot the study manifest and fixtures")
@@ -253,10 +264,39 @@ def _study(args):
         return store.export(args.variant, args.seed, allow_partial=args.allow_partial).to_dict()
 
 
+def _browser_html(args):
+    inputs = (args.dataset, args.plan, args.trace)
+    if args.output.resolve() in {path.resolve() for path in inputs}:
+        raise ValueError("Browser report output must differ from its inputs")
+    dataset = BenchmarkDataset.load(args.dataset)
+    plan = BrowserPlan.load(args.plan, fixture_root=args.fixture_root)
+    trace = load_browser_trace(args.trace)
+    staged = None
+    try:
+        with NamedTemporaryFile(
+            "w", dir=args.output.parent, encoding="utf-8", newline="", delete=False
+        ) as stream:
+            staged = Path(stream.name)
+            receipt = write_browser_report(
+                dataset,
+                plan,
+                trace,
+                stream,
+                allow_partial=args.allow_partial,
+            )
+        staged.replace(args.output)
+        return receipt
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
+
+
 def _benchmark(args):
     command = args.benchmark_command
     if command == "study":
         return _study(args)
+    if command == "browser-html":
+        return _browser_html(args)
     if command == "miniwob":
         return run_miniwob(MiniWoBSuite.load(args.suite), args.assets)
     if command == "miniwob-replay":

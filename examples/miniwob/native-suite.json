@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "name": "official-miniwob-native-interactions",
+  "cases": [
+    {"id": "dialog", "task": "click-dialog", "seed": 42, "max_actions": 1, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "focus", "task": "focus-text", "seed": 73, "max_actions": 1, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {
+      "id": "focus-wrong-input",
+      "task": "focus-text-2",
+      "seed": 42,
+      "max_actions": 1,
+      "timeout_ms": 5000,
+      "policy": {"type": "script", "actions": [{"type": "focus", "label": "1st"}]}
+    },
+    {"id": "focus-position", "task": "focus-text-2", "seed": 42, "max_actions": 1, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "move-item", "task": "drag-items", "seed": 23, "max_actions": 1, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "multi-select", "task": "click-scroll-list", "seed": 5, "max_actions": 2, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "set-slider", "task": "use-slider", "seed": 73, "max_actions": 2, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "set-three-sliders", "task": "use-slider-2", "seed": 42, "max_actions": 4, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "sort", "task": "drag-sort-numbers", "seed": 42, "max_actions": 4, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "sort-budget", "task": "drag-sort-numbers", "seed": 42, "max_actions": 1, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "spinner", "task": "use-spinner", "seed": 73, "max_actions": 3, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "time", "task": "enter-time", "seed": 42, "max_actions": 2, "timeout_ms": 5000, "policy": {"type": "reference"}}
+  ]
+}

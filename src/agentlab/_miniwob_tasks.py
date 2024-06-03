@@ -34,6 +34,9 @@ class _TaskSpec:
     widget_assets: bool = False
     widget_hacks: bool = False
     navigation_labels: tuple[str, ...] = ()
+    fixed_labels: tuple[str, ...] = ()
+    label_can_disappear: bool = False
+    multi_select: str | None = None
     context: str | None = None
     context_size: int = 0
 
@@ -76,6 +79,16 @@ TASKS = {
         widget_hacks=True,
         navigation_labels=("Section #1", "Section #2", "Section #3"),
     ),
+    "click-dialog": _TaskSpec(
+        "ClickDialogTask",
+        "a6ba34b2e359f898f56cf69fb8c7b0c7c5ae94f7eaa0dfd36d9adb94121720f3",
+        ("click",),
+        labels=".ui-dialog-titlebar-close:visible",
+        fixed_labels=("Close",),
+        label_can_disappear=True,
+        widget_assets=True,
+        widget_hacks=True,
+    ),
     "click-link": _TaskSpec(
         "ClickLinkTask",
         "dc73e507c54a4be03b0c3b64fc6c02ea58ec845b17b000532f2f4782e7c7d729",
@@ -90,6 +103,14 @@ TASKS = {
         checks="#boxes input[type=radio]",
         widget_assets=True,
     ),
+    "click-scroll-list": _TaskSpec(
+        "ClickScrollListTask",
+        "f935c0aff5bd95887a690510eadeea18cf8857d8708475bfbf17f57d8bec9baf",
+        ("select-many", "submit"),
+        labels="#options option",
+        multi_select="#options",
+        submit="#area button",
+    ),
     "click-tab-2": _TaskSpec(
         "ClickTab2Task",
         "ef8e2e6c354889fb5269f4d25517331c696b15bc798a42d11f7678301d4f4399",
@@ -98,6 +119,21 @@ TASKS = {
         widget_assets=True,
         widget_hacks=True,
         navigation_labels=("Tab #1", "Tab #2", "Tab #3"),
+    ),
+    "drag-items": _TaskSpec(
+        "DragItemsTask",
+        "8e8245c6ac63eb1bd96d4dce67e62c3d37acd6ddac7219ba4ebb11dc4eab5d95",
+        ("reorder",),
+        labels="#sortable li > div",
+        widget_assets=True,
+        widget_hacks=True,
+    ),
+    "drag-sort-numbers": _TaskSpec(
+        "DragSortNumbersTask",
+        "3dc76a6cd1bbc76c4ce54f2da50bdb5cada4b233aaa85381c755d5977d08f11d",
+        ("reorder", "submit"),
+        labels="#sortable li > div",
+        widget_assets=True,
     ),
     "enter-text": _TaskSpec(
         "EnterTextTask",
@@ -111,6 +147,26 @@ TASKS = {
         "eed2d8aa9da773f4c20342a80ec9f3b022c11bdd2d48b74721b31ae80f2e013f",
         ("fill", "submit"),
         field="#tt",
+    ),
+    "enter-time": _TaskSpec(
+        "EnterTimeTask",
+        "4d4b7eb8fdd1f928d744015daaaf77fec2893225e1bfcb568c16e86e446f611b",
+        ("fill", "submit"),
+        field="#tt",
+    ),
+    "focus-text": _TaskSpec(
+        "FocusTextTask",
+        "90aa824a79798f11297821997045254d72bcb661b814b139e730e0776efd517e",
+        ("focus",),
+        labels="#area input",
+        fixed_labels=("Textbox",),
+    ),
+    "focus-text-2": _TaskSpec(
+        "FocusText2Task",
+        "8e06d4608afbbad3e1ac2ca2b05e6dfcba1368cdbb1de7dfdf44ccaf1f6eab47",
+        ("focus",),
+        labels="#area input",
+        fixed_labels=("1st", "2nd", "3rd"),
     ),
     "read-table": _TaskSpec(
         "ReadTableTask",
@@ -127,5 +183,34 @@ TASKS = {
         field="#math-answer",
         context="#math-problem:visible",
         context_size=1,
+    ),
+    "use-slider": _TaskSpec(
+        "UseSliderTask",
+        "f963ae65bdfe4e05684f2baef71215f154e93e642afadd3cd83c62e5a4dfbb8f",
+        ("adjust", "submit"),
+        labels="#slider .ui-slider-handle",
+        fixed_labels=("Slider 1",),
+        context="#val",
+        context_size=1,
+        widget_assets=True,
+    ),
+    "use-slider-2": _TaskSpec(
+        "UseSlider2Task",
+        "85537824f72f1b347f85bb520c524d622c2d9de54626fd8faebf5311087c67f4",
+        ("adjust", "submit"),
+        labels="#area .ui-slider-handle",
+        fixed_labels=("Slider 1", "Slider 2", "Slider 3"),
+        context="#val-1, #val-2, #val-3",
+        context_size=3,
+        widget_assets=True,
+    ),
+    "use-spinner": _TaskSpec(
+        "UseSpinnerTask",
+        "7a8f15f34c67d13b108050985af04be16ffb09755736c15a4571564432c1f485",
+        ("click", "submit"),
+        labels="#area .ui-spinner-button",
+        fixed_labels=("Increase", "Decrease"),
+        field="#spinner",
+        widget_assets=True,
     ),
 }

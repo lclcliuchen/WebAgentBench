@@ -9,9 +9,11 @@ from .browser import (
     run_browser_benchmark,
 )
 from .browser_episode import EpisodePolicy, EpisodeStep, EpisodeTask, EpisodeTrace
+from .browser_html import write_browser_report
 from .browser_report import compare_browser_runs
 from .browser_store import BrowserRunStore
 from .browser_study import BrowserStudy, BrowserStudyRun, BrowserStudyStore
+from .browser_study_graph import BrowserStudyDependency
 from .comparison import compare_experiments
 from .miniwob import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
 from .model import Plan, Sample, Trial
@@ -25,6 +27,7 @@ __all__ = [
     "BrowserRun",
     "BrowserRunStore",
     "BrowserStudy",
+    "BrowserStudyDependency",
     "BrowserStudyRun",
     "BrowserStudyStore",
     "ExperimentStore",
@@ -45,4 +48,5 @@ __all__ = [
     "replay_miniwob",
     "run_browser_benchmark",
     "run_miniwob",
+    "write_browser_report",
 ]

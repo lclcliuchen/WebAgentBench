@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "name": "order-policy-fork-join",
+  "runs": [
+    {
+      "variant": "join", "seed": 42, "dataset": "dataset.json", "plan": "plan.json",
+      "depends_on": [
+        {"variant": "left", "seed": 42, "requires": "passed"},
+        {"variant": "right", "seed": 42, "requires": "completed"}
+      ]
+    },
+    {
+      "variant": "left", "seed": 42, "dataset": "dataset.json", "plan": "plan.json",
+      "depends_on": [{"variant": "setup", "seed": 42, "requires": "passed"}]
+    },
+    {
+      "variant": "right", "seed": 42, "dataset": "dataset.json", "plan": "plan.json",
+      "depends_on": [{"variant": "setup", "seed": 42, "requires": "completed"}]
+    },
+    {"variant": "setup", "seed": 42, "dataset": "dataset.json", "plan": "plan.json"}
+  ]
+}

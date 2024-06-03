@@ -6,10 +6,12 @@ import tempfile
 import unittest
 from dataclasses import replace
 from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 
 from agentlab import BenchmarkDataset, BrowserOutcome, BrowserPlan, BrowserRun
 from agentlab.browser_episode import EpisodeStep, EpisodeTrace
+from agentlab.browser_html import write_browser_report
 from agentlab.browser_report import compare_browser_runs
 from agentlab.model import fingerprint
 
@@ -458,3 +460,50 @@ class BrowserReportTests(unittest.TestCase):
         self.assertEqual(report["paired"]["pairs"], 9)
         self.assertEqual(report["scored_paired"]["exact_mcnemar_p"], 12 / 32)
         self.assertEqual(len(report["cases"]), 12)
+
+    def test_html_report_escapes_names_and_scores_terminal_observations(self):
+        dataset = replace(_dataset(1), name="<script>show()</script>")
+        plan = _episode_plan(dataset, "signal")
+        run = _run(plan, [_episode_result("signal", False)])
+        output = StringIO()
+        stats = write_browser_report(dataset, plan, run, output)
+        rendered = output.getvalue()
+        self.assertNotIn("<script>", rendered)
+        self.assertIn("&lt;script&gt;show()&lt;/script&gt;", rendered)
+        self.assertIn("Terminal failure", rendered)
+        self.assertIn("Observed value score", rendered)
+        self.assertIn("<dt>signal</dt><dd>0</dd>", rendered)
+        self.assertEqual(stats["terminal_failure"], 1)
+        self.assertEqual(stats["scored"], 1)
+        self.assertEqual(stats["passed"], 0)
+
+    def test_cli_html_rejects_trace_tampering_without_overwriting_report(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / "task.html").write_bytes(_HTML)
+            dataset, plan, trace, output = (
+                directory / name for name in ("data.json", "plan.json", "trace.json", "report.html")
+            )
+            dataset.write_text(json.dumps(self.dataset.to_dict()), encoding="utf-8")
+            plan.write_text(json.dumps(self.baseline_plan.to_dict()), encoding="utf-8")
+            trace.write_text(json.dumps(self.baseline.to_dict()), encoding="utf-8")
+            command = [
+                sys.executable,
+                "-m",
+                "agentlab",
+                "benchmark",
+                "browser-html",
+                *map(str, (dataset, plan, trace, output)),
+                "--allow-partial",
+            ]
+            valid = subprocess.run(command, check=True, text=True, capture_output=True, timeout=10)
+            self.assertEqual(json.loads(valid.stdout)["missing"], 1)
+            previous = output.read_bytes()
+            self.assertIn(b"Not planned", previous)
+            corrupted = self.baseline.to_dict()
+            corrupted["outcomes"][0]["value"] = 0
+            trace.write_text(json.dumps(corrupted), encoding="utf-8")
+            invalid = subprocess.run(command, text=True, capture_output=True, timeout=10)
+            self.assertEqual(invalid.returncode, 2)
+            self.assertIn("predictions or checksums", invalid.stderr)
+            self.assertEqual(output.read_bytes(), previous)

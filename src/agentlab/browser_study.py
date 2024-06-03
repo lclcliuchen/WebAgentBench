@@ -1,9 +1,8 @@
 """Local browser study catalogs and separately resumable member runs."""
 
 import os
-import re
 import tempfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -24,6 +23,16 @@ from .browser_report import (
     compare_browser_runs,
 )
 from .browser_store import DEFAULT_LEASE_SECONDS, BrowserRunStore
+from .browser_study_graph import (
+    BrowserStudyDependency,
+    _canonical_dependencies,
+    _execution_order,
+    _MemberResult,
+    _parse_dependencies,
+    _readiness,
+    _seed,
+    _variant,
+)
 from .model import _fields, _label, fingerprint, json_text, load_json
 from .store import _LeasedStore
 
@@ -33,7 +42,6 @@ _MAX_RUNS = 64
 _MAX_CASE_SLOTS = 4096
 _MAX_ASSET_BYTES = 64 << 20
 _MAX_DEFINITION_BYTES = 16 << 20
-_VARIANT = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
 _CATALOG = """
 CREATE TABLE study (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -47,19 +55,14 @@ CREATE TABLE assets (
     contents BLOB NOT NULL CHECK (typeof(contents) = 'blob')
 ) WITHOUT ROWID
 """
+_DEPENDENCY_GATES = """
+CREATE TABLE dependency_gates (
+    member_id TEXT PRIMARY KEY NOT NULL,
+    evidence TEXT NOT NULL
+) WITHOUT ROWID
+"""
 _WORK_COUNTS = ("claimed", "completed", "failed", "discarded")
-
-
-def _variant(name):
-    if not isinstance(name, str) or not _VARIANT.fullmatch(name):
-        raise ValueError("Variant names must be letter-led identifiers up to 64 characters")
-    return name
-
-
-def _seed(value):
-    if type(value) is not int or not 0 <= value < 2**32:
-        raise ValueError("Study seeds must be integers between 0 and 4294967295")
-    return value
+_SCHEDULE_STATES = ("unprepared", "waiting", "blocked", "ready", "completed")
 
 
 def _limit(value):
@@ -109,6 +112,7 @@ class BrowserStudyRun:
     dataset: BenchmarkDataset
     plan: BrowserPlan
     timeout_ms: int = DEFAULT_TIMEOUT_MS
+    depends_on: tuple[BrowserStudyDependency, ...] = ()
 
     @property
     def key(self):
@@ -116,24 +120,28 @@ class BrowserStudyRun:
 
     @property
     def id(self):
-        return fingerprint(
-            {
-                "variant": self.variant,
-                "seed": self.seed,
-                "dataset_id": self.dataset.id,
-                "plan_id": self.plan.id,
-                "timeout_ms": self.timeout_ms,
-            }
-        )
+        identity = {
+            "variant": self.variant,
+            "seed": self.seed,
+            "dataset_id": self.dataset.id,
+            "plan_id": self.plan.id,
+            "timeout_ms": self.timeout_ms,
+        }
+        if self.depends_on:
+            identity["depends_on"] = [edge.to_dict() for edge in self.depends_on]
+        return fingerprint(identity)
 
     def to_dict(self):
-        return {
+        result = {
             "variant": self.variant,
             "seed": self.seed,
             "timeout_ms": self.timeout_ms,
             "dataset": self.dataset.to_dict(),
             "plan": self.plan.to_dict(),
         }
+        if self.depends_on:
+            result["depends_on"] = [edge.to_dict() for edge in self.depends_on]
+        return result
 
 
 @dataclass(frozen=True)
@@ -152,7 +160,7 @@ class BrowserStudy:
         _fields_for_manifest(data)
         root = path.parent
         expected = {"variant", "seed", "dataset", "plan"}
-        optional = {"fixture_root", "timeout_ms"}
+        optional = {"fixture_root", "timeout_ms", "depends_on"}
         runs = []
         expanded_bytes = case_slots = definition_bytes = 0
         for entry in _run_list(data["runs"]):
@@ -170,6 +178,7 @@ class BrowserStudy:
                 dataset,
                 plan,
                 entry.get("timeout_ms", DEFAULT_TIMEOUT_MS),
+                _parse_dependencies(entry.get("depends_on", []), maximum=_MAX_RUNS - 1),
             )
             expanded_bytes += sum(len(fixture.body) for fixture in plan.fixtures)
             case_slots += len(dataset.cases)
@@ -207,7 +216,13 @@ class BrowserStudy:
             expanded_bytes += sum(len(fixture.body) for fixture in plan.fixtures)
             if total_slots > _MAX_CASE_SLOTS or expanded_bytes > _MAX_ASSET_BYTES:
                 raise ValueError("Study exceeds the expanded case or fixture byte limit")
-            by_key[(variant, seed)] = replace(item, dataset=dataset, plan=plan)
+            dependencies = _canonical_dependencies(item.depends_on, _MAX_RUNS - 1)
+            by_key[(variant, seed)] = replace(
+                item,
+                dataset=dataset,
+                plan=plan,
+                depends_on=dependencies,
+            )
         if baseline is not None and baseline not in {variant for variant, _ in by_key}:
             raise ValueError(f"Study baseline variant is not defined: {baseline!r}")
         study = cls(
@@ -215,6 +230,8 @@ class BrowserStudy:
             tuple(sorted(by_key.values(), key=lambda item: (item.seed, item.variant))),
             baseline,
         )
+        if study.has_dependencies:
+            _execution_order(study.runs)
         if len(json_text(study.to_dict()).encode("ascii")) > _MAX_DEFINITION_BYTES:
             raise ValueError("Study definition exceeds the byte limit")
         return study
@@ -231,6 +248,14 @@ class BrowserStudy:
     def id(self):
         return fingerprint(self.to_dict())
 
+    @property
+    def has_dependencies(self):
+        return any(item.depends_on for item in self.runs)
+
+    def execution_order(self):
+        """List members in dependency order with seed and variant tie-breaks."""
+        return _execution_order(self.runs) if self.has_dependencies else self.runs
+
 
 def _asset_map(study):
     return {fixture.digest: fixture.body for entry in study.runs for fixture in entry.plan.fixtures}
@@ -240,7 +265,12 @@ def _restore_catalog(data, assets):
     _fields_for_manifest(data)
     runs = []
     for entry in _run_list(data["runs"]):
-        _fields(entry, {"variant", "seed", "dataset", "plan", "timeout_ms"}, "Stored study run")
+        optional = {"depends_on"} & entry.keys() if isinstance(entry, dict) else set()
+        _fields(
+            entry,
+            {"variant", "seed", "dataset", "plan", "timeout_ms"} | optional,
+            "Stored study run",
+        )
         dataset = BenchmarkDataset.from_dict(entry["dataset"])
         manifest = entry["plan"]
         if not isinstance(manifest, dict) or not isinstance(manifest.get("fixtures"), list):
@@ -255,7 +285,14 @@ def _restore_catalog(data, assets):
             digests[name] = digest
         plan = BrowserPlan._from_manifest(manifest, lambda name: assets[digests[name]])
         runs.append(
-            BrowserStudyRun(entry["variant"], entry["seed"], dataset, plan, entry["timeout_ms"])
+            BrowserStudyRun(
+                entry["variant"],
+                entry["seed"],
+                dataset,
+                plan,
+                entry["timeout_ms"],
+                _parse_dependencies(entry.get("depends_on", []), maximum=_MAX_RUNS - 1),
+            )
         )
     study = BrowserStudy.from_runs(data["name"], runs, baseline=data.get("baseline"))
     if set(_asset_map(study)) != set(assets):
@@ -444,6 +481,59 @@ class BrowserStudyStore(_LeasedStore):
             raise ValueError("Study run must be a regular local file")
         return path
 
+    def _capture_member(self, member):
+        path = self._run_path(member)
+        if not path.exists():
+            return path, None, None
+        with BrowserRunStore(path, readonly=True) as store, store._transaction():
+            snapshot = _member_snapshot(store, member)
+            if snapshot.browser_version is None:
+                store._validated_outcomes(snapshot)
+                trace = None
+            else:
+                trace = store._export(snapshot, allow_partial=True)
+        return path, snapshot, trace
+
+    def _dependency_gates(self, study):
+        if not study.has_dependencies:
+            return {}
+        if (
+            self.connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'dependency_gates'"
+            ).fetchone()
+            is None
+        ):
+            raise ValueError("Study catalog is missing its dependency gates")
+        valid = {member.id for member in study.runs if member.depends_on}
+        gates = {}
+        for item in self.connection.execute(
+            "SELECT member_id, CASE WHEN LENGTH(evidence) <= ? THEN evidence END AS evidence "
+            "FROM dependency_gates LIMIT ?",
+            (_MAX_FILE_BYTES, _MAX_RUNS + 1),
+        ):
+            if item["member_id"] not in valid or item["evidence"] is None:
+                raise ValueError("Study catalog contains an invalid dependency gate")
+            value = load_json(item["evidence"])
+            _fields(value, {"gate_id", "predecessors"}, "Study dependency gate")
+            gates[item["member_id"]] = value
+        return gates
+
+    def _graph_status(self, study, captured, gates):
+        settled = {}
+        rows = {}
+        order, study_id = study.execution_order(), study.id
+        for member in order:
+            _, snapshot, trace = captured[member.id]
+            facts = _MemberResult.for_trace(member, snapshot is not None, trace)
+            schedule, _ = _readiness(study_id, member, facts, settled, gates.get(member.id))
+            settled[member.key] = member, facts, schedule
+            rows[member.id] = schedule
+        counts = Counter(schedule["state"] for schedule in rows.values())
+        return rows, {
+            "order": [{"variant": member.variant, "seed": member.seed} for member in order],
+            "counts": {state: counts[state] for state in _SCHEDULE_STATES},
+        }
+
     def initialize(self, study: BrowserStudy) -> bool:
         """Atomically save all study inputs and verify repeated initialization."""
         self._require_writable()
@@ -464,6 +554,8 @@ class BrowserStudyStore(_LeasedStore):
                 raise ValueError("The file is not an empty or supported study catalog")
             self.connection.execute(_CATALOG)
             self.connection.execute(_ASSETS)
+            if study.has_dependencies:
+                self.connection.execute(_DEPENDENCY_GATES)
             self.connection.execute(
                 "INSERT INTO study VALUES (1, ?, ?)",
                 (study.id, json_text(study.to_dict())),
@@ -493,6 +585,7 @@ class BrowserStudyStore(_LeasedStore):
         limit = _limit(limit)
         with self._transaction():
             study = self._load()
+            self._dependency_gates(study)
         prepared = created = processed = 0
         for member in study.runs:
             path = self._run_path(member)
@@ -517,40 +610,118 @@ class BrowserStudyStore(_LeasedStore):
         limit = _limit(limit)
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 86_400:
             raise ValueError("Lease duration must be an integer from 1 to 86400 seconds")
-        counts = dict.fromkeys(_WORK_COUNTS, 0)
-        # Serialize study-level workers so subsequent members can inherit the first platform.
         with self._transaction(write=True):
             study = self._load()
-            prepared = []
-            for member in study.runs:
-                path = self._run_path(member)
-                if path.exists():
-                    with BrowserRunStore(path, readonly=True) as store, store._transaction():
-                        prepared.append((member, path, _member_snapshot(store, member)))
-            version = _shared_browser(snapshot.browser_version for _, _, snapshot in prepared)
-            for member, path, previous in prepared:
+            if not study.has_dependencies:
+                return self._run_linear(study, limit, lease_seconds)
+        return self._run_graph(study, limit, lease_seconds)
+
+    def _run_member(self, member, path, snapshot, version, remaining, lease_seconds):
+        with BrowserRunStore(path) as store:
+            if version is not None and snapshot.browser_version is None:
+                store._bind_browser(snapshot.configuration_id, version)
+            result = store.run(limit=remaining, lease_seconds=lease_seconds)
+            if version is None:
+                with store._transaction():
+                    version = _member_snapshot(store, member).browser_version
+        return result, version
+
+    def _run_linear(self, study, limit, lease_seconds):
+        counts = dict.fromkeys(_WORK_COUNTS, 0)
+        prepared = []
+        for member in study.runs:
+            path = self._run_path(member)
+            if path.exists():
+                with BrowserRunStore(path, readonly=True) as store, store._transaction():
+                    prepared.append((member, path, _member_snapshot(store, member)))
+        version = _shared_browser(snapshot.browser_version for _, _, snapshot in prepared)
+        for member, path, previous in prepared:
+            remaining = None if limit is None else limit - counts["claimed"]
+            if remaining == 0:
+                break
+            result, version = self._run_member(
+                member, path, previous, version, remaining, lease_seconds
+            )
+            for name in _WORK_COUNTS:
+                counts[name] += result[name]
+        return {"study_id": study.id, **counts}
+
+    def _run_graph(self, study, limit, lease_seconds):
+        counts = dict.fromkeys(_WORK_COUNTS, 0)
+        study_id = study.id
+        if limit == 0:
+            return {"study_id": study_id, **counts}
+        lock_path = self.directory / "study-worker.sqlite"
+        if lock_path.is_symlink() or (lock_path.exists() and not lock_path.is_file()):
+            raise ValueError("Study worker lock must be a local file")
+        # Independent of the catalog so committed gates survive an interrupted browser worker.
+        with _LeasedStore(lock_path, create=True) as worker, worker._transaction(write=True):
+            with self._transaction():
+                gates = self._dependency_gates(study)
+                captured = {member.id: self._capture_member(member) for member in study.runs}
+            self._graph_status(study, captured, gates)
+            version = _shared_browser(
+                snapshot.browser_version
+                for _, snapshot, _ in captured.values()
+                if snapshot is not None
+            )
+            settled = {}
+            for member in study.execution_order():
+                path, snapshot, trace = captured[member.id]
+                facts = _MemberResult.for_trace(member, snapshot is not None, trace)
+                schedule, gate = _readiness(study_id, member, facts, settled, gates.get(member.id))
                 remaining = None if limit is None else limit - counts["claimed"]
-                if remaining == 0:
-                    break
-                with BrowserRunStore(path) as store:
-                    if version is not None and previous.browser_version is None:
-                        store._bind_browser(previous.configuration_id, version)
-                    result = store.run(limit=remaining, lease_seconds=lease_seconds)
-                    if version is None:
-                        with store._transaction():
-                            version = _member_snapshot(store, member).browser_version
+                if schedule["state"] == "ready" and remaining != 0:
+                    if gate is not None and member.id not in gates:
+                        with self._transaction(write=True):
+                            self.connection.execute(
+                                "INSERT INTO dependency_gates VALUES (?, ?)",
+                                (member.id, json_text(gate)),
+                            )
+                        gates[member.id] = gate
+                    result, version = self._run_member(
+                        member,
+                        path,
+                        snapshot,
+                        version,
+                        remaining,
+                        lease_seconds,
+                    )
                     for name in _WORK_COUNTS:
                         counts[name] += result[name]
-        return {"study_id": study.id, **counts}
+                    _, _, trace = self._capture_member(member)
+                    facts = _MemberResult.for_trace(member, True, trace)
+                    schedule, _ = _readiness(
+                        study_id,
+                        member,
+                        facts,
+                        settled,
+                        gates.get(member.id),
+                    )
+                settled[member.key] = member, facts, schedule
+        return {"study_id": study_id, **counts}
 
     def export(self, variant: str, seed: int, *, allow_partial=False):
         """Export a verified browser run for one planned variant and seed."""
         key = _variant(variant), _seed(seed)
         with self._transaction():
             study = self._load()
-        member = next((item for item in study.runs if item.key == key), None)
-        if member is None:
-            raise ValueError(f"Study has no run for variant {variant!r} and seed {seed}")
+            member = next((item for item in study.runs if item.key == key), None)
+            if member is None:
+                raise ValueError(f"Study has no run for variant {variant!r} and seed {seed}")
+            if study.has_dependencies:
+                gates = self._dependency_gates(study)
+                captured = {item.id: self._capture_member(item) for item in study.runs}
+                self._graph_status(study, captured, gates)
+                _, snapshot, trace = captured[member.id]
+                if snapshot is None:
+                    raise ValueError(f"Study run {variant!r}/{seed} has not been prepared")
+                if trace is None:
+                    raise ValueError("Browser store has no recorded Chromium version")
+                pending = len(member.plan.tasks) - len(trace.outcomes)
+                if pending and not allow_partial:
+                    raise ValueError(f"Browser store has {pending} pending tasks")
+                return trace
         path = self._run_path(member)
         if not path.exists():
             raise ValueError(f"Study run {variant!r}/{seed} has not been prepared")
@@ -561,23 +732,22 @@ class BrowserStudyStore(_LeasedStore):
         """Summarize verified run coverage and compatible seeded comparisons."""
         with self._transaction():
             study = self._load()
+            gates = self._dependency_gates(study)
+            captured = {member.id: self._capture_member(member) for member in study.runs}
+        schedules, graph = (
+            self._graph_status(study, captured, gates) if study.has_dependencies else ({}, None)
+        )
         rows = []
         traces = {}
         by_variant = defaultdict(list)
         by_dataset = defaultdict(list)
         for member in study.runs:
-            path = self._run_path(member)
-            prepared = path.exists()
-            trace = None
-            if prepared:
-                with BrowserRunStore(path, readonly=True) as store, store._transaction():
-                    snapshot = _member_snapshot(store, member)
-                    if snapshot.browser_version is None:
-                        store._validated_outcomes(snapshot)
-                    else:
-                        trace = store._export(snapshot, allow_partial=True)
+            _, snapshot, trace = captured[member.id]
+            prepared = snapshot is not None
             traces[member.id] = trace
             row = _member_report(member, trace, prepared, details)
+            if graph is not None:
+                row["schedule"] = schedules[member.id]
             rows.append(row)
             by_variant[member.variant].append(row)
             by_dataset[member.dataset.id].append(row)
@@ -596,4 +766,6 @@ class BrowserStudyStore(_LeasedStore):
             "datasets": {name: _totals(group) for name, group in sorted(by_dataset.items())},
             "paired": _paired_reports(study, traces),
         }
+        if graph is not None:
+            result["graph"] = graph
         return {**result, "report_id": fingerprint(result)}

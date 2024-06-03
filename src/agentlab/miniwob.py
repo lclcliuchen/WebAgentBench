@@ -36,6 +36,8 @@ _MAX_TEXT = 4096
 _MAX_CONTROLS = 32
 _MAX_RULES = 32
 _MAX_PREDICATES = 8
+_MAX_SLIDER_VALUE = 200
+_MAX_SLIDER_MOVEMENT = 100
 _MANIFEST_BYTES = 2 << 20
 _RUN_BYTES = 80 << 20
 _HEADERS = {
@@ -47,7 +49,8 @@ _HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
-_TARGET_ACTIONS = ("click", "check", "uncheck", "select")
+_TARGET_ACTIONS = ("click", "check", "uncheck", "select", "focus")
+_LABELED_ACTIONS = (*_TARGET_ACTIONS, "adjust")
 _REASONS = {
     "terminated",
     "step_limit",
@@ -78,6 +81,9 @@ class MiniWoBAction:
 
     kind: str
     value: str | None = None
+    number: int | None = None
+    selection: tuple[str, ...] = ()
+    order: tuple[int, int] | None = None
 
     @classmethod
     def from_dict(cls, data):
@@ -92,15 +98,47 @@ class MiniWoBAction:
         if kind == "submit":
             _fields(data, {"type"}, "MiniWoB submit action")
             return cls(kind)
+        if kind == "select-many":
+            _fields(data, {"type", "labels"}, "MiniWoB multiple selection")
+            labels = data["labels"]
+            if not isinstance(labels, list) or len(labels) > _MAX_CONTROLS:
+                raise ValueError("MiniWoB selection has too many labels or uses an invalid list")
+            names = tuple(_text(label, "MiniWoB option label") for label in labels)
+            if len(set(names)) != len(names):
+                raise ValueError("MiniWoB selection labels must be distinct")
+            return cls(kind, selection=names)
+        if kind == "reorder":
+            _fields(data, {"type", "source", "destination"}, "MiniWoB list reorder")
+            source, destination = data["source"], data["destination"]
+            if any(
+                type(index) is not int or not 0 <= index < _MAX_CONTROLS
+                for index in (source, destination)
+            ):
+                raise ValueError("MiniWoB reorder positions must be valid zero-based indices")
+            if source == destination:
+                raise ValueError("MiniWoB reorder positions must differ")
+            return cls(kind, order=(source, destination))
+        if kind == "adjust":
+            _fields(data, {"type", "label", "number"}, "MiniWoB slider adjustment")
+            number = data["number"]
+            if type(number) is not int or not -_MAX_SLIDER_VALUE <= number <= _MAX_SLIDER_VALUE:
+                raise ValueError("MiniWoB slider adjustment needs a bounded integer")
+            return cls(kind, _text(data["label"], "MiniWoB slider label"), number=number)
         raise ValueError("Unknown MiniWoB action")
 
     def to_dict(self):
         """Serialize the typed interaction."""
         result = {"type": self.kind}
-        if self.kind in _TARGET_ACTIONS:
+        if self.kind in _LABELED_ACTIONS:
             result["label"] = self.value
         if self.kind == "fill":
             result["text"] = self.value
+        if self.kind == "select-many":
+            result["labels"] = list(self.selection)
+        if self.kind == "reorder":
+            result["source"], result["destination"] = self.order
+        if self.kind == "adjust":
+            result["number"] = self.number
         return result
 
 
@@ -125,7 +163,7 @@ class _Predicate:
             if type(data["index"]) is not int or not 0 <= data["index"] < _MAX_ACTIONS:
                 raise ValueError("MiniWoB step condition has an invalid index")
             return cls(kind, data["index"])
-        if kind == "checked" and spec.checks:
+        if kind == "checked" and (spec.checks or spec.multi_select):
             _fields(data, {"type", "label", "state"}, "MiniWoB check condition")
             if type(data["state"]) is not bool:
                 raise ValueError("MiniWoB check condition needs a boolean state")
@@ -332,16 +370,22 @@ class _Frame:
         if (
             not isinstance(labels, list)
             or len(labels) > _MAX_CONTROLS
-            or bool(spec.labels) != bool(labels)
+            or (bool(spec.labels) != bool(labels) and not spec.label_can_disappear)
         ):
             raise ValueError("Invalid MiniWoB control labels")
         labels = tuple(_text(label, "MiniWoB control label") for label in labels)
+        if (
+            spec.fixed_labels
+            and labels != spec.fixed_labels
+            and (labels or not spec.label_can_disappear)
+        ):
+            raise ValueError("MiniWoB labels do not match the task's declared controls")
         navigation = tuple(label for label in labels if label in spec.navigation_labels)
         if navigation != spec.navigation_labels:
             raise ValueError("MiniWoB navigation controls are missing or out of order")
         if not isinstance(checked, list) or any(type(item) is not bool for item in checked):
             raise ValueError("Invalid MiniWoB check states")
-        if len(checked) != (len(labels) if spec.checks else 0):
+        if len(checked) != (len(labels) if spec.checks or spec.multi_select else 0):
             raise ValueError("MiniWoB check states do not match the controls")
         if spec.field:
             value = _text(value, "MiniWoB field value", empty=True)
@@ -357,6 +401,11 @@ class _Frame:
             if not isinstance(context, list) or len(context) != spec.context_size:
                 raise ValueError("MiniWoB context does not match the task's visible text")
             context = tuple(_text(text, "MiniWoB context text", empty=True) for text in context)
+            if "adjust" in spec.actions and any(
+                re.fullmatch(r"-?[0-9]{1,3}", item) is None or abs(int(item)) > _MAX_SLIDER_VALUE
+                for item in context
+            ):
+                raise ValueError("MiniWoB slider observation is outside the task's integer range")
         return cls(labels, tuple(checked), value, float(reward), float(raw), done, context)
 
     def to_dict(self):
@@ -447,11 +496,86 @@ def _form_action(task, goal, frame):
         if match is not None:
             operation = {"+": add, "-": sub, "x": mul}[match[2]]
             answer = str(operation(int(match[1]), int(match[3])))
+    elif task == "enter-time":
+        match = re.fullmatch(
+            r"Enter (1[0-2]|[1-9]):([0-5][0-9])\s+([AP])M as the time and press submit\.", goal
+        )
+        if match is not None:
+            hour = int(match[1]) % 12 + (12 if match[3] == "P" else 0)
+            answer = f"{hour:02d}:{match[2]}"
     if answer is None:
         raise ValueError(f"Unrecognized goal or visible content for pinned MiniWoB task {task!r}")
     if frame.value == answer:
         return MiniWoBAction("submit")
     return MiniWoBAction("select" if task == "choose-list" else "fill", answer)
+
+
+def _sortable_action(task, goal, frame):
+    if task == "drag-sort-numbers":
+        sorted_labels = sorted(frame.labels, key=int)
+        for index, label in enumerate(sorted_labels):
+            if frame.labels[index] != label:
+                return MiniWoBAction("reorder", order=(frame.labels.index(label, index + 1), index))
+        return MiniWoBAction("submit")
+    match = re.fullmatch(r"Drag (.+?) (to the .+|up by one position|down by one position)\.", goal)
+    if match is None or match[1] not in frame.labels:
+        raise ValueError("Unrecognized goal for pinned MiniWoB list movement")
+    source = frame.labels.index(match[1])
+    positions = {
+        "to the top": 0,
+        "to the bottom": len(frame.labels) - 1,
+        "up by one position": source - 1,
+        "down by one position": source + 1,
+    }
+    ordinal = re.fullmatch(r"to the ([1-5])(?:st|nd|rd|th) position", match[2])
+    destination = int(ordinal[1]) - 1 if ordinal is not None else positions.get(match[2])
+    if destination is None or not 0 <= destination < len(frame.labels) or destination == source:
+        raise ValueError("Unrecognized destination for pinned MiniWoB list movement")
+    return MiniWoBAction("reorder", order=(source, destination))
+
+
+def _native_action(task, goal, frame):
+    if task == "focus-text" and goal == "Focus into the textbox.":
+        return MiniWoBAction("focus", "Textbox")
+    if task == "focus-text-2":
+        match = re.fullmatch(r"Focus into the (1st|2nd|3rd) input textbox\.", goal)
+        if match is not None:
+            return MiniWoBAction("focus", match[1])
+    if task == "click-dialog" and goal == 'Close the dialog box by clicking the "x".':
+        return MiniWoBAction("click", "Close")
+    if task == "click-scroll-list":
+        match = re.fullmatch(r"Select (.+) from the scroll list and click Submit\.", goal)
+        if match is not None:
+            required = tuple(match[1].split(", "))
+            selected = {
+                label for label, state in zip(frame.labels, frame.checked, strict=True) if state
+            }
+            if selected != set(required):
+                return MiniWoBAction("select-many", selection=required)
+            return MiniWoBAction("submit")
+    if task == "use-spinner":
+        match = re.fullmatch(r"Select (-?[0-9]+) with the spinner and hit Submit\.", goal)
+        if match is not None:
+            difference = int(match[1]) - int(frame.value)
+            if difference:
+                return MiniWoBAction("click", "Increase" if difference > 0 else "Decrease")
+            return MiniWoBAction("submit")
+    raise ValueError(f"Unrecognized goal for pinned MiniWoB task {task!r}")
+
+
+def _slider_action(task, goal, frame):
+    if task == "use-slider":
+        match = re.fullmatch(r"Select (-?[0-9]+) with the slider and hit Submit\.", goal)
+    else:
+        match = re.fullmatch(
+            r"Set the sliders to the combination \[([0-9]+),([0-9]+),([0-9]+)\] and submit\.", goal
+        )
+    if match is None:
+        raise ValueError(f"Unrecognized goal for pinned MiniWoB task {task!r}")
+    for label, value, target in zip(frame.labels, frame.context, match.groups(), strict=True):
+        if int(value) != int(target):
+            return MiniWoBAction("adjust", label, number=int(target))
+    return MiniWoBAction("submit")
 
 
 def _load_fixtures(suite, assets):
@@ -483,7 +607,13 @@ def _route_fixtures(context, fixtures):
 def _labels(page, spec):
     if spec.labels is None:
         return []
-    return [label.strip() for label in page.locator(spec.labels).all_inner_texts()]
+    controls = page.locator(spec.labels)
+    if spec.fixed_labels:
+        count = controls.count()
+        if count != len(spec.fixed_labels) and (count or not spec.label_can_disappear):
+            raise _TaskError("changed_controls")
+        return list(spec.fixed_labels[:count])
+    return [label.strip() for label in controls.all_inner_texts()]
 
 
 def _frame(page, instance, spec, deadline):
@@ -502,6 +632,9 @@ def _frame(page, instance, spec, deadline):
         if spec.checks
         else []
     )
+    if spec.multi_select:
+        selected = page.locator("option:checked")
+        checked = [option.and_(selected).count() == 1 for option in page.locator(spec.labels).all()]
     value = (
         page.locator(spec.field).input_value(timeout=_remaining(deadline)) if spec.field else None
     )
@@ -523,6 +656,32 @@ def _label_index(frame, action):
     return matches[0] if matches and (action.kind == "click" or len(matches) == 1) else None
 
 
+def _action_positions(frame, action):
+    if action.kind in _LABELED_ACTIONS:
+        position = _label_index(frame, action)
+        if position is None:
+            return None
+        if (
+            action.kind == "adjust"
+            and abs(action.number - int(frame.context[position])) > _MAX_SLIDER_MOVEMENT
+        ):
+            return None
+        return (position,)
+    if action.kind == "reorder":
+        return action.order if max(action.order) < len(frame.labels) else None
+    if action.kind == "select-many":
+        if any(label not in frame.labels for label in action.selection):
+            return None
+        return tuple(frame.labels.index(label) for label in action.selection)
+    return ()
+
+
+def _moved_labels(labels, source, destination):
+    moved = list(labels)
+    moved.insert(destination, moved.pop(source))
+    return tuple(moved)
+
+
 def _click_visible(target, deadline, timeout_error):
     box = target.bounding_box(timeout=_remaining(deadline))
     options = [{}]
@@ -541,6 +700,23 @@ def _click_visible(target, deadline, timeout_error):
     target.click(timeout=_remaining(deadline))
 
 
+def _reorder(page, controls, positions, deadline):
+    source, destination = positions
+    drag = controls.nth(source).bounding_box(timeout=_remaining(deadline))
+    drop = controls.nth(destination).bounding_box(timeout=_remaining(deadline))
+    if drag is None or drop is None:
+        raise _TaskError("changed_controls")
+    start_x = drag["x"] + drag["width"] / 2
+    start_y = drag["y"] + drag["height"] / 2
+    finish_y = drop["y"] + drop["height"] * (0.9 if source < destination else 0.1)
+    page.mouse.move(start_x, start_y)
+    page.mouse.down()
+    try:
+        page.mouse.move(start_x, finish_y, steps=12)
+    finally:
+        page.mouse.up()
+
+
 def _act(page, instance, spec, action, frame, deadline, timeout_error):
     if page.url != instance.url:
         raise _TaskError("outside_fixture")
@@ -552,17 +728,31 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
     else:
         if tuple(_labels(page, spec)) != frame.labels:
             raise _TaskError("changed_controls")
-        index = _label_index(frame, action)
-        if index is None:
+        positions = _action_positions(frame, action)
+        if positions is None:
             raise _TaskError("invalid_target")
         controls = page.locator(spec.checks if action.kind in ("check", "uncheck") else spec.labels)
         if controls.count() != len(frame.labels):
             raise _TaskError("changed_controls")
-        target = controls.nth(index)
-        if action.kind == "click":
+        if action.kind == "select-many":
+            page.locator(spec.multi_select).select_option(index=list(positions), timeout=timeout)
+            return
+        if action.kind == "reorder":
+            _reorder(page, controls, positions, deadline)
+            return
+        position = positions[0]
+        target = controls.nth(position)
+        if action.kind == "focus":
+            target.focus(timeout=_remaining(deadline))
+        elif action.kind == "adjust":
+            distance = action.number - int(frame.context[position])
+            key = "ArrowRight" if distance > 0 else "ArrowLeft"
+            for _ in range(abs(distance)):
+                target.press(key, timeout=_remaining(deadline))
+        elif action.kind == "click":
             _click_visible(target, deadline, timeout_error)
         elif action.kind == "select":
-            page.locator(spec.field).select_option(index=index, timeout=_remaining(deadline))
+            page.locator(spec.field).select_option(index=position, timeout=_remaining(deadline))
         else:
             operation = target.check if action.kind == "check" else target.uncheck
             operation(timeout=_remaining(deadline))
@@ -575,8 +765,26 @@ def _choose_action(case, goal, frame, steps):
         return case.actions[len(steps)] if len(steps) < len(case.actions) else None
     if TASKS[case.task].navigation_labels:
         return _navigation_action(case.task, goal, frame, steps)
-    if case.task in ("choose-list", "enter-text-dynamic", "read-table", "simple-arithmetic"):
+    if case.task in (
+        "choose-list",
+        "enter-text-dynamic",
+        "enter-time",
+        "read-table",
+        "simple-arithmetic",
+    ):
         return _form_action(case.task, goal, frame)
+    if case.task in ("drag-items", "drag-sort-numbers"):
+        return _sortable_action(case.task, goal, frame)
+    if case.task in ("use-slider", "use-slider-2"):
+        return _slider_action(case.task, goal, frame)
+    if case.task in (
+        "click-dialog",
+        "click-scroll-list",
+        "focus-text",
+        "focus-text-2",
+        "use-spinner",
+    ):
+        return _native_action(case.task, goal, frame)
     actions = _reference_actions(case.task, goal, frame)
     return actions[len(steps)] if len(steps) < len(actions) else None
 
@@ -742,6 +950,45 @@ def run_miniwob(suite: MiniWoBSuite, assets: Path):
     return _report(suite, runtime, episodes)
 
 
+def _verify_transition(task, spec, frame, action, observed, positions):
+    if action.kind == "reorder":
+        if observed.labels != _moved_labels(frame.labels, *positions):
+            raise ValueError("MiniWoB trace did not record the requested list movement")
+    elif observed.labels != frame.labels and action.value not in spec.navigation_labels:
+        if not (
+            spec.label_can_disappear
+            and action.kind == "click"
+            and not observed.labels
+            and observed.terminated
+        ):
+            raise ValueError("MiniWoB trace controls changed during a completed action")
+    if action.kind == "adjust":
+        position = positions[0]
+        lo, hi = sorted((int(frame.context[position]), action.number))
+        if (
+            observed.context[:position] != frame.context[:position]
+            or observed.context[position + 1 :] != frame.context[position + 1 :]
+            or not lo <= int(observed.context[position]) <= hi
+        ):
+            raise ValueError("MiniWoB trace did not record the requested slider movement")
+    elif observed.context != frame.context:
+        raise ValueError("MiniWoB trace visible context changed during a completed action")
+    if action.kind in ("fill", "select") and observed.value != action.value:
+        raise ValueError("MiniWoB trace did not record the requested field value")
+    if action.kind in ("check", "uncheck") and observed.checked[positions[0]] != (
+        action.kind == "check"
+    ):
+        raise ValueError("MiniWoB trace did not record the requested check state")
+    if action.kind == "select-many" and observed.checked != tuple(
+        index in positions for index in range(len(frame.labels))
+    ):
+        raise ValueError("MiniWoB trace did not record the requested selected options")
+    if task == "use-spinner" and action.kind == "click":
+        increment = 1 if action.value == "Increase" else -1
+        if int(observed.value) != int(frame.value) + increment:
+            raise ValueError("MiniWoB trace did not record the requested spinner step")
+
+
 def _verify_episode(case, episode):
     shape = {
         "id",
@@ -782,20 +1029,11 @@ def _verify_episode(case, episode):
             or action != _choose_action(case, goal, frame, steps[:index])
         ):
             raise ValueError("MiniWoB trace action differs from the policy")
-        target = _label_index(frame, action) if action.kind in _TARGET_ACTIONS else None
-        if action.kind in _TARGET_ACTIONS and target is None:
+        positions = _action_positions(frame, action)
+        if positions is None:
             raise ValueError("MiniWoB trace acted on an absent or ambiguous control")
         observed = _Frame.from_dict(step["after"], spec)
-        if observed.labels != frame.labels and action.value not in spec.navigation_labels:
-            raise ValueError("MiniWoB trace controls changed during a completed action")
-        if observed.context != frame.context:
-            raise ValueError("MiniWoB trace visible context changed during a completed action")
-        if action.kind in ("fill", "select") and observed.value != action.value:
-            raise ValueError("MiniWoB trace did not record the requested field value")
-        if action.kind in ("check", "uncheck") and observed.checked[target] != (
-            action.kind == "check"
-        ):
-            raise ValueError("MiniWoB trace did not record the requested check state")
+        _verify_transition(case.task, spec, frame, action, observed, positions)
         frame = observed
     can_act = frame is not None and not frame.terminated and len(steps) < case.max_actions
     if reason == "terminated":
@@ -806,11 +1044,7 @@ def _verify_episode(case, episode):
         valid = can_act and _choose_action(case, goal, frame, steps) is None
     elif reason == "invalid_target":
         next_action = _choose_action(case, goal, frame, steps) if can_act else None
-        valid = (
-            next_action is not None
-            and next_action.kind in _TARGET_ACTIONS
-            and _label_index(frame, next_action) is None
-        )
+        valid = next_action is not None and _action_positions(frame, next_action) is None
     else:
         valid = (frame is None or not frame.terminated) and len(steps) < case.max_actions
     if not valid or json_text(_episode_summary(case, goal, initial, steps, reason)) != json_text(
