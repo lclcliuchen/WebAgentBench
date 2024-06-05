@@ -189,3 +189,13 @@ def _readiness(study_id, member, facts, settled, saved_gate):
         "depends_on": edges,
         "gate_id": saved_gate["gate_id"] if saved_gate is not None else None,
     }, possible_gate
+
+
+def _graph_schedules(study_id, members, facts, gates):
+    settled, schedules = {}, {}
+    for member_id, member in members.items():
+        observed = facts[member_id]
+        schedule, gate = _readiness(study_id, member, observed, settled, gates.get(member_id))
+        settled[member.key] = member, observed, schedule
+        schedules[member_id] = schedule, gate
+    return schedules

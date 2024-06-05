@@ -20,6 +20,23 @@ WIDGET_ASSETS = {
 WIDGET_HACKS = {
     "core/jquery-ui-hacks.js": "42ad1a94c796b11cf1556ae57a9cf705b74135bdc50807908da6ba0aa8e03610"
 }
+SHAPE_ASSETS = {
+    "common/shapes.js": "0160839b9695cef26de53625170a3f4a01dbb6a474ec8fb81a4d6b058dc0d7c0",
+}
+TREE_ASSETS = {
+    "core/jquery-ui/external/jquery/jquery.js": WIDGET_ASSETS[
+        "core/jquery-ui/external/jquery/jquery.js"
+    ],
+    "common/special/navigate-tree/jquery.treeview.css": "28dd4703ae60962dd3480e7a37a9ca4b432b33baa14dbfc3b202accc04942cec",
+    "common/special/navigate-tree/jquery.treeview.min.js": "b2254d2d32275f5993020eccbf8c4a216446af5cbc4249f104c0cdb2ae4a9cb3",
+    "common/special/navigate-tree/images/file.gif": "73173da9b90c8a89a390878c437e293c1046b05be4218e845c5914d50a06de24",
+    "common/special/navigate-tree/images/folder.gif": "dd387c11742e0ff12f4fd19dbe2915eb67a9bbb426359573f4b070d78b577894",
+    "common/special/navigate-tree/images/folder-closed.gif": "42293492f245e078452625420435b56277b8b05e86382c27cf76826b1fadd97d",
+    "common/special/navigate-tree/images/treeview-default.gif": "3a2019b92f90c4595c2272f1e6f3a0de62bf67943448354da427819ff4f755d1",
+    "common/special/navigate-tree/images/treeview-default-line.gif": "0125011b7c87fd0eddaf5a8b8fd1dcd095442995124f04105a86761f292b4388",
+}
+SCENE_ASSETS = {"shapes": SHAPE_ASSETS, "tree": TREE_ASSETS}
+SHAPE_NODES = "#area_svg > :is(circle, rect, polygon, text)"
 
 
 @dataclass(frozen=True)
@@ -38,7 +55,12 @@ class _TaskSpec:
     label_can_disappear: bool = False
     multi_select: str | None = None
     context: str | None = None
-    context_size: int = 0
+    context_size: int | tuple[int, int] = 0
+    context_mode: str = "text"
+    label_mode: str = "text"
+    fields: str | None = None
+    selected_buttons: bool = False
+    scene_assets: str | None = None
 
 
 TASKS = {
@@ -212,5 +234,144 @@ TASKS = {
         fixed_labels=("Increase", "Decrease"),
         field="#spinner",
         widget_assets=True,
+    ),
+    "click-collapsible-nodelay": _TaskSpec(
+        "ClickCollapsibleNodelayTask",
+        "f871063cf339527f28df47fc328488481ca4627f426c6580084a30732e4d3efc",
+        ("click", "submit"),
+        labels="#area h3",
+        context="#area h3",
+        context_mode="expanded",
+        context_size=1,
+        widget_assets=True,
+        widget_hacks=True,
+    ),
+    "click-shape": _TaskSpec(
+        "ClickShapeTask",
+        "4ccabc5803e4d06600e9d24a32027d18785c5c81881b47af9b8981e7cdf4f058",
+        ("click",),
+        labels=SHAPE_NODES,
+        label_mode="shapes",
+        context=SHAPE_NODES,
+        context_mode="shapes",
+        context_size=(3, 19),
+        scene_assets="shapes",
+    ),
+    "click-tab": _TaskSpec(
+        "ClickTabTask",
+        "d47a0e3ebb7804d4a3f3712424493dd3b61782f2e5e244e0569cc2b00409e5b3",
+        ("click",),
+        labels="#area .ui-tabs-anchor",
+        widget_assets=True,
+        widget_hacks=True,
+    ),
+    "click-tab-2-hard": _TaskSpec(
+        "ClickTab2HardTask",
+        "d24fccfc4f856b9cc57d1ae216645d70f0df0bb18d2f4495cbc85d33e40766ba",
+        ("click",),
+        labels="#area .ui-tabs-anchor, #area .alink:visible",
+        widget_assets=True,
+        widget_hacks=True,
+    ),
+    "count-shape": _TaskSpec(
+        "CountShapeTask",
+        "49781534a3f1cdb34090c607987add8053f556934362cd3855da37cc8c3f0bf2",
+        ("click",),
+        labels="#count-buttons button",
+        context=SHAPE_NODES,
+        context_mode="shapes",
+        context_size=(3, 9),
+        scene_assets="shapes",
+    ),
+    "enter-text-2": _TaskSpec(
+        "EnterText2Task",
+        "eb1ba64e22267689c82f10561e4a8e839c0ad134266f2f95efcc939f4e01e4fc",
+        ("fill", "submit"),
+        field="#tt",
+    ),
+    "find-word": _TaskSpec(
+        "FindWordTask",
+        "1e8b18d2efec5dc71f3da9e46f73bea83000f85664e818f707d562d8defccad7",
+        ("fill", "submit"),
+        field="#answer-input",
+        context="#area p",
+        context_size=1,
+    ),
+    "grid-coordinate": _TaskSpec(
+        "GridCoordinateTask",
+        "a2233d74dbefa8667256989c8344b82cb4fc971baf1e7d965e0259f9d2e35020",
+        ("click",),
+        labels="#area circle.plot-point",
+        label_mode="id",
+        scene_assets="shapes",
+    ),
+    "identify-shape": _TaskSpec(
+        "IdentifyShapeTask",
+        "70f38bf958a0c5a8628212d3c4d8ad0dedc29b94be0fb694e213e2fcaa47862f",
+        ("click",),
+        labels="#area-buttons button",
+        context=SHAPE_NODES,
+        context_mode="shapes",
+        context_size=1,
+        scene_assets="shapes",
+    ),
+    "navigate-tree": _TaskSpec(
+        "NavigateTreeTask",
+        "80a9d4869a08981396fd6f8cde7d313df86e4f29d206b606e0dd6e910a95ce0f",
+        ("click",),
+        labels="#tree .expandable-hitarea:visible, #tree li > span:visible",
+        label_mode="tree",
+        scene_assets="tree",
+    ),
+    "odd-or-even": _TaskSpec(
+        "OddOrEvenTask",
+        "5a7c911fd323e6c890077df7652963fedce008e95fa08c4e62b4987da18dcbd4",
+        ("click", "submit"),
+        labels="#numbers button",
+        fixed_labels=(
+            "Row 1 Odd",
+            "Row 1 Even",
+            "Row 2 Odd",
+            "Row 2 Even",
+            "Row 3 Odd",
+            "Row 3 Even",
+        ),
+        selected_buttons=True,
+        submit="#submit",
+        context="#numbers .display-number",
+        context_size=3,
+        widget_assets=True,
+    ),
+    "read-table-2": _TaskSpec(
+        "ReadTable2Task",
+        "a0fdd070c5fda16e644b7962d5c3fe9553bd6ac1421edc8fd9e2b74f237430f3",
+        ("fill-field", "submit"),
+        labels="#form label",
+        fields="#form input",
+        context="#tab td:visible",
+        context_size=10,
+    ),
+    "scroll-text": _TaskSpec(
+        "ScrollTextTask",
+        "1eb033b54a45951ad038b20fdc9486dd672e5160f110c51fac5f310b42ac4b32",
+        ("fill", "submit"),
+        field="#answer-input",
+        context="#text-area",
+        context_mode="value",
+        context_size=1,
+    ),
+    "simple-algebra": _TaskSpec(
+        "SimpleAlgebraTask",
+        "5d0f0ab01c7a187da03531f54908d5ed5e51dedaf95fcd88ea37efab9878ee1b",
+        ("fill", "submit"),
+        field="#math-answer",
+        context="#math-problem",
+        context_size=1,
+    ),
+    "unicode-test": _TaskSpec(
+        "UnicodeTestTask",
+        "60c5cd8675f9263a114d9ce71146465a0d9af21640d68e0c688d88699e4e347e",
+        ("click",),
+        labels="#area button",
     ),
 }

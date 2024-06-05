@@ -3,8 +3,10 @@
 import os
 import tempfile
 from collections import Counter, defaultdict
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
 from pathlib import Path
+from threading import Event
 
 from .benchmark import BenchmarkDataset
 from .browser import (
@@ -27,6 +29,7 @@ from .browser_study_graph import (
     BrowserStudyDependency,
     _canonical_dependencies,
     _execution_order,
+    _graph_schedules,
     _MemberResult,
     _parse_dependencies,
     _readiness,
@@ -63,12 +66,29 @@ CREATE TABLE dependency_gates (
 """
 _WORK_COUNTS = ("claimed", "completed", "failed", "discarded")
 _SCHEDULE_STATES = ("unprepared", "waiting", "blocked", "ready", "completed")
+MAX_STUDY_WORKERS = 8
 
 
 def _limit(value):
     if value is not None and (type(value) is not int or value < 0):
         raise ValueError("Study limit must be a nonnegative integer")
     return value
+
+
+def _claim_quotas(pending, available):
+    if available is None:
+        return pending
+    quotas = []
+    for index, count in enumerate(pending):
+        remaining = len(pending) - index
+        quota = min(count, (available + remaining - 1) // remaining)
+        quotas.append(quota)
+        available -= quota
+    for index, count in enumerate(pending):
+        extra = min(available, count - quotas[index])
+        quotas[index] += extra
+        available -= extra
+    return quotas
 
 
 def _run_list(value):
@@ -426,6 +446,62 @@ def _paired_reports(study, traces):
     return comparisons
 
 
+def _graph_report(study, captures, gates):
+    order = study.execution_order()
+    if gates.keys() - {member.id for member in order if member.depends_on}:
+        raise ValueError("Study contains a dependency gate for an unrelated member")
+    members = {member.id: member for member in order}
+    facts = {
+        member_id: _MemberResult.for_trace(member, *captures[member_id])
+        for member_id, member in members.items()
+    }
+    schedules = _graph_schedules(study.id, members, facts, gates)
+    rows = {member_id: schedule for member_id, (schedule, _) in schedules.items()}
+    counts = Counter(schedule["state"] for schedule in rows.values())
+    return rows, {
+        "order": [{"variant": member.variant, "seed": member.seed} for member in order],
+        "counts": {state: counts[state] for state in _SCHEDULE_STATES},
+    }
+
+
+def _study_report(study, captures, gates, *, details=False):
+    if study.has_dependencies:
+        schedules, graph = _graph_report(study, captures, gates)
+    else:
+        if gates:
+            raise ValueError("Study without dependencies has a dependency gate")
+        schedules, graph = {}, None
+    rows, traces = [], {}
+    by_variant, by_dataset = defaultdict(list), defaultdict(list)
+    for member in study.runs:
+        prepared, trace = captures[member.id]
+        traces[member.id] = trace
+        row = _member_report(member, trace, prepared, details)
+        if graph is not None:
+            row["schedule"] = schedules[member.id]
+        rows.append(row)
+        by_variant[member.variant].append(row)
+        by_dataset[member.dataset.id].append(row)
+    version = _shared_browser(
+        trace.browser_version for trace in traces.values() if trace is not None
+    )
+    result = {
+        "schema_version": _SCHEMA_VERSION,
+        "study_id": study.id,
+        "name": study.name,
+        "baseline_variant": study.baseline,
+        "chromium_version": version,
+        "totals": _totals(rows),
+        "runs": rows,
+        "variants": {name: _totals(group) for name, group in sorted(by_variant.items())},
+        "datasets": {name: _totals(group) for name, group in sorted(by_dataset.items())},
+        "paired": _paired_reports(study, traces),
+    }
+    if graph is not None:
+        result["graph"] = graph
+    return {**result, "report_id": fingerprint(result)}
+
+
 class BrowserStudyStore(_LeasedStore):
     """A snapshot catalog and a directory of verified browser member stores."""
 
@@ -519,20 +595,10 @@ class BrowserStudyStore(_LeasedStore):
         return gates
 
     def _graph_status(self, study, captured, gates):
-        settled = {}
-        rows = {}
-        order, study_id = study.execution_order(), study.id
-        for member in order:
-            _, snapshot, trace = captured[member.id]
-            facts = _MemberResult.for_trace(member, snapshot is not None, trace)
-            schedule, _ = _readiness(study_id, member, facts, settled, gates.get(member.id))
-            settled[member.key] = member, facts, schedule
-            rows[member.id] = schedule
-        counts = Counter(schedule["state"] for schedule in rows.values())
-        return rows, {
-            "order": [{"variant": member.variant, "seed": member.seed} for member in order],
-            "counts": {state: counts[state] for state in _SCHEDULE_STATES},
+        captures = {
+            key: (snapshot is not None, trace) for key, (_, snapshot, trace) in captured.items()
         }
+        return _graph_report(study, captures, gates)
 
     def initialize(self, study: BrowserStudy) -> bool:
         """Atomically save all study inputs and verify repeated initialization."""
@@ -604,23 +670,30 @@ class BrowserStudyStore(_LeasedStore):
             "unprepared": len(study.runs) - prepared,
         }
 
-    def run(self, *, limit=None, lease_seconds=DEFAULT_LEASE_SECONDS):
+    def run(self, *, limit=None, lease_seconds=DEFAULT_LEASE_SECONDS, workers=1):
         """Execute at most the requested number of browser case claims."""
         self._require_writable()
         limit = _limit(limit)
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 86_400:
             raise ValueError("Lease duration must be an integer from 1 to 86400 seconds")
+        if type(workers) is not int or not 1 <= workers <= MAX_STUDY_WORKERS:
+            raise ValueError(f"Study workers must be an integer from 1 to {MAX_STUDY_WORKERS}")
         with self._transaction(write=True):
             study = self._load()
             if not study.has_dependencies:
-                return self._run_linear(study, limit, lease_seconds)
-        return self._run_graph(study, limit, lease_seconds)
+                if workers == 1:
+                    return self._run_linear(study, limit, lease_seconds)
+                captured = {member.id: self._capture_member(member) for member in study.runs}
+                return self._run_concurrent(study, captured, {}, limit, lease_seconds, workers)
+        return self._run_graph(study, limit, lease_seconds, workers)
 
-    def _run_member(self, member, path, snapshot, version, remaining, lease_seconds):
+    def _run_member(self, member, path, snapshot, version, remaining, lease_seconds, stop=None):
+        if stop is not None and stop.is_set():
+            return dict.fromkeys(_WORK_COUNTS, 0), version
         with BrowserRunStore(path) as store:
-            if version is not None and snapshot.browser_version is None:
+            if version is not None and (snapshot.browser_version is None or stop is not None):
                 store._bind_browser(snapshot.configuration_id, version)
-            result = store.run(limit=remaining, lease_seconds=lease_seconds)
+            result = store.run(limit=remaining, lease_seconds=lease_seconds, _stop=stop)
             if version is None:
                 with store._transaction():
                     version = _member_snapshot(store, member).browser_version
@@ -646,7 +719,21 @@ class BrowserStudyStore(_LeasedStore):
                 counts[name] += result[name]
         return {"study_id": study.id, **counts}
 
-    def _run_graph(self, study, limit, lease_seconds):
+    def _save_gates(self, gates, pending):
+        fresh = {
+            member_id: gate
+            for member_id, gate in pending
+            if gate is not None and member_id not in gates
+        }
+        if fresh:
+            with self._transaction(write=True):
+                self.connection.executemany(
+                    "INSERT INTO dependency_gates VALUES (?, ?)",
+                    ((member_id, json_text(gate)) for member_id, gate in fresh.items()),
+                )
+            gates.update(fresh)
+
+    def _run_graph(self, study, limit, lease_seconds, workers):
         counts = dict.fromkeys(_WORK_COUNTS, 0)
         study_id = study.id
         if limit == 0:
@@ -659,6 +746,8 @@ class BrowserStudyStore(_LeasedStore):
             with self._transaction():
                 gates = self._dependency_gates(study)
                 captured = {member.id: self._capture_member(member) for member in study.runs}
+            if workers > 1:
+                return self._run_concurrent(study, captured, gates, limit, lease_seconds, workers)
             self._graph_status(study, captured, gates)
             version = _shared_browser(
                 snapshot.browser_version
@@ -672,13 +761,7 @@ class BrowserStudyStore(_LeasedStore):
                 schedule, gate = _readiness(study_id, member, facts, settled, gates.get(member.id))
                 remaining = None if limit is None else limit - counts["claimed"]
                 if schedule["state"] == "ready" and remaining != 0:
-                    if gate is not None and member.id not in gates:
-                        with self._transaction(write=True):
-                            self.connection.execute(
-                                "INSERT INTO dependency_gates VALUES (?, ?)",
-                                (member.id, json_text(gate)),
-                            )
-                        gates[member.id] = gate
+                    self._save_gates(gates, [(member.id, gate)])
                     result, version = self._run_member(
                         member,
                         path,
@@ -699,6 +782,89 @@ class BrowserStudyStore(_LeasedStore):
                         gates.get(member.id),
                     )
                 settled[member.key] = member, facts, schedule
+        return {"study_id": study_id, **counts}
+
+    def _run_concurrent(self, study, captured, gates, limit, lease_seconds, workers):
+        study_id = study.id
+        counts = dict.fromkeys(_WORK_COUNTS, 0)
+        members = {member.id: member for member in study.execution_order()}
+        order = {member_id: position for position, member_id in enumerate(members)}
+        facts = {
+            key: _MemberResult.for_trace(member, captured[key][1] is not None, captured[key][2])
+            for key, member in members.items()
+        }
+        version = _shared_browser(
+            snapshot.browser_version for _, snapshot, _ in captured.values() if snapshot is not None
+        )
+        stop = Event()
+        stalled, in_flight = set(), {}
+
+        def execute(member, path, snapshot, expected_version, quota):
+            try:
+                return self._run_member(
+                    member,
+                    path,
+                    snapshot,
+                    expected_version,
+                    quota,
+                    lease_seconds,
+                    stop,
+                )
+            except BaseException:
+                stop.set()
+                raise
+
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="browser-study") as pool:
+            try:
+                while True:
+                    schedules = _graph_schedules(study_id, members, facts, gates)
+                    reserved = sum(quota for _, quota in in_flight.values())
+                    available = None if limit is None else limit - counts["claimed"] - reserved
+                    # Discover the platform with one real case before opening other browsers.
+                    capacity = (1 if version is None else workers) - len(in_flight)
+                    if available is not None:
+                        capacity = min(capacity, available)
+                    if capacity > 0 and not stop.is_set():
+                        running = {member_id for member_id, _ in in_flight.values()}
+                        ready = [
+                            member_id
+                            for member_id, (schedule, _) in schedules.items()
+                            if schedule["state"] == "ready"
+                            and member_id not in running
+                            and member_id not in stalled
+                        ][:capacity]
+                        needed = [
+                            len(members[key].plan.tasks) - facts[key].attempted for key in ready
+                        ]
+                        quotas = (
+                            [1] if version is None and ready else _claim_quotas(needed, available)
+                        )
+                        self._save_gates(gates, ((key, schedules[key][1]) for key in ready))
+                        for key, quota in zip(ready, quotas, strict=True):
+                            path, snapshot, _ = captured[key]
+                            future = pool.submit(
+                                execute, members[key], path, snapshot, version, quota
+                            )
+                            in_flight[future] = key, quota
+                    if not in_flight:
+                        break
+
+                    finished, _ = wait(in_flight, return_when=FIRST_COMPLETED)
+                    for future in sorted(finished, key=lambda item: order[in_flight[item][0]]):
+                        key, quota = in_flight.pop(future)
+                        result, actual_version = future.result()
+                        version = _shared_browser((version, actual_version))
+                        for name in _WORK_COUNTS:
+                            counts[name] += result[name]
+                        if result["claimed"] < quota or result["claimed"] == result["discarded"]:
+                            stalled.add(key)
+                        captured[key] = self._capture_member(members[key])
+                        facts[key] = _MemberResult.for_trace(members[key], True, captured[key][2])
+            except BaseException:
+                stop.set()
+                for future in in_flight:
+                    future.cancel()
+                raise
         return {"study_id": study_id, **counts}
 
     def export(self, variant: str, seed: int, *, allow_partial=False):
@@ -734,38 +900,7 @@ class BrowserStudyStore(_LeasedStore):
             study = self._load()
             gates = self._dependency_gates(study)
             captured = {member.id: self._capture_member(member) for member in study.runs}
-        schedules, graph = (
-            self._graph_status(study, captured, gates) if study.has_dependencies else ({}, None)
-        )
-        rows = []
-        traces = {}
-        by_variant = defaultdict(list)
-        by_dataset = defaultdict(list)
-        for member in study.runs:
-            _, snapshot, trace = captured[member.id]
-            prepared = snapshot is not None
-            traces[member.id] = trace
-            row = _member_report(member, trace, prepared, details)
-            if graph is not None:
-                row["schedule"] = schedules[member.id]
-            rows.append(row)
-            by_variant[member.variant].append(row)
-            by_dataset[member.dataset.id].append(row)
-        version = _shared_browser(
-            trace.browser_version for trace in traces.values() if trace is not None
-        )
-        result = {
-            "schema_version": _SCHEMA_VERSION,
-            "study_id": study.id,
-            "name": study.name,
-            "baseline_variant": study.baseline,
-            "chromium_version": version,
-            "totals": _totals(rows),
-            "runs": rows,
-            "variants": {name: _totals(group) for name, group in sorted(by_variant.items())},
-            "datasets": {name: _totals(group) for name, group in sorted(by_dataset.items())},
-            "paired": _paired_reports(study, traces),
+        captures = {
+            key: (snapshot is not None, trace) for key, (_, snapshot, trace) in captured.items()
         }
-        if graph is not None:
-            result["graph"] = graph
-        return {**result, "report_id": fingerprint(result)}
+        return _study_report(study, captures, gates, details=details)

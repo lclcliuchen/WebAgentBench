@@ -19,6 +19,7 @@ from .browser_html import write_browser_report
 from .browser_report import compare_browser_runs
 from .browser_store import DEFAULT_LEASE_SECONDS, BrowserRunStore, _validate_shard
 from .browser_study import BrowserStudy, BrowserStudyStore
+from .browser_study_archive import BrowserStudyArchive, write_browser_study_archive
 from .miniwob import MiniWoBSuite, load_miniwob_trace, replay_miniwob, run_miniwob
 from .model import Plan, json_text, load_json
 from .store import STATES, ExperimentStore
@@ -218,6 +219,7 @@ def _parser():
     study_run.add_argument("directory", type=Path)
     study_run.add_argument("--limit", type=_nonnegative, help="total case claims across the study")
     study_run.add_argument("--lease-seconds", type=_nonnegative, default=DEFAULT_LEASE_SECONDS)
+    study_run.add_argument("--workers", type=int, choices=range(1, 9), default=1)
     study_report = study_commands.add_parser(
         "report", help="compare matched runs and report coverage"
     )
@@ -228,6 +230,17 @@ def _parser():
     study_export.add_argument("variant")
     study_export.add_argument("seed", type=_nonnegative)
     study_export.add_argument("--allow-partial", action="store_true")
+    study_archive = study_commands.add_parser(
+        "archive", help="write a portable snapshot of study fixtures, traces, and gates"
+    )
+    study_archive.add_argument("directory", type=Path)
+    study_archive.add_argument("output", type=Path)
+    study_archive.add_argument("--allow-partial", action="store_true")
+    study_archive_report = study_commands.add_parser(
+        "archive-report", help="verify a portable archive and reproduce its study report"
+    )
+    study_archive_report.add_argument("archive", type=Path)
+    study_archive_report.add_argument("--details", action="store_true")
     miniwob = benchmark_commands.add_parser(
         "miniwob", help="run pinned official local MiniWoB tasks"
     )
@@ -254,11 +267,21 @@ def _study(args):
         with BrowserStudyStore(args.directory, create=True) as store:
             created = store.initialize(study)
         return {"created": created, "study_id": study.id, "runs": len(study.runs)}
+    if command == "archive":
+        archive_id = write_browser_study_archive(
+            args.directory, args.output, allow_partial=args.allow_partial
+        )
+        return {"archive_id": archive_id}
+    if command == "archive-report":
+        archive = BrowserStudyArchive.load(args.archive)
+        return {"archive_id": archive.archive_id, "study": archive.report(details=args.details)}
     with BrowserStudyStore(args.directory, readonly=command in ("export", "report")) as store:
         if command == "prepare":
             return store.prepare(limit=args.limit)
         if command == "run":
-            return store.run(limit=args.limit, lease_seconds=args.lease_seconds)
+            return store.run(
+                limit=args.limit, lease_seconds=args.lease_seconds, workers=args.workers
+            )
         if command == "report":
             return store.report(details=args.details)
         return store.export(args.variant, args.seed, allow_partial=args.allow_partial).to_dict()

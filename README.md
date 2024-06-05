@@ -205,11 +205,31 @@ Each study run can declare `depends_on` with predecessor objects containing `var
 agentlab benchmark study init examples/browser/study-dag.json browser-graph
 agentlab benchmark study prepare browser-graph
 agentlab benchmark study run browser-graph --limit 5
-agentlab benchmark study run browser-graph
+agentlab benchmark study run browser-graph --workers 2
 agentlab benchmark study report browser-graph --details
 ```
 
 The graph report lists execution order, readiness, and predecessor run IDs. The store records the verified predecessor IDs before the next run starts so a restart can check the same prerequisites. Existing manifests without dependencies retain their original identity and execution order.
+
+`--workers` runs up to eight ready members concurrently in separate browser
+processes. The default is one. Each worker uses the captured Chromium identity.
+The coordinator applies `--limit` to the total number of claimed cases and
+releases dependents only after verifying their prerequisites. If a worker stops,
+committed outcomes remain available for the next run.
+
+#### Save and verify a portable study
+
+```sh
+agentlab benchmark study archive browser-graph comparison.zip
+agentlab benchmark study archive-report comparison.zip --details
+```
+
+The archive contains the captured definitions, fixture bytes, saved traces, and
+dependency records. Reporting verifies them and reconstructs the study summary
+without starting a browser or opening the source study directory. Use
+`--allow-partial` to include studies with pending, blocked, or unprepared runs.
+The Python API is
+`write_browser_study_archive` and `BrowserStudyArchive.load`.
 
 ## Run official MiniWoB tasks locally
 
@@ -218,9 +238,10 @@ The optional MiniWoB adapter calls BrowserGym 0.14.2's task setup and validator 
 | Task group | Supported tasks |
 | --- | --- |
 | Buttons, links, and choices | `choose-list`, `click-button`, `click-button-sequence`, `click-checkboxes`, `click-link`, `click-option`, `click-scroll-list` |
-| Revealing content and dialogs | `click-collapsible-2-nodelay`, `click-dialog`, `click-tab-2` |
-| Text and forms | `enter-text`, `enter-text-dynamic`, `enter-time`, `focus-text`, `focus-text-2`, `read-table`, `simple-arithmetic` |
-| Ordering and numeric widgets | `drag-items`, `drag-sort-numbers`, `use-slider`, `use-slider-2`, `use-spinner` |
+| Revealing content and navigation | `click-collapsible-nodelay`, `click-collapsible-2-nodelay`, `click-dialog`, `click-tab`, `click-tab-2`, `click-tab-2-hard`, `navigate-tree` |
+| Text and forms | `enter-text`, `enter-text-2`, `enter-text-dynamic`, `enter-time`, `find-word`, `focus-text`, `focus-text-2`, `read-table`, `read-table-2`, `scroll-text`, `unicode-test` |
+| Shapes and coordinates | `click-shape`, `count-shape`, `grid-coordinate`, `identify-shape` |
+| Ordering and numeric widgets | `drag-items`, `drag-sort-numbers`, `odd-or-even`, `simple-algebra`, `simple-arithmetic`, `use-slider`, `use-slider-2`, `use-spinner` |
 
 Install `.[miniwob]` in a separate Python 3.11 or 3.12 environment. The pinned BrowserGym release uses Playwright 1.44, so this extra and the regular `.[browser]` extra use separate environments. Point `--assets` at the official repository's `miniwob/html` directory at commit `7fd85d71a4b60325c6585396ec4f48377d049838`. [Pinned MiniWoB++ source](https://github.com/Farama-Foundation/miniwob-plusplus/tree/7fd85d71a4b60325c6585396ec4f48377d049838)
 
@@ -232,6 +253,7 @@ agentlab benchmark miniwob-replay examples/miniwob/suite.json miniwob.json
 agentlab benchmark miniwob-replay examples/miniwob/suite.json miniwob.json --assets "$MINIWOB_HTML" --rerun
 agentlab benchmark miniwob examples/miniwob/observation-suite.json --assets "$MINIWOB_HTML"
 agentlab benchmark miniwob examples/miniwob/native-suite.json --assets "$MINIWOB_HTML"
+agentlab benchmark miniwob examples/miniwob/scene-suite.json --assets "$MINIWOB_HTML"
 ```
 
 A suite's cases specify `id`, `task`, `seed`, `max_actions`, `timeout_ms`, and `policy`. A `reference` policy uses the task's goal and observations. A `script` policy supplies an ordered `actions` list. A `rules` policy evaluates its ordered rules after each observation and executes the first rule whose `when` conditions all match. The last rule may have an empty `when` for a fallback. With no match, the episode ends as `actions_exhausted`. The observation suite uses one rule set to take different tab paths on two seeds. [Reference and script suite](examples/miniwob/suite.json) [Observation suite](examples/miniwob/observation-suite.json)
@@ -241,7 +263,7 @@ A suite's cases specify `id`, `task`, `seed`, `max_actions`, `timeout_ms`, and `
 | `label` | `label` | Observed control has this exact label |
 | `checked` | `label`, boolean `state` | The observed checkbox, radio, or multiple-select option has this state |
 | `value` | `text` | The current input or selection equals this text |
-| `context` | `text` | An observed table cell, arithmetic expression, or displayed slider value equals this text |
+| `context` | `text` | A task-specific observation such as a table cell, slider value, or SVG description equals this text |
 | `step` | zero-based `index` | The number of completed steps equals this index |
 
 Each rule has an `action`. Actions and observations are constrained to each task's declared controls.
@@ -250,12 +272,15 @@ Each rule has an `action`. Actions and observations are constrained to each task
 | --- | --- | --- |
 | `click`, `check`, `uncheck`, `select`, `focus` | exact `label` | Operate on one observed control |
 | `fill` | `text` | Enter text or a time in the task's field |
+| `fill-field` | exact `label`, `text` | Fill one observed field in a labeled form |
 | `submit` | none | Submit the task's form |
 | `select-many` | array of exact `labels` | Set the options selected in a native list |
 | `reorder` | zero-based `source` and `destination` indices | Drag a list item to its new position |
 | `adjust` | exact `label`, target integer `number` | Move a slider toward its target with at most 100 arrow-key steps |
 
 The native interaction suite includes a deliberate focus error and a sorting case that stops at its action budget. [Native interaction suite](examples/miniwob/native-suite.json)
+
+The scene suite includes SVG shape attributes, newly visible tree and tab controls, per-field form values, and a parity case with a fractional raw reward. [Scene suite](examples/miniwob/scene-suite.json)
 
 The trace records the original goal, observations, completed actions, binary and raw task rewards, and whether BrowserGym ended the episode or the local budget or policy stopped it. Replay recomputes each action from the preceding observation and checks the trace and asset identities. Live replay repeats the cases and compares the full trace on the recorded runtime versions. In Python, use `run_miniwob(MiniWoBSuite.load(path), assets)` and `replay_miniwob(suite, trace)`.
 
@@ -264,7 +289,7 @@ The trace records the original goal, observations, completed actions, binary and
 ```sh
 PYTHONPATH=src python -m unittest discover -s tests -v
 AGENTLAB_TEST_BROWSER=1 PYTHONPATH=src python -m unittest discover -s tests -p 'test_browser*.py' -v
-AGENTLAB_MINIWOB_ASSETS="$MINIWOB_HTML" PYTHONPATH=src python -m unittest discover -s tests -p 'test_miniwob.py' -v
+AGENTLAB_MINIWOB_ASSETS="$MINIWOB_HTML" PYTHONPATH=src python -m unittest discover -s tests -p 'test_miniwob*.py' -v
 ```
 
 v2 uses a new Python API, CLI, and result format. Its evaluators consume local JSON samples, browser fixtures, and pinned MiniWoB pages. The earlier implementation, notebooks, workflows, and additional BrowserGym integrations are preserved in the pre-v2 Git archive.

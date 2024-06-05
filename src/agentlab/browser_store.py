@@ -311,6 +311,7 @@ class BrowserRunStore(_LeasedStore):
         shard=(0, 1),
         retry_failed=False,
         lease_seconds=DEFAULT_LEASE_SECONDS,
+        _stop=None,
     ):
         """Claim pending tasks in one shard and execute them with one browser."""
         index, count = _validate_shard(shard)
@@ -327,7 +328,7 @@ class BrowserRunStore(_LeasedStore):
         }
         with self._transaction():
             snapshot = self._load_snapshot()
-            if limit == 0:
+            if limit == 0 or (_stop is not None and _stop.is_set()):
                 return counts
             ready = self.connection.execute(
                 "SELECT 1 " + _READY + "LIMIT 1",
@@ -351,10 +352,16 @@ class BrowserRunStore(_LeasedStore):
                 retry_shard=shard if retry_failed else None,
             )
             while limit is None or counts["claimed"] < limit:
+                if _stop is not None and _stop.is_set():
+                    break
                 claim = self._claim_next(snapshot, index, count, lease_seconds)
                 if claim is None:
                     break
                 counts["claimed"] += 1
+                if _stop is not None and _stop.is_set():
+                    self._release_claim(claim.position, claim.token)
+                    counts["discarded"] += 1
+                    break
                 try:
                     outcome = execute(snapshot.plan.tasks[claim.position], snapshot.timeout_ms)
                     state = "failed" if outcome.error else "completed"

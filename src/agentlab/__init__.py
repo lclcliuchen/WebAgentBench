@@ -13,6 +13,7 @@ from .browser_html import write_browser_report
 from .browser_report import compare_browser_runs
 from .browser_store import BrowserRunStore
 from .browser_study import BrowserStudy, BrowserStudyRun, BrowserStudyStore
+from .browser_study_archive import BrowserStudyArchive, write_browser_study_archive
 from .browser_study_graph import BrowserStudyDependency
 from .comparison import compare_experiments
 from .miniwob import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
@@ -27,6 +28,7 @@ __all__ = [
     "BrowserRun",
     "BrowserRunStore",
     "BrowserStudy",
+    "BrowserStudyArchive",
     "BrowserStudyDependency",
     "BrowserStudyRun",
     "BrowserStudyStore",
@@ -49,4 +51,5 @@ __all__ = [
     "run_browser_benchmark",
     "run_miniwob",
     "write_browser_report",
+    "write_browser_study_archive",
 ]

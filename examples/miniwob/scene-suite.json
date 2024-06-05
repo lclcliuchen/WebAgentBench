@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "name": "official-miniwob-scene-tasks",
+  "cases": [
+    {"id": "algebra", "task": "simple-algebra", "seed": 73, "max_actions": 2, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "classify-shape", "task": "identify-shape", "seed": 73, "max_actions": 1, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "count-shapes", "task": "count-shape", "seed": 42, "max_actions": 1, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {
+      "id": "count-wrong",
+      "task": "count-shape",
+      "seed": 42,
+      "max_actions": 1,
+      "timeout_ms": 5000,
+      "policy": {"type": "script", "actions": [{"type": "click", "label": "0"}]}
+    },
+    {"id": "disclosure", "task": "click-collapsible-nodelay", "seed": 42, "max_actions": 2, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "find-word", "task": "find-word", "seed": 73, "max_actions": 2, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "grid", "task": "grid-coordinate", "seed": 42, "max_actions": 1, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "letter-case", "task": "enter-text-2", "seed": 42, "max_actions": 2, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "parity", "task": "odd-or-even", "seed": 42, "max_actions": 4, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {
+      "id": "parity-partial",
+      "task": "odd-or-even",
+      "seed": 42,
+      "max_actions": 3,
+      "timeout_ms": 5000,
+      "policy": {
+        "type": "script",
+        "actions": [
+          {"type": "click", "label": "Row 1 Even"},
+          {"type": "click", "label": "Row 2 Even"},
+          {"type": "submit"}
+        ]
+      }
+    },
+    {"id": "pick-shape", "task": "click-shape", "seed": 42, "max_actions": 1, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "scroll-text", "task": "scroll-text", "seed": 73, "max_actions": 2, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "table", "task": "read-table-2", "seed": 42, "max_actions": 3, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "table-budget", "task": "read-table-2", "seed": 42, "max_actions": 1, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "tab", "task": "click-tab", "seed": 73, "max_actions": 1, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "tab-links", "task": "click-tab-2-hard", "seed": 73, "max_actions": 7, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "tree", "task": "navigate-tree", "seed": 1, "max_actions": 6, "timeout_ms": 5000, "policy": {"type": "reference"}},
+    {"id": "unicode", "task": "unicode-test", "seed": 73, "max_actions": 1, "timeout_ms": 5000, "policy": {"type": "reference"}}
+  ]
+}

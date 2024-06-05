@@ -14,10 +14,12 @@ from ._miniwob_tasks import (
     COMMON_ASSETS,
     MINIWOB_REVISION,
     PLAYWRIGHT_VERSION,
+    SCENE_ASSETS,
     TASKS,
     WIDGET_ASSETS,
     WIDGET_HACKS,
 )
+from ._miniwob_views import _read_context, _read_labels
 from .browser import (
     _RESOURCES,
     _bounded_read,
@@ -50,7 +52,7 @@ _HEADERS = {
     "Referrer-Policy": "no-referrer",
 }
 _TARGET_ACTIONS = ("click", "check", "uncheck", "select", "focus")
-_LABELED_ACTIONS = (*_TARGET_ACTIONS, "adjust")
+_LABELED_ACTIONS = (*_TARGET_ACTIONS, "adjust", "fill-field")
 _REASONS = {
     "terminated",
     "step_limit",
@@ -67,6 +69,10 @@ _FIXED_DEPENDENCIES = {
     "gymnasium": "1.2.0",
     "playwright": PLAYWRIGHT_VERSION,
 }
+_SHAPE_OBSERVATION = re.compile(
+    r"(?:large|small) (?:red|green|blue|aqua|black|magenta|yellow) "
+    r"(?:circle|rectangle|triangle|digit [0-9]|letter [A-Za-z])"
+)
 
 
 def _text(value, context, *, empty=False):
@@ -84,6 +90,7 @@ class MiniWoBAction:
     number: int | None = None
     selection: tuple[str, ...] = ()
     order: tuple[int, int] | None = None
+    field_text: str | None = None
 
     @classmethod
     def from_dict(cls, data):
@@ -95,6 +102,13 @@ class MiniWoBAction:
         if kind == "fill":
             _fields(data, {"type", "text"}, "MiniWoB fill action")
             return cls(kind, _text(data["text"], "MiniWoB input", empty=True))
+        if kind == "fill-field":
+            _fields(data, {"type", "label", "text"}, "MiniWoB labeled input")
+            return cls(
+                kind,
+                _text(data["label"], "MiniWoB field label"),
+                field_text=_text(data["text"], "MiniWoB field input", empty=True),
+            )
         if kind == "submit":
             _fields(data, {"type"}, "MiniWoB submit action")
             return cls(kind)
@@ -133,6 +147,8 @@ class MiniWoBAction:
             result["label"] = self.value
         if self.kind == "fill":
             result["text"] = self.value
+        if self.kind == "fill-field":
+            result["text"] = self.field_text
         if self.kind == "select-many":
             result["labels"] = list(self.selection)
         if self.kind == "reorder":
@@ -163,7 +179,7 @@ class _Predicate:
             if type(data["index"]) is not int or not 0 <= data["index"] < _MAX_ACTIONS:
                 raise ValueError("MiniWoB step condition has an invalid index")
             return cls(kind, data["index"])
-        if kind == "checked" and (spec.checks or spec.multi_select):
+        if kind == "checked" and (spec.checks or spec.multi_select or spec.selected_buttons):
             _fields(data, {"type", "label", "state"}, "MiniWoB check condition")
             if type(data["state"]) is not bool:
                 raise ValueError("MiniWoB check condition needs a boolean state")
@@ -345,6 +361,8 @@ class MiniWoBSuite:
                 files.update(WIDGET_ASSETS)
             if task.widget_hacks:
                 files.update(WIDGET_HACKS)
+            if task.scene_assets:
+                files.update(SCENE_ASSETS[task.scene_assets])
         return dict(sorted(files.items()))
 
 
@@ -357,13 +375,15 @@ class _Frame:
     raw_reward: float
     terminated: bool
     context: tuple[str, ...] | None = None
+    fields: tuple[str, ...] | None = None
 
     @classmethod
     def from_dict(cls, data, spec):
         _fields(
             data,
             {"labels", "checked", "value", "reward", "raw_reward", "terminated"}
-            | ({"context"} if spec.context else set()),
+            | ({"context"} if spec.context else set())
+            | ({"fields"} if spec.fields else set()),
             "MiniWoB frame",
         )
         labels, checked, value = data["labels"], data["checked"], data["value"]
@@ -385,7 +405,9 @@ class _Frame:
             raise ValueError("MiniWoB navigation controls are missing or out of order")
         if not isinstance(checked, list) or any(type(item) is not bool for item in checked):
             raise ValueError("Invalid MiniWoB check states")
-        if len(checked) != (len(labels) if spec.checks or spec.multi_select else 0):
+        if len(checked) != (
+            len(labels) if spec.checks or spec.multi_select or spec.selected_buttons else 0
+        ):
             raise ValueError("MiniWoB check states do not match the controls")
         if spec.field:
             value = _text(value, "MiniWoB field value", empty=True)
@@ -398,15 +420,35 @@ class _Frame:
             raise ValueError("MiniWoB task reward or termination is invalid")
         context = data.get("context")
         if spec.context:
-            if not isinstance(context, list) or len(context) != spec.context_size:
+            bounds = (
+                spec.context_size
+                if isinstance(spec.context_size, tuple)
+                else (spec.context_size,) * 2
+            )
+            if not isinstance(context, list) or not bounds[0] <= len(context) <= bounds[1]:
                 raise ValueError("MiniWoB context does not match the task's visible text")
             context = tuple(_text(text, "MiniWoB context text", empty=True) for text in context)
+            if spec.context_mode == "shapes" and any(
+                _SHAPE_OBSERVATION.fullmatch(item) is None for item in context
+            ):
+                raise ValueError("Invalid MiniWoB SVG shape observation")
+            if spec.context_mode == "expanded" and context[0] not in ("false", "true"):
+                raise ValueError("Invalid MiniWoB disclosure state")
+            if spec.label_mode == "shapes" and labels != tuple(
+                f"Shape {index}" for index in range(1, len(context) + 1)
+            ):
+                raise ValueError("MiniWoB shape controls do not match the observed SVG")
             if "adjust" in spec.actions and any(
                 re.fullmatch(r"-?[0-9]{1,3}", item) is None or abs(int(item)) > _MAX_SLIDER_VALUE
                 for item in context
             ):
                 raise ValueError("MiniWoB slider observation is outside the task's integer range")
-        return cls(labels, tuple(checked), value, float(reward), float(raw), done, context)
+        fields = data.get("fields")
+        if spec.fields:
+            if not isinstance(fields, list) or len(fields) != len(labels):
+                raise ValueError("MiniWoB field values do not match the labeled controls")
+            fields = tuple(_text(text, "MiniWoB field value", empty=True) for text in fields)
+        return cls(labels, tuple(checked), value, float(reward), float(raw), done, context, fields)
 
     def to_dict(self):
         data = {
@@ -419,16 +461,18 @@ class _Frame:
         }
         if self.context is not None:
             data["context"] = list(self.context)
+        if self.fields is not None:
+            data["fields"] = list(self.fields)
         return data
 
 
 def _reference_actions(task, goal, frame):
     if task == "click-button-sequence" and goal == "Click button ONE, then click button TWO.":
         return (MiniWoBAction("click", "ONE"), MiniWoBAction("click", "TWO"))
-    if task in ("click-button", "click-link"):
+    if task in ("click-button", "click-link", "unicode-test"):
         pattern = (
             r'Click on the "(.+)" button\.'
-            if task == "click-button"
+            if task != "click-link"
             else r'Click on the link "(.+)"\.'
         )
         match = re.fullmatch(pattern, goal)
@@ -456,9 +500,10 @@ def _reference_actions(task, goal, frame):
 
 
 def _navigation_action(task, goal, frame, steps):
+    tabs = task in ("click-tab-2", "click-tab-2-hard")
     pattern = (
         r'Switch between the tabs to find and click on the link "(.+)"\.'
-        if task == "click-tab-2"
+        if tabs
         else r'Expand the sections below, to find and click on the link "(.+)"\.'
     )
     match = re.fullmatch(pattern, goal)
@@ -468,7 +513,9 @@ def _navigation_action(task, goal, frame, steps):
         return MiniWoBAction("click", match[1])
     visited = {step["action"]["label"] for step in steps}
     controls = TASKS[task].navigation_labels
-    if task == "click-tab-2":
+    if task == "click-tab-2-hard":
+        controls = tuple(label for label in frame.labels if label.isdecimal())
+    if tabs:
         controls = controls[1:]
     return next((MiniWoBAction("click", label) for label in controls if label not in visited), None)
 
@@ -503,11 +550,114 @@ def _form_action(task, goal, frame):
         if match is not None:
             hour = int(match[1]) % 12 + (12 if match[3] == "P" else 0)
             answer = f"{hour:02d}:{match[2]}"
+    elif task == "enter-text-2":
+        match = re.fullmatch(
+            r'Type "(.+)" in all (upper|lower) case letters in the text input and press Submit\.',
+            goal,
+        )
+        if match is not None:
+            answer = match[1].upper() if match[2] == "upper" else match[1].lower()
+    elif task == "find-word":
+        match = re.match(r"Find the ([0-9]+)(?:st|nd|rd|th) word in the paragraph,", goal)
+        words = frame.context[0].split()
+        if match is not None and 1 <= int(match[1]) <= len(words):
+            answer = re.sub(r"[^a-zA-Z0-9]", "", words[int(match[1]) - 1])
+    elif task == "scroll-text":
+        words = frame.context[0].split()
+        if words:
+            answer = re.sub(r"[^a-zA-Z0-9]", "", words[-1])
+    elif task == "simple-algebra":
+        match = re.fullmatch(r"(x|[0-9]+) ([-+]) (x|[0-9]+) = ([0-9]+)", frame.context[0])
+        if match is not None and (match[1] == "x") != (match[3] == "x"):
+            left, sign, right, total = match.groups()
+            known = int(right if left == "x" else left)
+            if sign == "+":
+                answer = str(int(total) - known)
+            elif left == "x":
+                answer = str(int(total) + known)
+            else:
+                answer = str(known - int(total))
     if answer is None:
         raise ValueError(f"Unrecognized goal or visible content for pinned MiniWoB task {task!r}")
     if frame.value == answer:
         return MiniWoBAction("submit")
     return MiniWoBAction("select" if task == "choose-list" else "fill", answer)
+
+
+def _shape_action(task, goal, frame):
+    if task == "identify-shape":
+        kind = frame.context[0].split()[2]
+        return MiniWoBAction("click", "Number" if kind == "digit" else kind.capitalize())
+    if task == "count-shape":
+        description = re.fullmatch(r"How many (.+)s are there\?", goal)
+    else:
+        description = re.fullmatch(r"Click on a (.+)", goal)
+    if description is None:
+        raise ValueError(f"Unrecognized shape description for pinned MiniWoB task {task!r}")
+    term = description[1].split()
+    properties, target = set(term[:-1]), term[-1]
+    matching = []
+    for i, item in enumerate(frame.context):
+        size, color, kind, *symbol = item.split()
+        names = {"item", kind, *symbol}
+        if kind in ("circle", "rectangle", "triangle"):
+            names.add("shape")
+        if properties <= {size, color} and target in names:
+            matching.append(i)
+    if task == "count-shape":
+        return MiniWoBAction("click", str(len(matching)))
+    return MiniWoBAction("click", frame.labels[matching[0]]) if matching else None
+
+
+def _observed_task_action(task, goal, frame):
+    if task == "read-table-2":
+        cells = iter(frame.context)
+        rows = dict(zip(cells, cells, strict=True))
+        for label, value in zip(frame.labels, frame.fields, strict=True):
+            expected = rows.get(label.removesuffix(":"))
+            if expected is None:
+                raise ValueError("MiniWoB field label is missing from its observed table")
+            if value != expected:
+                return MiniWoBAction("fill-field", label, field_text=expected)
+        return MiniWoBAction("submit")
+    if task == "odd-or-even":
+        for index, number in enumerate(frame.context):
+            position = 2 * index + (0 if int(number) % 2 else 1)
+            if not frame.checked[position]:
+                return MiniWoBAction("click", frame.labels[position])
+        return MiniWoBAction("submit")
+    if task == "click-collapsible-nodelay":
+        return (
+            MiniWoBAction("submit")
+            if frame.context[0] == "true"
+            else MiniWoBAction("click", frame.labels[0])
+        )
+    if task == "navigate-tree":
+        match = re.fullmatch(
+            r'Navigate through the file tree\. Find and click on the folder or file named "(.+)"\.',
+            goal,
+        )
+        if match is not None:
+            target = f"Choose {match[1]}"
+            if target in frame.labels:
+                return MiniWoBAction("click", target)
+            return next(
+                (
+                    MiniWoBAction("click", label)
+                    for label in frame.labels
+                    if label.startswith("Open ")
+                ),
+                None,
+            )
+    if task == "grid-coordinate":
+        match = re.fullmatch(r"Click on the grid coordinate (\(-?[0-2],-?[0-2]\))\.", goal)
+        if match is not None:
+            return MiniWoBAction("click", match[1])
+    if task == "click-tab":
+        match = re.fullmatch(r"Click on (Tab #[1-3])\.", goal)
+        if match is not None:
+            return MiniWoBAction("click", match[1])
+    raise ValueError(f"Unrecognized goal for pinned MiniWoB task {task!r}")
 
 
 def _sortable_action(task, goal, frame):
@@ -587,7 +737,10 @@ def _load_fixtures(suite, assets):
         body = _read_local_fixture(root, name)
         if sha256(body).hexdigest() != expected:
             raise ValueError(f"Pinned MiniWoB asset checksum differs for {name!r}")
-        content_type, resource_type = _RESOURCES[PurePosixPath(name).suffix]
+        suffix = PurePosixPath(name).suffix
+        content_type, resource_type = (
+            ("image/gif", "image") if suffix == ".gif" else _RESOURCES[suffix]
+        )
         fixtures[f"{_ORIGIN}/{name}"] = (body, content_type, resource_type)
     return fixtures
 
@@ -604,18 +757,6 @@ def _route_fixtures(context, fixtures):
     context.route("**/*", serve)
 
 
-def _labels(page, spec):
-    if spec.labels is None:
-        return []
-    controls = page.locator(spec.labels)
-    if spec.fixed_labels:
-        count = controls.count()
-        if count != len(spec.fixed_labels) and (count or not spec.label_can_disappear):
-            raise _TaskError("changed_controls")
-        return list(spec.fixed_labels[:count])
-    return [label.strip() for label in controls.all_inner_texts()]
-
-
 def _frame(page, instance, spec, deadline):
     if page.url != instance.url:
         raise _TaskError("outside_fixture")
@@ -623,7 +764,7 @@ def _frame(page, instance, spec, deadline):
     reward, done, _, info = instance.validate(page, [])
     if info.get("error") is not None or "RAW_REWARD_GLOBAL" not in info:
         raise _TaskError("browser_error")
-    labels = _labels(page, spec)
+    labels = _read_labels(page, spec, deadline)
     checked = (
         [
             locator.is_checked(timeout=_remaining(deadline))
@@ -632,8 +773,8 @@ def _frame(page, instance, spec, deadline):
         if spec.checks
         else []
     )
-    if spec.multi_select:
-        selected = page.locator("option:checked")
+    if spec.multi_select or spec.selected_buttons:
+        selected = page.locator("option:checked" if spec.multi_select else "button.selected")
         checked = [option.and_(selected).count() == 1 for option in page.locator(spec.labels).all()]
     value = (
         page.locator(spec.field).input_value(timeout=_remaining(deadline)) if spec.field else None
@@ -647,7 +788,12 @@ def _frame(page, instance, spec, deadline):
         "terminated": done,
     }
     if spec.context:
-        data["context"] = [text.strip() for text in page.locator(spec.context).all_inner_texts()]
+        data["context"] = _read_context(page, spec, deadline)
+    if spec.fields:
+        data["fields"] = [
+            field.input_value(timeout=_remaining(deadline))
+            for field in page.locator(spec.fields).all()
+        ]
     return _Frame.from_dict(data, spec)
 
 
@@ -726,7 +872,7 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
     elif action.kind == "submit":
         page.locator(spec.submit).click(timeout=timeout)
     else:
-        if tuple(_labels(page, spec)) != frame.labels:
+        if tuple(_read_labels(page, spec, deadline)) != frame.labels:
             raise _TaskError("changed_controls")
         positions = _action_positions(frame, action)
         if positions is None:
@@ -744,6 +890,11 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
         target = controls.nth(position)
         if action.kind == "focus":
             target.focus(timeout=_remaining(deadline))
+        elif action.kind == "fill-field":
+            inputs = page.locator(spec.fields)
+            if inputs.count() != len(frame.labels):
+                raise _TaskError("changed_controls")
+            inputs.nth(position).fill(action.field_text, timeout=_remaining(deadline))
         elif action.kind == "adjust":
             distance = action.number - int(frame.context[position])
             key = "ArrowRight" if distance > 0 else "ArrowLeft"
@@ -763,13 +914,17 @@ def _choose_action(case, goal, frame, steps):
         return next((rule.action for rule in case.rules if rule.matches(frame, len(steps))), None)
     if case.actions is not None:
         return case.actions[len(steps)] if len(steps) < len(case.actions) else None
-    if TASKS[case.task].navigation_labels:
+    if TASKS[case.task].navigation_labels or case.task == "click-tab-2-hard":
         return _navigation_action(case.task, goal, frame, steps)
     if case.task in (
         "choose-list",
+        "enter-text-2",
         "enter-text-dynamic",
         "enter-time",
+        "find-word",
         "read-table",
+        "scroll-text",
+        "simple-algebra",
         "simple-arithmetic",
     ):
         return _form_action(case.task, goal, frame)
@@ -785,6 +940,17 @@ def _choose_action(case, goal, frame, steps):
         "use-spinner",
     ):
         return _native_action(case.task, goal, frame)
+    if case.task in ("click-shape", "count-shape", "identify-shape"):
+        return _shape_action(case.task, goal, frame)
+    if case.task in (
+        "click-collapsible-nodelay",
+        "click-tab",
+        "grid-coordinate",
+        "navigate-tree",
+        "odd-or-even",
+        "read-table-2",
+    ):
+        return _observed_task_action(case.task, goal, frame)
     actions = _reference_actions(case.task, goal, frame)
     return actions[len(steps)] if len(steps) < len(actions) else None
 
@@ -950,11 +1116,26 @@ def run_miniwob(suite: MiniWoBSuite, assets: Path):
     return _report(suite, runtime, episodes)
 
 
+def _reveals_controls(task, spec, frame, action, observed):
+    if action.kind != "click":
+        return False
+    if task == "navigate-tree":
+        if action.value.startswith("Open "):
+            return True
+        matching_expander = f"Open {action.value.removeprefix('Choose ')}"
+        return matching_expander in frame.labels or matching_expander in observed.labels
+    return action.value in spec.navigation_labels or (
+        task == "click-tab-2-hard" and action.value.isdecimal()
+    )
+
+
 def _verify_transition(task, spec, frame, action, observed, positions):
     if action.kind == "reorder":
         if observed.labels != _moved_labels(frame.labels, *positions):
             raise ValueError("MiniWoB trace did not record the requested list movement")
-    elif observed.labels != frame.labels and action.value not in spec.navigation_labels:
+    elif observed.labels != frame.labels and not _reveals_controls(
+        task, spec, frame, action, observed
+    ):
         if not (
             spec.label_can_disappear
             and action.kind == "click"
@@ -971,10 +1152,22 @@ def _verify_transition(task, spec, frame, action, observed, positions):
             or not lo <= int(observed.context[position]) <= hi
         ):
             raise ValueError("MiniWoB trace did not record the requested slider movement")
+    elif spec.context_mode == "expanded":
+        if action.kind == "click" and observed.context == frame.context:
+            raise ValueError("MiniWoB trace did not record the requested disclosure")
+        if action.kind == "submit" and observed.context != ("false",):
+            raise ValueError("MiniWoB trace did not close the submitted disclosure")
     elif observed.context != frame.context:
         raise ValueError("MiniWoB trace visible context changed during a completed action")
     if action.kind in ("fill", "select") and observed.value != action.value:
         raise ValueError("MiniWoB trace did not record the requested field value")
+    if action.kind == "fill-field":
+        expected = list(frame.fields)
+        expected[positions[0]] = action.field_text
+        if observed.fields != tuple(expected):
+            raise ValueError("MiniWoB trace did not record the requested labeled field")
+    elif observed.fields != frame.fields:
+        raise ValueError("MiniWoB labeled fields changed without a typed fill")
     if action.kind in ("check", "uncheck") and observed.checked[positions[0]] != (
         action.kind == "check"
     ):
@@ -987,6 +1180,15 @@ def _verify_transition(task, spec, frame, action, observed, positions):
         increment = 1 if action.value == "Increase" else -1
         if int(observed.value) != int(frame.value) + increment:
             raise ValueError("MiniWoB trace did not record the requested spinner step")
+    if spec.selected_buttons:
+        expected = list(frame.checked)
+        if action.kind == "click":
+            position = positions[0]
+            expected[position] = True
+            peer = position ^ 1
+            expected[peer] = False
+        if observed.checked != tuple(expected):
+            raise ValueError("MiniWoB trace did not record the requested row selection")
 
 
 def _verify_episode(case, episode):
