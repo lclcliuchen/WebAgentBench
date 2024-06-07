@@ -2,12 +2,25 @@ import copy
 import os
 import unittest
 from pathlib import Path
+from time import monotonic
+from unittest.mock import Mock
 
 from agentlab import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
+from agentlab._miniwob_views import _read_context, _read_labels
+from agentlab.browser import _TaskError
 from agentlab.miniwob import TASKS, _Frame
 from agentlab.model import fingerprint
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "miniwob" / "scene-suite.json"
+
+
+def _control(tag, *, text="", **attributes):
+    locator = Mock()
+    locator.and_.side_effect = lambda selector: Mock(count=Mock(return_value=tag == selector))
+    locator.get_attribute.side_effect = lambda key, *, timeout: attributes[key]
+    locator.text_content.return_value = text
+    locator.inner_text.return_value = text
+    return locator
 
 
 class SceneFormatTests(unittest.TestCase):
@@ -37,6 +50,56 @@ class SceneFormatTests(unittest.TestCase):
             _Frame.from_dict({**frame, "context": [*frame["context"][:2], "red digit"]}, spec)
         with self.assertRaisesRegex(ValueError, "controls do not match"):
             _Frame.from_dict({**frame, "labels": ["Shape 1", "Shape 2"]}, spec)
+
+    def test_svg_observation_keeps_order_and_geometry_at_the_size_threshold(self):
+        spec = TASKS["click-shape"]
+        nodes = [
+            _control("circle", fill="blue", r="10"),
+            _control("rect", fill="red", width="19.9"),
+            _control("polygon", fill="green", points="-6,4 14,6 3,9"),
+            _control("text", text="8", fill="magenta", **{"font-size": "19px"}),
+            _control("text", text="Q", fill="black", **{"font-size": "20"}),
+        ]
+        controls = Mock()
+        controls.all.return_value = nodes
+        page = Mock()
+        page.locator.side_effect = lambda selector: (
+            controls if selector == spec.context else selector
+        )
+        self.assertEqual(
+            _read_context(page, spec, monotonic() + 1),
+            [
+                "large blue circle",
+                "small red rectangle",
+                "large green triangle",
+                "small magenta digit 8",
+                "large black letter Q",
+            ],
+        )
+
+    def test_tree_controls_distinguish_navigation_from_terminal_selection(self):
+        spec = TASKS["navigate-tree"]
+        branch = _control(".expandable-hitarea")
+        branch.locator.return_value.inner_text.return_value = "Utilities"
+        terminal = _control("span", text="Settings")
+        controls = Mock()
+        controls.all.return_value = [branch, terminal]
+        page = Mock()
+        page.locator.side_effect = lambda selector: (
+            controls if selector == spec.labels else selector
+        )
+        self.assertEqual(
+            _read_labels(page, spec, monotonic() + 1), ["Open Utilities", "Choose Settings"]
+        )
+        branch.locator.assert_called_once_with("xpath=following-sibling::span[1]")
+        self.assertEqual(_read_labels(page, TASKS["simple-algebra"], monotonic() + 1), [])
+
+    def test_fixed_labels_reject_changed_controls(self):
+        spec = TASKS["focus-text-2"]
+        page = Mock()
+        page.locator.return_value.count.return_value = 2
+        with self.assertRaisesRegex(_TaskError, "changed_controls"):
+            _read_labels(page, spec, monotonic() + 1)
 
 
 @unittest.skipUnless(
