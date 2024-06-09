@@ -197,6 +197,30 @@ Initialization snapshots the dataset, plan, and exact fixture bytes. Prepare cre
 
 The report distinguishes unprepared runs, missing cases, execution failures, and scoring outcomes. It pairs a candidate and baseline on shared seeds and compatible datasets, and records how many matched cases were scored. Export returns a verified browser trace for one variant and seed. Use `--allow-partial` when exporting before all its cases finish. The Python entry points are `BrowserStudy`, `BrowserStudyRun`, and `BrowserStudyStore`.
 
+#### Compile a matched parameter grid
+
+Define a base plan, a dataset, seed labels, and named axes with two or more
+levels. Every combination runs on the same cases and captured fixtures. An
+optional baseline selects one complete set of levels. The example crosses two
+step budgets with two stopping thresholds and repeats each variant across two
+seed labels. [Example parameter grid](examples/browser/episodes/study-matrix.json)
+
+```sh
+agentlab benchmark study init-matrix examples/browser/episodes/study-matrix.json sweep
+agentlab benchmark study prepare sweep
+agentlab benchmark study run sweep --workers 2
+agentlab benchmark study report sweep --details
+```
+
+An axis can set an episode's `max_steps` or an existing action or condition
+`value`. Bindings name a case and give the path to its value using field names
+and zero-based list indices. All bindings on an axis receive the same level
+value. The compiler rejects conflicting bindings, indistinguishable plans, and
+combinations that fail plan validation before initializing the study. It prints
+the settings, plan IDs, and the matrix fingerprint. Seed labels pair repeated
+runs across variants. Fixture randomness, if any, is determined by the fixture.
+In Python, `BrowserStudyMatrix.load(path).study` gives the compiled study.
+
 #### Schedule dependent runs
 
 Each study run can declare `depends_on` with predecessor objects containing `variant`, `seed`, and `requires`. A `completed` dependency requires recorded outcomes for every planned case. A `passed` dependency also requires all the planned cases to pass. One failed required predecessor blocks the dependent and its downstream runs.
@@ -231,17 +255,36 @@ without starting a browser or opening the source study directory. Use
 The Python API is
 `write_browser_study_archive` and `BrowserStudyArchive.load`.
 
+#### Measure effects across matched runs
+
+```sh
+agentlab benchmark study analyze sweep budget-short__goal-correct --details > effect.json
+agentlab benchmark study verify-analysis sweep effect.json
+```
+
+Analysis pairs the same case, dataset, and seed across the designated baseline
+and candidate. It reports both equal-weight seed effects and case-weighted
+effects, with coverage and reasons for excluding pairs. The exact sign test
+and directional confidence interval assume independent, non-tied seed
+clusters. With repeated deterministic fixtures, use the observed effects and
+coverage to assess repeatability. Inference is unavailable when all seeds tie
+or have no eligible pairs.
+
+Use `--baseline` to select another reference or `--archive` to read a portable
+study file. Verification recomputes the analysis from its original snapshot.
+The Python functions are `analyze_browser_study` and `verify_browser_study_analysis`.
+
 ## Run official MiniWoB tasks locally
 
 The optional MiniWoB adapter calls BrowserGym 0.14.2's task setup and validator on the original MiniWoB++ pages. The adapter serves SHA-256-verified assets from memory in a fresh offline Chromium context for each case. [BrowserGym MiniWoB setup](https://github.com/ServiceNow/BrowserGym/blob/b9e68945ef28dfbdae6304a19a39f1fc977c9d63/browsergym/miniwob/README.md)
 
 | Task group | Supported tasks |
 | --- | --- |
-| Buttons, links, and choices | `choose-list`, `click-button`, `click-button-sequence`, `click-checkboxes`, `click-link`, `click-option`, `click-scroll-list` |
-| Revealing content and navigation | `click-collapsible-nodelay`, `click-collapsible-2-nodelay`, `click-dialog`, `click-tab`, `click-tab-2`, `click-tab-2-hard`, `navigate-tree` |
-| Text and forms | `enter-text`, `enter-text-2`, `enter-text-dynamic`, `enter-time`, `find-word`, `focus-text`, `focus-text-2`, `read-table`, `read-table-2`, `scroll-text`, `unicode-test` |
-| Shapes and coordinates | `click-shape`, `count-shape`, `grid-coordinate`, `identify-shape` |
-| Ordering and numeric widgets | `drag-items`, `drag-sort-numbers`, `odd-or-even`, `simple-algebra`, `simple-arithmetic`, `use-slider`, `use-slider-2`, `use-spinner` |
+| Buttons, links, and choices | `choose-list`, `click-button`, `click-button-sequence`, `click-checkboxes`, `click-checkboxes-large`, `click-checkboxes-transfer`, `click-link`, `click-option`, `click-scroll-list`, `click-widget` |
+| Revealing content and navigation | `click-collapsible-nodelay`, `click-collapsible-2-nodelay`, `click-dialog`, `click-dialog-2`, `click-tab`, `click-tab-2`, `click-tab-2-hard`, `navigate-tree` |
+| Text and forms | `choose-date-easy`, `enter-date`, `enter-text`, `enter-text-2`, `enter-text-dynamic`, `enter-time`, `find-word`, `focus-text`, `focus-text-2`, `read-table`, `read-table-2`, `resize-textarea`, `scroll-text`, `scroll-text-2`, `unicode-test`, `use-autocomplete-nodelay` |
+| Shapes and coordinates | `circle-center`, `click-color`, `click-shades`, `click-shape`, `count-shape`, `drag-box`, `drag-single-shape`, `find-midpoint`, `grid-coordinate`, `identify-shape` |
+| Ordering and numeric widgets | `drag-items`, `drag-sort-numbers`, `find-greatest`, `guess-number`, `odd-or-even`, `simple-algebra`, `simple-arithmetic`, `use-slider`, `use-slider-2`, `use-spinner` |
 
 Install `.[miniwob]` in a separate Python 3.11 or 3.12 environment. The pinned BrowserGym release uses Playwright 1.44, so this extra and the regular `.[browser]` extra use separate environments. Point `--assets` at the official repository's `miniwob/html` directory at commit `7fd85d71a4b60325c6585396ec4f48377d049838`. [Pinned MiniWoB++ source](https://github.com/Farama-Foundation/miniwob-plusplus/tree/7fd85d71a4b60325c6585396ec4f48377d049838)
 
@@ -254,6 +297,7 @@ agentlab benchmark miniwob-replay examples/miniwob/suite.json miniwob.json --ass
 agentlab benchmark miniwob examples/miniwob/observation-suite.json --assets "$MINIWOB_HTML"
 agentlab benchmark miniwob examples/miniwob/native-suite.json --assets "$MINIWOB_HTML"
 agentlab benchmark miniwob examples/miniwob/scene-suite.json --assets "$MINIWOB_HTML"
+agentlab benchmark miniwob examples/miniwob/widget-suite.json --assets "$MINIWOB_HTML"
 ```
 
 A suite's cases specify `id`, `task`, `seed`, `max_actions`, `timeout_ms`, and `policy`. A `reference` policy uses the task's goal and observations. A `script` policy supplies an ordered `actions` list. A `rules` policy evaluates its ordered rules after each observation and executes the first rule whose `when` conditions all match. The last rule may have an empty `when` for a fallback. With no match, the episode ends as `actions_exhausted`. The observation suite uses one rule set to take different tab paths on two seeds. [Reference and script suite](examples/miniwob/suite.json) [Observation suite](examples/miniwob/observation-suite.json)
@@ -263,7 +307,7 @@ A suite's cases specify `id`, `task`, `seed`, `max_actions`, `timeout_ms`, and `
 | `label` | `label` | Observed control has this exact label |
 | `checked` | `label`, boolean `state` | The observed checkbox, radio, or multiple-select option has this state |
 | `value` | `text` | The current input or selection equals this text |
-| `context` | `text` | A task-specific observation such as a table cell, slider value, or SVG description equals this text |
+| `context` | `text` | A task-specific observation such as a table cell, SVG description, or revealed card equals this text |
 | `step` | zero-based `index` | The number of completed steps equals this index |
 
 Each rule has an `action`. Actions and observations are constrained to each task's declared controls.
@@ -271,16 +315,22 @@ Each rule has an `action`. Actions and observations are constrained to each task
 | Action `type` | Other fields | Interaction |
 | --- | --- | --- |
 | `click`, `check`, `uncheck`, `select`, `focus` | exact `label` | Operate on one observed control |
-| `fill` | `text` | Enter text or a time in the task's field |
+| `fill` | `text` | Enter a value in the task's field, with ISO `YYYY-MM-DD` for date inputs and `HH:MM` for time inputs |
 | `fill-field` | exact `label`, `text` | Fill one observed field in a labeled form |
 | `submit` | none | Submit the task's form |
 | `select-many` | array of exact `labels` | Set the options selected in a native list |
 | `reorder` | zero-based `source` and `destination` indices | Drag a list item to its new position |
 | `adjust` | exact `label`, target integer `number` | Move a slider toward its target with at most 100 arrow-key steps |
+| `mark` | integer `x` and `y` | Click a point in the task's bounded SVG plot |
+| `drag` | task-specific `direction` | Drag the declared shape left, right, up, down, or into the larger box |
+| `resize` | `axis` of `width` or `height`, `direction` of `smaller` or `larger` | Drag the textarea's resize handle |
+| `scroll-edge` | `direction` of `top` or `bottom` | Scroll the task's textarea with a native wheel action |
 
 The native interaction suite includes a deliberate focus error and a sorting case that stops at its action budget. [Native interaction suite](examples/miniwob/native-suite.json)
 
 The scene suite includes SVG shape attributes, newly visible tree and tab controls, per-field form values, and a parity case with a fractional raw reward. [Scene suite](examples/miniwob/scene-suite.json)
+
+The widget suite includes multi-step date selection, visible autocomplete suggestions, card and number puzzles, and geometric pointer actions. The records include visible feedback and the geometric coordinates observed before and after movement. [Widget suite](examples/miniwob/widget-suite.json)
 
 The trace records the original goal, observations, completed actions, binary and raw task rewards, and whether BrowserGym ended the episode or the local budget or policy stopped it. Replay recomputes each action from the preceding observation and checks the trace and asset identities. Live replay repeats the cases and compares the full trace on the recorded runtime versions. In Python, use `run_miniwob(MiniWoBSuite.load(path), assets)` and `replay_miniwob(suite, trace)`.
 

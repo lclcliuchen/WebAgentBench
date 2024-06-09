@@ -3,12 +3,15 @@
 import re
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import datetime
 from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version
+from math import isfinite
 from operator import add, mul, sub
 from pathlib import Path, PurePosixPath
 from time import monotonic
 
+from ._miniwob_gestures import _perform_gesture, _pointer_drag
 from ._miniwob_tasks import (
     BROWSERGYM_VERSION,
     COMMON_ASSETS,
@@ -20,6 +23,7 @@ from ._miniwob_tasks import (
     WIDGET_HACKS,
 )
 from ._miniwob_views import _read_context, _read_labels
+from ._miniwob_widgets import WIDGET_REFERENCES
 from .browser import (
     _RESOURCES,
     _bounded_read,
@@ -53,6 +57,12 @@ _HEADERS = {
 }
 _TARGET_ACTIONS = ("click", "check", "uncheck", "select", "focus")
 _LABELED_ACTIONS = (*_TARGET_ACTIONS, "adjust", "fill-field")
+_GESTURE_ACTIONS = ("mark", "drag", "resize", "scroll-edge")
+_DIRECTIONS = {
+    "drag": ("left", "right", "up", "down", "inside"),
+    "resize": ("smaller", "larger"),
+    "scroll-edge": ("top", "bottom"),
+}
 _REASONS = {
     "terminated",
     "step_limit",
@@ -91,6 +101,8 @@ class MiniWoBAction:
     selection: tuple[str, ...] = ()
     order: tuple[int, int] | None = None
     field_text: str | None = None
+    point: tuple[int, int] | None = None
+    axis: str | None = None
 
     @classmethod
     def from_dict(cls, data):
@@ -138,6 +150,24 @@ class MiniWoBAction:
             if type(number) is not int or not -_MAX_SLIDER_VALUE <= number <= _MAX_SLIDER_VALUE:
                 raise ValueError("MiniWoB slider adjustment needs a bounded integer")
             return cls(kind, _text(data["label"], "MiniWoB slider label"), number=number)
+        if kind == "mark":
+            _fields(data, {"type", "x", "y"}, "MiniWoB plot point")
+            x, y = data["x"], data["y"]
+            if type(x) is not int or type(y) is not int or not 2 <= x <= 149 or not 2 <= y <= 129:
+                raise ValueError("MiniWoB marks must lie inside the bounded local plot")
+            return cls(kind, point=(x, y))
+        if kind in tuple(_DIRECTIONS):
+            _fields(
+                data,
+                {"type", "direction", "axis"} if kind == "resize" else {"type", "direction"},
+                "MiniWoB directional gesture",
+            )
+            direction, axis = data["direction"], data.get("axis")
+            if direction not in _DIRECTIONS[kind] or (
+                kind == "resize" and axis not in ("width", "height")
+            ):
+                raise ValueError("Invalid MiniWoB gesture direction or resize axis")
+            return cls(kind, direction, axis=axis)
         raise ValueError("Unknown MiniWoB action")
 
     def to_dict(self):
@@ -155,6 +185,12 @@ class MiniWoBAction:
             result["source"], result["destination"] = self.order
         if self.kind == "adjust":
             result["number"] = self.number
+        if self.kind == "mark":
+            result["x"], result["y"] = self.point
+        if self.kind in _DIRECTIONS:
+            result["direction"] = self.value
+        if self.kind == "resize":
+            result["axis"] = self.axis
         return result
 
 
@@ -162,6 +198,8 @@ def _case_action(data, task):
     action = MiniWoBAction.from_dict(data)
     if action.kind not in TASKS[task].actions:
         raise ValueError(f"MiniWoB policy contains an action unsupported by {task!r}")
+    if action.kind == "drag" and action.value not in TASKS[task].directions:
+        raise ValueError(f"MiniWoB drag direction unavailable to {task!r}")
     return action
 
 
@@ -366,6 +404,16 @@ class MiniWoBSuite:
         return dict(sorted(files.items()))
 
 
+def _numbers(text, count):
+    parts = text.split(",")
+    if len(parts) != count:
+        raise ValueError("MiniWoB widget observation has an invalid coordinate count")
+    values = tuple(float(part) for part in parts)
+    if any(not isfinite(value) or abs(value) > 4096 for value in values):
+        raise ValueError("MiniWoB widget observation has an invalid coordinate")
+    return values
+
+
 @dataclass(frozen=True)
 class _Frame:
     labels: tuple[str, ...]
@@ -434,6 +482,18 @@ class _Frame:
                 raise ValueError("Invalid MiniWoB SVG shape observation")
             if spec.context_mode == "expanded" and context[0] not in ("false", "true"):
                 raise ValueError("Invalid MiniWoB disclosure state")
+            numeric_counts = {"points": 2, "bounds": 4, "translation": 2, "scroll": 2}
+            if spec.context_mode in numeric_counts:
+                for item in context:
+                    _numbers(item, numeric_counts[spec.context_mode])
+            if spec.context_mode == "cards" and any(
+                re.fullmatch(r"Card [1-3]:[0-9]{1,2}", item) is None for item in context
+            ):
+                raise ValueError("Invalid MiniWoB visible card observation")
+            if spec.context_mode == "shades" and any(
+                item not in ("red", "green", "blue") for item in context
+            ):
+                raise ValueError("Invalid MiniWoB shade observation")
             if spec.label_mode == "shapes" and labels != tuple(
                 f"Shape {index}" for index in range(1, len(context) + 1)
             ):
@@ -482,7 +542,12 @@ def _reference_actions(task, goal, frame):
         match = re.fullmatch(r'Enter "(.+)" into the text field and press Submit\.', goal)
         if match is not None:
             return (MiniWoBAction("fill", match[1]), MiniWoBAction("submit"))
-    if task in ("click-checkboxes", "click-option"):
+    if task in (
+        "click-checkboxes",
+        "click-checkboxes-large",
+        "click-checkboxes-transfer",
+        "click-option",
+    ):
         match = re.fullmatch(r"Select (.+) and click Submit\.", goal)
         if match is not None:
             if task == "click-option":
@@ -550,6 +615,12 @@ def _form_action(task, goal, frame):
         if match is not None:
             hour = int(match[1]) % 12 + (12 if match[3] == "P" else 0)
             answer = f"{hour:02d}:{match[2]}"
+    elif task == "enter-date":
+        match = re.fullmatch(
+            r"Enter ([0-9]{2}/[0-9]{2}/[0-9]{4}) as the date and hit submit\.", goal
+        )
+        if match is not None:
+            answer = datetime.strptime(match[1], "%m/%d/%Y").date().isoformat()
     elif task == "enter-text-2":
         match = re.fullmatch(
             r'Type "(.+)" in all (upper|lower) case letters in the text input and press Submit\.',
@@ -774,7 +845,7 @@ def _frame(page, instance, spec, deadline):
         else []
     )
     if spec.multi_select or spec.selected_buttons:
-        selected = page.locator("option:checked" if spec.multi_select else "button.selected")
+        selected = page.locator("option:checked" if spec.multi_select else ".selected")
         checked = [option.and_(selected).count() == 1 for option in page.locator(spec.labels).all()]
     value = (
         page.locator(spec.field).input_value(timeout=_remaining(deadline)) if spec.field else None
@@ -855,12 +926,7 @@ def _reorder(page, controls, positions, deadline):
     start_x = drag["x"] + drag["width"] / 2
     start_y = drag["y"] + drag["height"] / 2
     finish_y = drop["y"] + drop["height"] * (0.9 if source < destination else 0.1)
-    page.mouse.move(start_x, start_y)
-    page.mouse.down()
-    try:
-        page.mouse.move(start_x, finish_y, steps=12)
-    finally:
-        page.mouse.up()
+    _pointer_drag(page, (start_x, start_y), (start_x, finish_y))
 
 
 def _act(page, instance, spec, action, frame, deadline, timeout_error):
@@ -869,8 +935,21 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
     timeout = _remaining(deadline)
     if action.kind == "fill":
         page.locator(spec.field).fill(action.value, timeout=timeout)
+        if spec.label_can_disappear and spec.labels and action.value:
+            try:
+                page.locator(spec.labels).first.wait_for(
+                    state="visible", timeout=min(450, _remaining(deadline))
+                )
+            except timeout_error:
+                pass
     elif action.kind == "submit":
         page.locator(spec.submit).click(timeout=timeout)
+        if spec.label_mode == "calendar":
+            page.locator("#ui-datepicker-div").wait_for(
+                state="hidden", timeout=_remaining(deadline)
+            )
+    elif action.kind in _GESTURE_ACTIONS:
+        _perform_gesture(page, spec, action, deadline)
     else:
         if tuple(_read_labels(page, spec, deadline)) != frame.labels:
             raise _TaskError("changed_controls")
@@ -902,6 +981,14 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
                 target.press(key, timeout=_remaining(deadline))
         elif action.kind == "click":
             _click_visible(target, deadline, timeout_error)
+            if spec.label_mode == "calendar" and action.value == "Date picker":
+                page.locator(spec.labels).nth(1).wait_for(
+                    state="visible", timeout=_remaining(deadline)
+                )
+            elif spec.label_mode == "calendar":
+                page.locator("#ui-datepicker-div").wait_for(
+                    state="hidden", timeout=_remaining(deadline)
+                )
         elif action.kind == "select":
             page.locator(spec.field).select_option(index=position, timeout=_remaining(deadline))
         else:
@@ -914,12 +1001,16 @@ def _choose_action(case, goal, frame, steps):
         return next((rule.action for rule in case.rules if rule.matches(frame, len(steps))), None)
     if case.actions is not None:
         return case.actions[len(steps)] if len(steps) < len(case.actions) else None
+    if case.task in WIDGET_REFERENCES:
+        action = WIDGET_REFERENCES[case.task](case.task, goal, frame, steps)
+        return _case_action(action, case.task) if action is not None else None
     if TASKS[case.task].navigation_labels or case.task == "click-tab-2-hard":
         return _navigation_action(case.task, goal, frame, steps)
     if case.task in (
         "choose-list",
         "enter-text-2",
         "enter-text-dynamic",
+        "enter-date",
         "enter-time",
         "find-word",
         "read-table",
@@ -1117,8 +1208,12 @@ def run_miniwob(suite: MiniWoBSuite, assets: Path):
 
 
 def _reveals_controls(task, spec, frame, action, observed):
+    if task == "use-autocomplete-nodelay" and action.kind in ("fill", "click"):
+        return True
     if action.kind != "click":
         return False
+    if task == "choose-date-easy":
+        return True
     if task == "navigate-tree":
         if action.value.startswith("Open "):
             return True
@@ -1127,6 +1222,55 @@ def _reveals_controls(task, spec, frame, action, observed):
     return action.value in spec.navigation_labels or (
         task == "click-tab-2-hard" and action.value.isdecimal()
     )
+
+
+def _verify_widget_transition(task, spec, frame, action, observed):
+    mode = spec.context_mode
+    if action.kind == "mark":
+        anchors = 1 if task == "circle-center" else 2
+        if (
+            len(observed.context) != anchors + 1
+            or observed.context[:anchors] != frame.context[:anchors]
+            or _numbers(observed.context[-1], 2) != action.point
+        ):
+            raise ValueError("MiniWoB replay does not record the requested plot mark")
+        return True
+    if action.kind == "scroll-edge":
+        current, maximum = _numbers(observed.context[0], 2)
+        target = 0 if action.value == "top" else maximum
+        if abs(current - target) > 1 or maximum != _numbers(frame.context[0], 2)[1]:
+            raise ValueError("MiniWoB replay does not reach the requested scroll edge")
+        return True
+    if action.kind == "resize":
+        position = 2 if action.axis == "width" else 3
+        distance = (
+            _numbers(observed.context[0], 4)[position] - _numbers(frame.context[0], 4)[position]
+        )
+        if distance == 0 or (distance > 0) != (action.value == "larger"):
+            raise ValueError("MiniWoB replay does not move the requested resize axis")
+        return True
+    if action.kind == "drag":
+        if mode == "bounds":
+            small, large = (_numbers(box, 4) for box in observed.context)
+            inside = (
+                0 < small[0] - large[0] < large[2] - small[2]
+                and 0 < small[1] - large[1] < large[3] - small[3]
+            )
+            if observed.context[1] != frame.context[1] or not inside:
+                raise ValueError("MiniWoB replay does not contain the dragged box")
+        else:
+            index = 0 if action.value in ("left", "right") else 1
+            delta = _numbers(observed.context[0], 2)[index] - _numbers(frame.context[0], 2)[index]
+            if delta == 0 or (delta > 0) != (action.value in ("right", "down")):
+                raise ValueError("MiniWoB replay does not record the requested drag direction")
+        return True
+    if mode == "cards" and action.kind == "click":
+        if len(observed.context) != 1 or not observed.context[0].startswith(f"{action.value}:"):
+            raise ValueError("MiniWoB replay does not show the clicked card")
+        return True
+    if task == "guess-number" and action.kind == "submit":
+        return True
+    return False
 
 
 def _verify_transition(task, spec, frame, action, observed, positions):
@@ -1143,6 +1287,7 @@ def _verify_transition(task, spec, frame, action, observed, positions):
             and observed.terminated
         ):
             raise ValueError("MiniWoB trace controls changed during a completed action")
+    dynamic_widget = _verify_widget_transition(task, spec, frame, action, observed)
     if action.kind == "adjust":
         position = positions[0]
         lo, hi = sorted((int(frame.context[position]), action.number))
@@ -1157,10 +1302,20 @@ def _verify_transition(task, spec, frame, action, observed, positions):
             raise ValueError("MiniWoB trace did not record the requested disclosure")
         if action.kind == "submit" and observed.context != ("false",):
             raise ValueError("MiniWoB trace did not close the submitted disclosure")
-    elif observed.context != frame.context:
+    elif observed.context != frame.context and not dynamic_widget:
         raise ValueError("MiniWoB trace visible context changed during a completed action")
     if action.kind in ("fill", "select") and observed.value != action.value:
         raise ValueError("MiniWoB trace did not record the requested field value")
+    if (
+        task == "use-autocomplete-nodelay"
+        and action.kind == "click"
+        and observed.value != action.value
+    ):
+        raise ValueError("MiniWoB trace did not record the selected autocomplete option")
+    if task == "choose-date-easy" and action.kind == "click" and action.value.startswith("Day "):
+        day = datetime.strptime(observed.value, "%m/%d/%Y").day
+        if day != int(action.value.removeprefix("Day ")):
+            raise ValueError("MiniWoB trace did not record the selected date")
     if action.kind == "fill-field":
         expected = list(frame.fields)
         expected[positions[0]] = action.field_text
@@ -1184,9 +1339,11 @@ def _verify_transition(task, spec, frame, action, observed, positions):
         expected = list(frame.checked)
         if action.kind == "click":
             position = positions[0]
-            expected[position] = True
-            peer = position ^ 1
-            expected[peer] = False
+            if task == "odd-or-even":
+                expected[position] = True
+                expected[position ^ 1] = False
+            else:
+                expected[position] = not expected[position]
         if observed.checked != tuple(expected):
             raise ValueError("MiniWoB trace did not record the requested row selection")
 

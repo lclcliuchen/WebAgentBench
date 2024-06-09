@@ -2,6 +2,7 @@
 
 import argparse
 import sqlite3
+from contextlib import nullcontext
 from itertools import islice
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -19,7 +20,13 @@ from .browser_html import write_browser_report
 from .browser_report import compare_browser_runs
 from .browser_store import DEFAULT_LEASE_SECONDS, BrowserRunStore, _validate_shard
 from .browser_study import BrowserStudy, BrowserStudyStore
+from .browser_study_analysis import (
+    analyze_browser_study,
+    load_browser_study_analysis,
+    verify_browser_study_analysis,
+)
 from .browser_study_archive import BrowserStudyArchive, write_browser_study_archive
+from .browser_study_matrix import BrowserStudyMatrix
 from .miniwob import MiniWoBSuite, load_miniwob_trace, replay_miniwob, run_miniwob
 from .model import Plan, json_text, load_json
 from .store import STATES, ExperimentStore
@@ -210,6 +217,11 @@ def _parser():
     study_init = study_commands.add_parser("init", help="snapshot the study manifest and fixtures")
     study_init.add_argument("manifest", type=Path)
     study_init.add_argument("directory", type=Path)
+    matrix_init = study_commands.add_parser(
+        "init-matrix", help="expand a parameter grid into a matched browser study"
+    )
+    matrix_init.add_argument("manifest", type=Path)
+    matrix_init.add_argument("directory", type=Path)
     study_prepare = study_commands.add_parser(
         "prepare", help="prepare planned variant and seed runs"
     )
@@ -241,6 +253,16 @@ def _parser():
     )
     study_archive_report.add_argument("archive", type=Path)
     study_archive_report.add_argument("--details", action="store_true")
+    analysis = study_commands.add_parser("analyze", help="measure effects across matched runs")
+    verify = study_commands.add_parser("verify-analysis", help="recompute a saved study analysis")
+    for command in (analysis, verify):
+        command.add_argument("source", type=Path, help="study directory or portable archive")
+        command.add_argument("--archive", action="store_true", help="read a portable archive")
+    analysis.add_argument("candidate")
+    analysis.add_argument("--baseline")
+    analysis.add_argument("--confidence", type=float, default=0.95)
+    analysis.add_argument("--details", action="store_true")
+    verify.add_argument("report", type=Path)
     miniwob = benchmark_commands.add_parser(
         "miniwob", help="run pinned official local MiniWoB tasks"
     )
@@ -262,11 +284,15 @@ def _parser():
 
 def _study(args):
     command = args.study_command
-    if command == "init":
-        study = BrowserStudy.load(args.manifest)
+    if command in ("init", "init-matrix"):
+        matrix = BrowserStudyMatrix.load(args.manifest) if command == "init-matrix" else None
+        study = BrowserStudy.load(args.manifest) if matrix is None else matrix.study
         with BrowserStudyStore(args.directory, create=True) as store:
             created = store.initialize(study)
-        return {"created": created, "study_id": study.id, "runs": len(study.runs)}
+        result = {"created": created, "study_id": study.id, "runs": len(study.runs)}
+        if matrix is not None:
+            result["matrix"] = matrix.to_dict()
+        return result
     if command == "archive":
         archive_id = write_browser_study_archive(
             args.directory, args.output, allow_partial=args.allow_partial
@@ -275,6 +301,8 @@ def _study(args):
     if command == "archive-report":
         archive = BrowserStudyArchive.load(args.archive)
         return {"archive_id": archive.archive_id, "study": archive.report(details=args.details)}
+    if command in ("analyze", "verify-analysis"):
+        return _study_analysis(args)
     with BrowserStudyStore(args.directory, readonly=command in ("export", "report")) as store:
         if command == "prepare":
             return store.prepare(limit=args.limit)
@@ -285,6 +313,24 @@ def _study(args):
         if command == "report":
             return store.report(details=args.details)
         return store.export(args.variant, args.seed, allow_partial=args.allow_partial).to_dict()
+
+
+def _study_analysis(args):
+    handle = (
+        nullcontext(BrowserStudyArchive.load(args.source))
+        if args.archive
+        else BrowserStudyStore(args.source, readonly=True)
+    )
+    with handle as source:
+        if args.study_command == "verify-analysis":
+            return verify_browser_study_analysis(source, load_browser_study_analysis(args.report))
+        return analyze_browser_study(
+            source,
+            args.candidate,
+            baseline=args.baseline,
+            confidence=args.confidence,
+            details=args.details,
+        )
 
 
 def _browser_html(args):

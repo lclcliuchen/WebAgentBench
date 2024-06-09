@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "name": "official-miniwob-geometric-and-adaptive-widgets",
+  "cases": [
+    {"id": "autocomplete", "task": "use-autocomplete-nodelay", "seed": 42, "max_actions": 3, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {
+      "id": "autocomplete-wrong",
+      "task": "use-autocomplete-nodelay",
+      "seed": 42,
+      "max_actions": 2,
+      "timeout_ms": 5500,
+      "policy": {"type": "script", "actions": [{"type": "fill", "text": "ZZZZ"}, {"type": "submit"}]}
+    },
+    {"id": "box", "task": "drag-box", "seed": 1, "max_actions": 2, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "calendar", "task": "choose-date-easy", "seed": 73, "max_actions": 3, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "cards", "task": "find-greatest", "seed": 1, "max_actions": 5, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {
+      "id": "cards-partial",
+      "task": "find-greatest",
+      "seed": 42,
+      "max_actions": 2,
+      "timeout_ms": 5500,
+      "policy": {"type": "script", "actions": [{"type": "click", "label": "Card 1"}, {"type": "submit"}]}
+    },
+    {"id": "center", "task": "circle-center", "seed": 42, "max_actions": 2, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {
+      "id": "center-wrong",
+      "task": "circle-center",
+      "seed": 42,
+      "max_actions": 2,
+      "timeout_ms": 5500,
+      "policy": {"type": "script", "actions": [{"type": "mark", "x": 5, "y": 5}, {"type": "submit"}]}
+    },
+    {"id": "checkboxes-large", "task": "click-checkboxes-large", "seed": 42, "max_actions": 14, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "checkboxes-transfer", "task": "click-checkboxes-transfer", "seed": 73, "max_actions": 7, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "color", "task": "click-color", "seed": 73, "max_actions": 1, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "date", "task": "enter-date", "seed": 42, "max_actions": 2, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "dialog", "task": "click-dialog-2", "seed": 73, "max_actions": 1, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "guess", "task": "guess-number", "seed": 42, "max_actions": 8, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "guess-budget", "task": "guess-number", "seed": 42, "max_actions": 3, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "midpoint", "task": "find-midpoint", "seed": 42, "max_actions": 2, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "resize", "task": "resize-textarea", "seed": 1, "max_actions": 2, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "scroll", "task": "scroll-text-2", "seed": 73, "max_actions": 2, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "shades", "task": "click-shades", "seed": 42, "max_actions": 6, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "shape", "task": "drag-single-shape", "seed": 7, "max_actions": 2, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "widget", "task": "click-widget", "seed": 73, "max_actions": 1, "timeout_ms": 5500, "policy": {"type": "reference"}}
+  ]
+}

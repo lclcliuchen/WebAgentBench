@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "name": "counting-policy-settings",
+  "dataset": "dataset.json",
+  "plan": "plan.json",
+  "seeds": [42, 73],
+  "baseline": {"budget": "full", "goal": "correct"},
+  "axes": [
+    {
+      "name": "budget",
+      "bindings": [{"case": "count-items", "path": ["max_steps"]}],
+      "levels": {"short": 2, "full": 3}
+    },
+    {
+      "name": "goal",
+      "bindings": [
+        {"case": "count-items", "path": ["success", 0, "value"]},
+        {"case": "count-items", "path": ["policy", "states", 0, "rules", 0, "when", 0, "value"]}
+      ],
+      "levels": {"early": 2, "correct": 3}
+    }
+  ]
+}
