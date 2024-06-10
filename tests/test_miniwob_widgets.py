@@ -2,12 +2,26 @@ import copy
 import os
 import unittest
 from pathlib import Path
+from time import monotonic
+from types import SimpleNamespace
+from unittest.mock import Mock, call
 
 from agentlab import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
-from agentlab.miniwob import TASKS, _Frame
+from agentlab._miniwob_gestures import _perform_gesture
+from agentlab._miniwob_views import _widget_context
+from agentlab.browser import _TaskError
+from agentlab.miniwob import TASKS, _Frame, _verify_widget_transition
 from agentlab.model import fingerprint
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "miniwob" / "widget-suite.json"
+
+
+def _item(*, bounds=None, text="", **attributes):
+    item = Mock()
+    item.get_attribute.side_effect = lambda name, *, timeout: attributes[name]
+    item.bounding_box.return_value = bounds
+    item.inner_text.return_value = text
+    return item
 
 
 class WidgetActionTests(unittest.TestCase):
@@ -51,6 +65,107 @@ class WidgetActionTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "invalid coordinate"):
             _Frame.from_dict(frame, TASKS["circle-center"])
+
+    def test_widget_observations_preserve_geometric_and_label_order(self):
+        controls = Mock()
+        deadline = monotonic() + 2
+        controls.all.return_value = [_item(cx="19", cy="23"), _item(cx="11", cy="8")]
+        self.assertEqual(_widget_context(controls, "points", deadline), ["19,23", "11,8"])
+
+        controls.all.return_value = [_item(bounds={"x": 10.25, "y": -1, "width": 14, "height": 8})]
+        self.assertEqual(_widget_context(controls, "bounds", deadline), ["10.25,-1,14,8"])
+        controls.all.return_value = [_item()]
+        with self.assertRaisesRegex(_TaskError, "changed_controls"):
+            _widget_context(controls, "bounds", deadline)
+
+        controls.all.return_value = [
+            _item(text=" 19 ", **{"data-index": "2"}),
+            _item(text=" 12 ", **{"data-index": "0"}),
+        ]
+        self.assertEqual(_widget_context(controls, "cards", deadline), ["Card 3:19", "Card 1:12"])
+        controls.all.return_value = [
+            _item(style="background: rgb(213,10,90);"),
+            _item(style="background: rgb(10, 15, 214);"),
+        ]
+        self.assertEqual(_widget_context(controls, "shades", deadline), ["red", "blue"])
+        controls.all.return_value = [_item(style="")]
+        with self.assertRaisesRegex(_TaskError, "changed_controls"):
+            _widget_context(controls, "shades", deadline)
+        with self.assertRaisesRegex(ValueError, "Unknown MiniWoB widget observation"):
+            _widget_context(controls, "unset", deadline)
+
+    def test_scroll_reaches_either_edge_with_bounded_waits(self):
+        for direction, target, wheel in (("top", 0, -2400), ("bottom", 100, 2400)):
+            with self.subTest(direction=direction):
+                page = Mock()
+                control = _item(bounds={"x": 4, "y": 10, "width": 8, "height": 20})
+                control.evaluate.side_effect = [[25, 100], [target, 100]]
+                page.locator.return_value = control
+                action = MiniWoBAction.from_dict({"type": "scroll-edge", "direction": direction})
+                _perform_gesture(page, TASKS["scroll-text-2"], action, monotonic() + 2)
+                self.assertEqual(page.mouse.mock_calls, [call.move(8, 20), call.wheel(0, wheel)])
+                page.wait_for_timeout.assert_called_once_with(10)
+                self.assertEqual(control.evaluate.call_count, 2)
+
+    def test_pointer_releases_on_failure_and_rejects_outside_or_absent_controls(self):
+        page = Mock()
+        deadline = monotonic() + 2
+        control = _item(bounds={"x": 10, "y": 70, "width": 29, "height": 34})
+        page.locator.return_value = control
+        page.mouse.move.side_effect = [None, RuntimeError("pointer interrupted")]
+        drag = MiniWoBAction.from_dict({"type": "drag", "direction": "left"})
+        with self.assertRaisesRegex(RuntimeError, "pointer interrupted"):
+            _perform_gesture(page, TASKS["drag-single-shape"], drag, deadline)
+        self.assertEqual(page.mouse.mock_calls[-1], call.up())
+
+        mark = MiniWoBAction.from_dict({"type": "mark", "x": 50, "y": 39})
+        with self.assertRaisesRegex(_TaskError, "changed_controls"):
+            _perform_gesture(page, TASKS["circle-center"], mark, deadline)
+        control.click.assert_not_called()
+        control.bounding_box.return_value = None
+        with self.assertRaisesRegex(_TaskError, "changed_controls"):
+            _perform_gesture(page, TASKS["circle-center"], mark, deadline)
+
+    def test_replay_rejects_gestures_with_different_observed_effects(self):
+        examples = (
+            (
+                "scroll-text-2",
+                {"type": "scroll-edge", "direction": "top"},
+                ("20,50",),
+                ("20,60",),
+                "scroll edge",
+            ),
+            (
+                "resize-textarea",
+                {"type": "resize", "axis": "width", "direction": "larger"},
+                ("0,0,20,20",),
+                ("0,0,19,30",),
+                "resize axis",
+            ),
+            (
+                "drag-single-shape",
+                {"type": "drag", "direction": "up"},
+                ("0,0",),
+                ("1,0",),
+                "drag direction",
+            ),
+            (
+                "find-greatest",
+                {"type": "click", "label": "Card 1"},
+                (),
+                ("Card 2:30",),
+                "clicked card",
+            ),
+        )
+        for task, data, before, after, message in examples:
+            with self.subTest(task=task), self.assertRaisesRegex(ValueError, message):
+                _verify_widget_transition(
+                    task,
+                    TASKS[task],
+                    SimpleNamespace(context=before),
+                    MiniWoBAction.from_dict(data),
+                    SimpleNamespace(context=after),
+                )
 
 
 @unittest.skipUnless(
