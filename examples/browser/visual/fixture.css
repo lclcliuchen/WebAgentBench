@@ -1,0 +1,70 @@
+html, body {
+  margin: 0;
+  overflow: hidden;
+  background: #102030;
+}
+
+input, button, .swatch, [data-testid="wrong-role"] {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+}
+
+[data-testid="entry"] {
+  left: 24px;
+  top: 24px;
+  width: 120px;
+  height: 28px;
+  appearance: none;
+  background: #fafafa;
+  caret-color: transparent;
+  color: #000000;
+  font: 16px monospace;
+}
+
+[data-testid="toggle"] {
+  left: 40px;
+  top: 80px;
+  width: 16px;
+  height: 16px;
+  appearance: none;
+  background: #dddddd;
+}
+
+.swatch {
+  left: 24px;
+  top: 126px;
+  width: 160px;
+  height: 32px;
+  background: #102030;
+}
+
+[data-testid="entry"]:not(:placeholder-shown) ~ .swatch {
+  background: #314159;
+}
+
+[data-testid="toggle"]:checked ~ .swatch {
+  background: #509060;
+}
+
+[data-testid="clip"], [data-testid="outside"], [data-testid="wrong-role"] {
+  top: 181px;
+  width: 18px;
+  height: 20px;
+  background: #8090a0;
+}
+
+[data-testid="clip"] {
+  left: -7px;
+}
+
+[data-testid="outside"] {
+  left: -40px;
+}
+
+[data-testid="wrong-role"] {
+  left: 48px;
+}

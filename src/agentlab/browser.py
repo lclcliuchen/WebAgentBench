@@ -454,7 +454,9 @@ def _episode_frame(page, task, deadline):
     return tuple(values)
 
 
-def _run_episode(context, task, fixtures, timeout_ms, browser_error, timeout_error):
+def _run_episode(
+    context, task, fixtures, timeout_ms, browser_error, timeout_error, *, observer=None
+):
     page = context.new_page()
     deadline = monotonic() + timeout_ms / 1000
     state = task.policy.initial_state
@@ -474,6 +476,10 @@ def _run_episode(context, task, fixtures, timeout_ms, browser_error, timeout_err
             if trace_bytes > _MAX_CASE_TRACE_BYTES:
                 raise _TaskError("trace_limit")
             steps.append(step)
+            if observer is not None:
+                paused = monotonic()
+                observer(page, task, len(steps) - 1, step)
+                deadline += monotonic() - paused
             if reason is not None:
                 trace = EpisodeTrace(reason, tuple(steps))
                 if reason == "success":
@@ -524,7 +530,7 @@ def _validate_timeout(timeout_ms):
 
 
 @contextmanager
-def _open_chromium(plan):
+def _open_chromium(plan, *, viewport=None, episode_observer=None):
     try:
         from playwright.sync_api import Error, TimeoutError, sync_playwright
     except ImportError as error:
@@ -532,7 +538,10 @@ def _open_chromium(plan):
     fixtures = {f"{_ORIGIN}/{fixture.path}": fixture for fixture in plan.fixtures}
     with sync_playwright() as playwright:
         try:
-            browser = playwright.chromium.launch(headless=True, timeout=30_000)
+            options = {"headless": True, "timeout": 30_000}
+            if episode_observer is not None:
+                options["args"] = ["--disable-gpu", "--renderer-process-limit=1"]
+            browser = playwright.chromium.launch(**options)
         except Error as error:
             raise ValueError(
                 "Unable to launch Chromium. Install it with python -m playwright install --only-shell chromium."
@@ -544,14 +553,26 @@ def _open_chromium(plan):
                     accept_downloads=False,
                     offline=True,
                     service_workers="block",
-                    viewport={"width": 1280, "height": 720},
+                    viewport={"width": 1280, "height": 720} if viewport is None else viewport,
                     locale="en-US",
                     timezone_id="UTC",
                 )
                 try:
                     _local_routes(context, fixtures)
-                    run = _run_episode if isinstance(task, EpisodeTask) else _run_task
-                    outcome = run(context, task, fixtures, timeout_ms, Error, TimeoutError)
+                    if isinstance(task, EpisodeTask):
+                        outcome = _run_episode(
+                            context,
+                            task,
+                            fixtures,
+                            timeout_ms,
+                            Error,
+                            TimeoutError,
+                            observer=episode_observer,
+                        )
+                    else:
+                        outcome = _run_task(
+                            context, task, fixtures, timeout_ms, Error, TimeoutError
+                        )
                 finally:
                     context.close()
             except Error as error:

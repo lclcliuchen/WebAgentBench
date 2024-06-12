@@ -1,6 +1,7 @@
 """AgentLab v2 command-line interface."""
 
 import argparse
+import os
 import sqlite3
 from contextlib import nullcontext
 from itertools import islice
@@ -25,8 +26,19 @@ from .browser_study_analysis import (
     load_browser_study_analysis,
     verify_browser_study_analysis,
 )
-from .browser_study_archive import BrowserStudyArchive, write_browser_study_archive
+from .browser_study_archive import (
+    BrowserStudyArchive,
+    merge_browser_study_archives,
+    write_browser_study_archive,
+)
 from .browser_study_matrix import BrowserStudyMatrix
+from .browser_visual import (
+    BrowserVisualEvidence,
+    BrowserVisualSpec,
+    capture_browser_visual,
+    compare_browser_visual,
+    replay_browser_visual,
+)
 from .miniwob import MiniWoBSuite, load_miniwob_trace, replay_miniwob, run_miniwob
 from .model import Plan, json_text, load_json
 from .store import STATES, ExperimentStore
@@ -212,6 +224,31 @@ def _parser():
     browser_html.add_argument("output", type=Path)
     browser_html.add_argument("--fixture-root", type=Path)
     browser_html.add_argument("--allow-partial", action="store_true")
+    visual_capture = benchmark_commands.add_parser(
+        "browser-capture", help="capture verified screenshots and geometry from a local episode"
+    )
+    visual_capture.add_argument("dataset", type=Path)
+    visual_capture.add_argument("plan", type=Path)
+    visual_capture.add_argument("spec", type=Path)
+    visual_capture.add_argument("output", type=Path)
+    visual_capture.add_argument("--fixture-root", type=Path)
+    visual_capture.add_argument("--timeout-ms", type=_nonnegative, default=DEFAULT_TIMEOUT_MS)
+    visual_compare = benchmark_commands.add_parser(
+        "browser-compare-visual", help="compare two verified visual archives"
+    )
+    visual_compare.add_argument("baseline", type=Path)
+    visual_compare.add_argument("candidate", type=Path)
+    visual_replay = benchmark_commands.add_parser(
+        "browser-replay-visual", help="rerun the local fixture and compare the captured frames"
+    )
+    visual_replay.add_argument("archive", type=Path)
+    visual_frame = benchmark_commands.add_parser(
+        "browser-visual-frame", help="write one verified original viewport PNG"
+    )
+    visual_frame.add_argument("archive", type=Path)
+    visual_frame.add_argument("case_id")
+    visual_frame.add_argument("step", type=_nonnegative)
+    visual_frame.add_argument("output", type=Path)
     study = benchmark_commands.add_parser("study", help="run a local browser study")
     study_commands = study.add_subparsers(dest="study_command", required=True)
     study_init = study_commands.add_parser("init", help="snapshot the study manifest and fixtures")
@@ -232,6 +269,11 @@ def _parser():
     study_run.add_argument("--limit", type=_nonnegative, help="total case claims across the study")
     study_run.add_argument("--lease-seconds", type=_nonnegative, default=DEFAULT_LEASE_SECONDS)
     study_run.add_argument("--workers", type=int, choices=range(1, 9), default=1)
+    for command in (study_prepare, study_run):
+        command.add_argument("--shard", type=_shard, default=(0, 1), metavar="INDEX/COUNT")
+    layout = study_commands.add_parser("partitions", help="show independent worker partitions")
+    layout.add_argument("directory", type=Path)
+    layout.add_argument("--count", type=_nonnegative, required=True)
     study_report = study_commands.add_parser(
         "report", help="compare matched runs and report coverage"
     )
@@ -253,6 +295,12 @@ def _parser():
     )
     study_archive_report.add_argument("archive", type=Path)
     study_archive_report.add_argument("--details", action="store_true")
+    merge_archives = study_commands.add_parser(
+        "merge-archives", help="combine verified archives of the same local study"
+    )
+    merge_archives.add_argument("output", type=Path)
+    merge_archives.add_argument("sources", type=Path, nargs="+")
+    merge_archives.add_argument("--allow-partial", action="store_true")
     analysis = study_commands.add_parser("analyze", help="measure effects across matched runs")
     verify = study_commands.add_parser("verify-analysis", help="recompute a saved study analysis")
     for command in (analysis, verify):
@@ -301,15 +349,28 @@ def _study(args):
     if command == "archive-report":
         archive = BrowserStudyArchive.load(args.archive)
         return {"archive_id": archive.archive_id, "study": archive.report(details=args.details)}
+    if command == "merge-archives":
+        return {
+            "archive_id": merge_browser_study_archives(
+                args.sources, args.output, allow_partial=args.allow_partial
+            )
+        }
     if command in ("analyze", "verify-analysis"):
         return _study_analysis(args)
-    with BrowserStudyStore(args.directory, readonly=command in ("export", "report")) as store:
+    with BrowserStudyStore(
+        args.directory, readonly=command in ("export", "report", "partitions")
+    ) as store:
         if command == "prepare":
-            return store.prepare(limit=args.limit)
+            return store.prepare(limit=args.limit, shard=args.shard)
         if command == "run":
             return store.run(
-                limit=args.limit, lease_seconds=args.lease_seconds, workers=args.workers
+                limit=args.limit,
+                lease_seconds=args.lease_seconds,
+                workers=args.workers,
+                shard=args.shard,
             )
+        if command == "partitions":
+            return store.partition_report(args.count)
         if command == "report":
             return store.report(details=args.details)
         return store.export(args.variant, args.seed, allow_partial=args.allow_partial).to_dict()
@@ -360,12 +421,76 @@ def _browser_html(args):
             staged.unlink(missing_ok=True)
 
 
+def _require_visual_output(output, sources):
+    resolved = output.resolve()
+    output_exists = output.exists()
+    if any(
+        resolved == source.resolve()
+        or (output_exists and source.exists() and output.samefile(source))
+        for source in sources
+    ):
+        raise ValueError("Browser visual output must differ from its inputs")
+
+
+def _capture_visual(args):
+    plan = BrowserPlan.load(args.plan, fixture_root=args.fixture_root)
+    root = args.fixture_root if args.fixture_root is not None else args.plan.parent
+    sources = [
+        args.dataset,
+        args.plan,
+        args.spec,
+        *(root / fixture.path for fixture in plan.fixtures),
+    ]
+    _require_visual_output(args.output, sources)
+    evidence = capture_browser_visual(
+        BenchmarkDataset.load(args.dataset),
+        plan,
+        BrowserVisualSpec.load(args.spec),
+        timeout_ms=args.timeout_ms,
+    )
+    evidence.save(args.output)
+    return evidence.to_dict()
+
+
+def _export_visual_frame(args):
+    _require_visual_output(args.output, [args.archive])
+    evidence = BrowserVisualEvidence.load(args.archive)
+    data = evidence.png(args.case_id, args.step)
+    staged = None
+    try:
+        with NamedTemporaryFile("wb", dir=args.output.parent, delete=False) as stream:
+            staged = Path(stream.name)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        staged.replace(args.output)
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
+    return {
+        "evidence_id": evidence.id,
+        "case_id": args.case_id,
+        "step": args.step,
+        "bytes": len(data),
+    }
+
+
 def _benchmark(args):
     command = args.benchmark_command
     if command == "study":
         return _study(args)
     if command == "browser-html":
         return _browser_html(args)
+    if command == "browser-capture":
+        return _capture_visual(args)
+    if command == "browser-compare-visual":
+        return compare_browser_visual(
+            BrowserVisualEvidence.load(args.baseline), BrowserVisualEvidence.load(args.candidate)
+        )
+    if command == "browser-replay-visual":
+        return replay_browser_visual(BrowserVisualEvidence.load(args.archive))
+    if command == "browser-visual-frame":
+        return _export_visual_frame(args)
     if command == "miniwob":
         return run_miniwob(MiniWoBSuite.load(args.suite), args.assets)
     if command == "miniwob-replay":

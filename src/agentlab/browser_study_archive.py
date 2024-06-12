@@ -1,7 +1,8 @@
 """Portable browser study definitions, fixtures, and verified trace snapshots."""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from itertools import islice
 from pathlib import Path
 from re import fullmatch
 from tempfile import NamedTemporaryFile
@@ -193,10 +194,14 @@ def _snapshot(directory, allow_partial):
         for member in study.execution_order():
             _, snapshot, trace = store._capture_member(member)
             captures[member.id] = (snapshot is not None, trace)
+    _check_coverage(study, captures, gates, allow_partial)
+    return study, captures, gates
+
+
+def _check_coverage(study, captures, gates, allow_partial):
     report = _study_report(study, captures, gates)
     if not allow_partial and report["totals"]["missing"]:
         raise ValueError("Browser study has missing outcomes; pass allow_partial to archive it")
-    return study, captures, gates
 
 
 def _write_snapshot(archive, study, captures, gates):
@@ -259,6 +264,10 @@ def write_browser_study_archive(directory: Path, destination: Path, *, allow_par
         ):
             raise ValueError("Browser study archive output overlaps the source stores")
     study, captures, gates = _snapshot(source, allow_partial)
+    return _publish_archive(target, study, captures, gates)
+
+
+def _publish_archive(target, study, captures, gates):
     staged = None
     try:
         with NamedTemporaryFile("w+b", dir=target.parent, delete=False) as stream:
@@ -272,3 +281,68 @@ def write_browser_study_archive(directory: Path, destination: Path, *, allow_par
     finally:
         if staged is not None:
             staged.unlink(missing_ok=True)
+
+
+def _merge_traces(member, before, after):
+    if before is None or after is None:
+        return after if before is None else before
+    if before.browser_version != after.browser_version:
+        raise ValueError("Browser study archive shards use different Chromium versions")
+    outcomes = {item.case_id: item for item in before.outcomes}
+    for item in after.outcomes:
+        previous = outcomes.get(item.case_id)
+        if previous is not None and _data(previous.to_dict()) != _data(item.to_dict()):
+            raise ValueError(
+                f"Conflicting archived browser outcomes for {member.variant!r}/{member.seed} "
+                f"case {item.case_id!r}"
+            )
+        outcomes[item.case_id] = item
+    return replace(before, outcomes=tuple(outcomes[key] for key in sorted(outcomes)))
+
+
+def merge_browser_study_archives(sources, destination: Path, *, allow_partial=False):
+    """Join verified outcomes from separate archives of the same browser study.
+
+    Args:
+        sources: Iterable of local browser study archive paths.
+        destination: Separate file to replace after validating the merged evidence.
+        allow_partial: Publish the merged report even if planned outcomes are missing.
+
+    Returns:
+        The content identity of the merged archive.
+
+    Raises:
+        ValueError: Sources overlap the output, differ in definition, or contain conflicting evidence.
+    """
+    if isinstance(sources, (str, Path)):
+        raise ValueError("Supply a sequence of browser study archive paths")
+    paths = tuple(islice(sources, _MAX_RUNS + 1))
+    if not 2 <= len(paths) <= _MAX_RUNS:
+        raise ValueError(f"Archive merge requires between 2 and {_MAX_RUNS} input files")
+    target = Path(destination)
+    resolved = target.resolve()
+    study, captures, gates = None, {}, {}
+    for path in paths:
+        source = Path(path).resolve(strict=True)
+        if resolved == source or (target.exists() and target.samefile(source)):
+            raise ValueError("Merged browser study archive must use a separate destination")
+        archive = BrowserStudyArchive.load(source)
+        if study is None:
+            study = archive.study
+        elif archive.study.id != study.id:
+            raise ValueError("Browser study archive shards have different study identities")
+        for member in study.runs:
+            prepared, trace = archive._captures[member.id]
+            previous_prepared, previous_trace = captures.get(member.id, (False, None))
+            captures[member.id] = (
+                previous_prepared or prepared,
+                _merge_traces(member, previous_trace, trace),
+            )
+        for member_id, gate in archive._gates.items():
+            if member_id in gates and gates[member_id] != gate:
+                raise ValueError(
+                    "Browser study archive shards have conflicting predecessor evidence"
+                )
+            gates[member_id] = gate
+    _check_coverage(study, captures, gates, allow_partial)
+    return _publish_archive(target, study, captures, gates)

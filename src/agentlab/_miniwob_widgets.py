@@ -162,5 +162,6 @@ WIDGET_REFERENCES = {
     "guess-number": _guess,
     "resize-textarea": _resize,
     "scroll-text-2": _scroll,
+    "use-autocomplete": _autocomplete,
     "use-autocomplete-nodelay": _autocomplete,
 }

@@ -18,9 +18,23 @@ from .browser_study_analysis import (
     load_browser_study_analysis,
     verify_browser_study_analysis,
 )
-from .browser_study_archive import BrowserStudyArchive, write_browser_study_archive
+from .browser_study_archive import (
+    BrowserStudyArchive,
+    merge_browser_study_archives,
+    write_browser_study_archive,
+)
 from .browser_study_graph import BrowserStudyDependency
 from .browser_study_matrix import BrowserStudyMatrix
+from .browser_visual import (
+    BrowserVisualEvidence,
+    BrowserVisualFrame,
+    BrowserVisualSpec,
+    VisualTargetGeometry,
+    capture_browser_visual,
+    compare_browser_visual,
+    decode_viewport_png,
+    replay_browser_visual,
+)
 from .comparison import compare_experiments
 from .miniwob import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
 from .model import Plan, Sample, Trial
@@ -39,6 +53,9 @@ __all__ = [
     "BrowserStudyMatrix",
     "BrowserStudyRun",
     "BrowserStudyStore",
+    "BrowserVisualEvidence",
+    "BrowserVisualFrame",
+    "BrowserVisualSpec",
     "ExperimentStore",
     "EpisodePolicy",
     "EpisodeStep",
@@ -50,12 +67,18 @@ __all__ = [
     "RecordedPredictions",
     "Sample",
     "Trial",
+    "VisualTargetGeometry",
     "analyze_browser_study",
+    "capture_browser_visual",
     "compare_browser_runs",
+    "compare_browser_visual",
     "compare_experiments",
+    "decode_viewport_png",
     "evaluate_predictions",
     "load_browser_study_analysis",
+    "merge_browser_study_archives",
     "replay_browser_trace",
+    "replay_browser_visual",
     "replay_miniwob",
     "run_browser_benchmark",
     "run_miniwob",

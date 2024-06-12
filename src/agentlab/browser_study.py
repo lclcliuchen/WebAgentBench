@@ -24,7 +24,7 @@ from .browser_report import (
     _validated_plan,
     compare_browser_runs,
 )
-from .browser_store import DEFAULT_LEASE_SECONDS, BrowserRunStore
+from .browser_store import DEFAULT_LEASE_SECONDS, BrowserRunStore, _validate_shard
 from .browser_study_graph import (
     BrowserStudyDependency,
     _canonical_dependencies,
@@ -32,6 +32,7 @@ from .browser_study_graph import (
     _graph_schedules,
     _MemberResult,
     _parse_dependencies,
+    _partition_members,
     _readiness,
     _seed,
     _variant,
@@ -275,6 +276,16 @@ class BrowserStudy:
     def execution_order(self):
         """List members in dependency order with seed and variant tie-breaks."""
         return _execution_order(self.runs) if self.has_dependencies else self.runs
+
+    def partitions(self, count):
+        """Assign each member to one deterministic, dependency-closed worker partition."""
+        _validate_shard((0, count))
+        return _partition_members(self.runs, count)
+
+
+def _selected_members(study, shard):
+    index, count = shard
+    return {member.id for member in study.partitions(count)[index]}
 
 
 def _asset_map(study):
@@ -645,17 +656,38 @@ class BrowserStudyStore(_LeasedStore):
                 return False
         return True
 
-    def prepare(self, *, limit=None):
+    def partition_report(self, count):
+        """List planned cases and members for each independently runnable partition."""
+        with self._transaction():
+            study = self._load()
+        return {
+            "study_id": study.id,
+            "partitions": [
+                {
+                    "index": index,
+                    "planned_cases": sum(len(member.plan.tasks) for member in members),
+                    "members": [
+                        {"id": member.id, "variant": member.variant, "seed": member.seed}
+                        for member in members
+                    ],
+                }
+                for index, members in enumerate(study.partitions(count))
+            ],
+        }
+
+    def prepare(self, *, limit=None, shard=(0, 1)):
         """Prepare at most the requested number of unprepared member stores."""
         self._require_writable()
         limit = _limit(limit)
+        shard = _validate_shard(shard)
         with self._transaction():
             study = self._load()
             self._dependency_gates(study)
+        selected = _selected_members(study, shard)
         prepared = created = processed = 0
         for member in study.runs:
             path = self._run_path(member)
-            if not path.exists() and (limit is None or processed < limit):
+            if member.id in selected and not path.exists() and (limit is None or processed < limit):
                 created += self._prepare_run(member, path)
                 processed += 1
             if path.exists():
@@ -670,22 +702,26 @@ class BrowserStudyStore(_LeasedStore):
             "unprepared": len(study.runs) - prepared,
         }
 
-    def run(self, *, limit=None, lease_seconds=DEFAULT_LEASE_SECONDS, workers=1):
+    def run(self, *, limit=None, lease_seconds=DEFAULT_LEASE_SECONDS, workers=1, shard=(0, 1)):
         """Execute at most the requested number of browser case claims."""
         self._require_writable()
         limit = _limit(limit)
+        shard = _validate_shard(shard)
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 86_400:
             raise ValueError("Lease duration must be an integer from 1 to 86400 seconds")
         if type(workers) is not int or not 1 <= workers <= MAX_STUDY_WORKERS:
             raise ValueError(f"Study workers must be an integer from 1 to {MAX_STUDY_WORKERS}")
         with self._transaction(write=True):
             study = self._load()
+            selected = _selected_members(study, shard)
             if not study.has_dependencies:
                 if workers == 1:
-                    return self._run_linear(study, limit, lease_seconds)
+                    return self._run_linear(study, limit, lease_seconds, selected)
                 captured = {member.id: self._capture_member(member) for member in study.runs}
-                return self._run_concurrent(study, captured, {}, limit, lease_seconds, workers)
-        return self._run_graph(study, limit, lease_seconds, workers)
+                return self._run_concurrent(
+                    study, captured, {}, limit, lease_seconds, workers, selected
+                )
+        return self._run_graph(study, limit, lease_seconds, workers, selected)
 
     def _run_member(self, member, path, snapshot, version, remaining, lease_seconds, stop=None):
         if stop is not None and stop.is_set():
@@ -699,7 +735,7 @@ class BrowserStudyStore(_LeasedStore):
                     version = _member_snapshot(store, member).browser_version
         return result, version
 
-    def _run_linear(self, study, limit, lease_seconds):
+    def _run_linear(self, study, limit, lease_seconds, selected):
         counts = dict.fromkeys(_WORK_COUNTS, 0)
         prepared = []
         for member in study.runs:
@@ -709,6 +745,8 @@ class BrowserStudyStore(_LeasedStore):
                     prepared.append((member, path, _member_snapshot(store, member)))
         version = _shared_browser(snapshot.browser_version for _, _, snapshot in prepared)
         for member, path, previous in prepared:
+            if member.id not in selected:
+                continue
             remaining = None if limit is None else limit - counts["claimed"]
             if remaining == 0:
                 break
@@ -733,7 +771,7 @@ class BrowserStudyStore(_LeasedStore):
                 )
             gates.update(fresh)
 
-    def _run_graph(self, study, limit, lease_seconds, workers):
+    def _run_graph(self, study, limit, lease_seconds, workers, selected):
         counts = dict.fromkeys(_WORK_COUNTS, 0)
         study_id = study.id
         if limit == 0:
@@ -747,7 +785,9 @@ class BrowserStudyStore(_LeasedStore):
                 gates = self._dependency_gates(study)
                 captured = {member.id: self._capture_member(member) for member in study.runs}
             if workers > 1:
-                return self._run_concurrent(study, captured, gates, limit, lease_seconds, workers)
+                return self._run_concurrent(
+                    study, captured, gates, limit, lease_seconds, workers, selected
+                )
             self._graph_status(study, captured, gates)
             version = _shared_browser(
                 snapshot.browser_version
@@ -760,7 +800,7 @@ class BrowserStudyStore(_LeasedStore):
                 facts = _MemberResult.for_trace(member, snapshot is not None, trace)
                 schedule, gate = _readiness(study_id, member, facts, settled, gates.get(member.id))
                 remaining = None if limit is None else limit - counts["claimed"]
-                if schedule["state"] == "ready" and remaining != 0:
+                if member.id in selected and schedule["state"] == "ready" and remaining != 0:
                     self._save_gates(gates, [(member.id, gate)])
                     result, version = self._run_member(
                         member,
@@ -784,7 +824,7 @@ class BrowserStudyStore(_LeasedStore):
                 settled[member.key] = member, facts, schedule
         return {"study_id": study_id, **counts}
 
-    def _run_concurrent(self, study, captured, gates, limit, lease_seconds, workers):
+    def _run_concurrent(self, study, captured, gates, limit, lease_seconds, workers, selected):
         study_id = study.id
         counts = dict.fromkeys(_WORK_COUNTS, 0)
         members = {member.id: member for member in study.execution_order()}
@@ -829,7 +869,8 @@ class BrowserStudyStore(_LeasedStore):
                         ready = [
                             member_id
                             for member_id, (schedule, _) in schedules.items()
-                            if schedule["state"] == "ready"
+                            if member_id in selected
+                            and schedule["state"] == "ready"
                             and member_id not in running
                             and member_id not in stalled
                         ][:capacity]

@@ -106,6 +106,43 @@ def _execution_order(members):
     return tuple(ordered)
 
 
+def _partition_members(members, count):
+    """Assign complete dependency components, balancing planned case counts."""
+    if count == 1:
+        return (members,)
+    neighbors = {member.key: set() for member in members}
+    for member in members:
+        for dependency in member.depends_on:
+            neighbors[member.key].add(dependency.key)
+            neighbors[dependency.key].add(member.key)
+    ordered = {member.key: index for index, member in enumerate(members)}
+    unseen = set(neighbors)
+    components = []
+    for key in ordered:
+        if key not in unseen:
+            continue
+        pending = [key]
+        unseen.remove(key)
+        indices = []
+        while pending:
+            current = pending.pop()
+            indices.append(ordered[current])
+            adjacent = neighbors[current] & unseen
+            unseen.difference_update(adjacent)
+            pending.extend(adjacent)
+        indices.sort()
+        weight = sum(len(members[index].plan.tasks) for index in indices)
+        components.append((-weight, indices))
+    loads, partitions = [], [[] for _ in range(count)]
+    for index in range(count):
+        heappush(loads, (0, index))
+    for weight, indices in sorted(components):
+        load, partition = heappop(loads)
+        partitions[partition].extend(indices)
+        heappush(loads, (load - weight, partition))
+    return tuple(tuple(members[index] for index in sorted(partition)) for partition in partitions)
+
+
 @dataclass(frozen=True)
 class _MemberResult:
     prepared: bool

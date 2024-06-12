@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "viewport": {"width": 320, "height": 240},
+  "targets": [
+    {"test_id": "entry", "role": "textbox"},
+    {"test_id": "toggle", "role": "checkbox"},
+    {"test_id": "clip", "role": "button"},
+    {"test_id": "outside", "role": "button"},
+    {"test_id": "hidden"},
+    {"test_id": "duplicate"},
+    {"test_id": "wrong-role", "role": "button"},
+    {"test_id": "missing"}
+  ]
+}

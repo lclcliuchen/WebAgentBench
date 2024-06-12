@@ -2,6 +2,7 @@
 
 import re
 
+from ._miniwob_canvas import _polygon_sides
 from .browser import _remaining, _TaskError
 
 
@@ -84,6 +85,33 @@ def _widget_context(controls, mode, deadline):
     raise ValueError(f"Unknown MiniWoB widget observation {mode!r}")
 
 
+def _read_tiles(page, controls, deadline):
+    tiles = []
+    for tile in controls.all():
+        if tile.and_(page.locator("text")).count():
+            box = tile.bounding_box(timeout=_remaining(deadline))
+            if box is None:
+                raise _TaskError("changed_controls")
+            x, y = box["x"], box["y"]
+            value = tile.text_content(timeout=_remaining(deadline))
+        else:
+            x = float(tile.get_attribute("x", timeout=_remaining(deadline))) + 5
+            y = float(tile.get_attribute("y", timeout=_remaining(deadline))) + 50
+            value = None
+        tiles.append((f"Tile {round(x)} {round(y)}", tile, value))
+    return sorted(tiles, key=lambda tile: tile[0])
+
+
+def _menu_icon(control, deadline):
+    icons = control.locator(".ui-icon").all()
+    for icon in icons:
+        classes = icon.get_attribute("class", timeout=_remaining(deadline)).split()
+        for kind in classes:
+            if kind.startswith("ui-icon-") and not kind.startswith("ui-icon-caret"):
+                return kind
+    return ""
+
+
 def _read_context(page, spec, deadline):
     controls = page.locator(spec.context)
     if spec.context_mode == "value":
@@ -92,6 +120,58 @@ def _read_context(page, spec, deadline):
         return _shape_context(page, controls, deadline)
     if spec.context_mode == "expanded":
         return [controls.get_attribute("aria-expanded", timeout=_remaining(deadline))]
+    if spec.context_mode == "selection":
+        selection = page.locator("#area").evaluate(
+            """area => {
+                const selected = area.ownerDocument.getSelection();
+                return selected && area.contains(selected.anchorNode) &&
+                       area.contains(selected.focusNode) ? selected.toString() : '';
+            }""",
+            timeout=_remaining(deadline),
+        )
+        return [*[text.strip() for text in controls.all_inner_texts()], selection.strip()]
+    if spec.context_mode == "blocks":
+        blocks = [
+            container.locator(".addition-block:visible").count() for container in controls.all()
+        ]
+        return [str(count) for count in blocks]
+    if spec.context_mode == "tiles":
+        return [
+            f"{label}:{value}"
+            for label, _, value in _read_tiles(page, controls, deadline)
+            if value is not None
+        ]
+    if spec.context_mode == "menu-icons":
+        goal = _menu_icon(page.locator("#query"), deadline)
+        observed = []
+        for control in controls.all():
+            icon = _menu_icon(control, deadline)
+            if icon:
+                label = control.inner_text(timeout=_remaining(deadline)).strip()
+                observed.append(f"{label}:{icon}")
+        return [goal, *observed]
+    if spec.context_mode == "polygon":
+        rows = controls.evaluate(
+            """canvas => {
+                const {width, height} = canvas;
+                if (width !== 150 || height !== 100) return [];
+                const pixels = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+                const rows = [];
+                for (let y = 0; y < height; y++) {
+                    let left = width, right = -1;
+                    for (let x = 0; x < width; x++) {
+                        if (pixels[(y * width + x) * 4 + 3] >= 128) {
+                            left = Math.min(left, x);
+                            right = x;
+                        }
+                    }
+                    if (right >= 0) rows.push([y, left, right]);
+                }
+                return rows;
+            }""",
+            timeout=_remaining(deadline),
+        )
+        return [str(_polygon_sides(rows))]
     if spec.context_mode == "text":
         return [text.strip() for text in controls.all_inner_texts()]
     return _widget_context(controls, spec.context_mode, deadline)
@@ -119,6 +199,8 @@ def _read_labels(page, spec, deadline):
         return [f"Shape {index}" for index in range(1, controls.count() + 1)]
     if spec.label_mode == "shades":
         return [f"Shade {index}" for index in range(1, controls.count() + 1)]
+    if spec.label_mode == "tiles":
+        return [label for label, _, _ in _read_tiles(page, controls, deadline)]
     if spec.label_mode == "calendar":
         return [
             (
@@ -128,6 +210,18 @@ def _read_labels(page, spec, deadline):
             )
             for control in controls.all()
         ]
+    if spec.label_mode == "calendar-pages":
+        result = []
+        for control in controls.all():
+            if control.and_(page.locator("#datepicker")).count():
+                result.append("Date picker")
+            elif control.and_(page.locator(".ui-datepicker-prev")).count():
+                result.append("Previous month")
+            elif control.and_(page.locator(".ui-datepicker-next")).count():
+                result.append("Next month")
+            else:
+                result.append(f"Day {control.inner_text(timeout=_remaining(deadline)).strip()}")
+        return result
     if spec.label_mode == "tree":
         labels = []
         for control in controls.all():

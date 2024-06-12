@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "name": "official-miniwob-exploration-and-selection",
+  "cases": [
+    {"id": "addition", "task": "visual-addition", "seed": 42, "max_actions": 2, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "ascending", "task": "ascending-numbers", "seed": 42, "max_actions": 5, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "autocomplete", "task": "use-autocomplete", "seed": 42, "max_actions": 3, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "calendar-budget", "task": "choose-date-nodelay", "seed": 73, "max_actions": 3, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "calendar-short", "task": "choose-date-medium", "seed": 73, "max_actions": 4, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "calendar-year", "task": "choose-date-nodelay", "seed": 73, "max_actions": 13, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "count-sides", "task": "count-sides", "seed": 4, "max_actions": 1, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {
+      "id": "count-wrong",
+      "task": "count-sides",
+      "seed": 42,
+      "max_actions": 1,
+      "timeout_ms": 5500,
+      "policy": {"type": "script", "actions": [{"type": "click", "label": "4"}]}
+    },
+    {"id": "disclosure", "task": "click-collapsible", "seed": 42, "max_actions": 2, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "disclosure-links", "task": "click-collapsible-2", "seed": 42, "max_actions": 4, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "form-fields", "task": "form-sequence-2", "seed": 73, "max_actions": 3, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "form-slider", "task": "form-sequence", "seed": 42, "max_actions": 3, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {
+      "id": "form-wrong",
+      "task": "form-sequence-2",
+      "seed": 73,
+      "max_actions": 3,
+      "timeout_ms": 5500,
+      "policy": {
+        "type": "script",
+        "actions": [
+          {"type": "check", "label": "Radio 2nd"},
+          {"type": "fill-field", "label": "Text 1st", "text": "34"},
+          {"type": "submit"}
+        ]
+      }
+    },
+    {"id": "highlight", "task": "highlight-text", "seed": 42, "max_actions": 2, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "highlight-third", "task": "highlight-text-2", "seed": 1, "max_actions": 2, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {
+      "id": "highlight-wrong",
+      "task": "highlight-text-2",
+      "seed": 42,
+      "max_actions": 2,
+      "timeout_ms": 5500,
+      "policy": {"type": "script", "actions": [{"type": "highlight", "label": "2nd"}, {"type": "submit"}]}
+    },
+    {"id": "menu-budget", "task": "click-menu", "seed": 42, "max_actions": 1, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "menu-icon", "task": "click-menu-2", "seed": 73, "max_actions": 3, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "menu-path", "task": "click-menu", "seed": 42, "max_actions": 3, "timeout_ms": 5500, "policy": {"type": "reference"}},
+    {"id": "tab-links", "task": "click-tab-2-easy", "seed": 73, "max_actions": 1, "timeout_ms": 5500, "policy": {"type": "reference"}}
+  ]
+}

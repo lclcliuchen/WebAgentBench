@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "name": "local-browser-visual-evidence",
+  "cases": [
+    {"id": "put-toggle", "group": "form", "expected": 1}
+  ]
+}

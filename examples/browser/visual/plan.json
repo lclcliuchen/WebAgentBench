@@ -1,0 +1,82 @@
+{
+  "schema_version": 2,
+  "dataset_id": "4573826e2bf3d884734841ac87e705626f883b23aba5be7787b86bdee6c1f1bb",
+  "fixtures": [
+    {
+      "path": "fixture.css",
+      "sha256": "0a9ab6429cfc65968914ca730fe144117929cb157793ad7c2dde5f7b09790418"
+    },
+    {
+      "path": "fixture.html",
+      "sha256": "76eab8334ee5c250f4d88f572559387b1b38e27fc4de5c77404baf06bee6dfca"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "put-toggle",
+      "page": "fixture.html",
+      "max_steps": 2,
+      "observations": [
+        {
+          "name": "parcel",
+          "type": "value",
+          "target": "entry"
+        },
+        {
+          "name": "confirmed",
+          "type": "checked",
+          "target": "toggle"
+        }
+      ],
+      "result": "confirmed",
+      "success": [
+        {
+          "observation": "confirmed",
+          "op": "eq",
+          "value": 1
+        },
+        {
+          "observation": "parcel",
+          "op": "eq",
+          "value": "Field parcel"
+        }
+      ],
+      "policy": {
+        "initial_state": "put",
+        "states": [
+          {
+            "name": "put",
+            "rules": [
+              {
+                "when": [],
+                "action": {
+                  "type": "fill",
+                  "target": "entry",
+                  "value": "Field parcel"
+                },
+                "next_state": "toggle"
+              }
+            ]
+          },
+          {
+            "name": "toggle",
+            "rules": [
+              {
+                "when": [],
+                "action": {
+                  "type": "check",
+                  "target": "toggle"
+                },
+                "next_state": "done"
+              }
+            ]
+          },
+          {
+            "name": "done",
+            "rules": []
+          }
+        ]
+      }
+    }
+  ]
+}

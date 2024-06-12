@@ -11,6 +11,7 @@ from operator import add, mul, sub
 from pathlib import Path, PurePosixPath
 from time import monotonic
 
+from ._miniwob_exploration import EXPLORATION_REFERENCES
 from ._miniwob_gestures import _perform_gesture, _pointer_drag
 from ._miniwob_tasks import (
     BROWSERGYM_VERSION,
@@ -22,7 +23,7 @@ from ._miniwob_tasks import (
     WIDGET_ASSETS,
     WIDGET_HACKS,
 )
-from ._miniwob_views import _read_context, _read_labels
+from ._miniwob_views import _read_context, _read_labels, _read_tiles
 from ._miniwob_widgets import WIDGET_REFERENCES
 from .browser import (
     _RESOURCES,
@@ -55,7 +56,7 @@ _HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
-_TARGET_ACTIONS = ("click", "check", "uncheck", "select", "focus")
+_TARGET_ACTIONS = ("click", "check", "uncheck", "select", "focus", "hover", "highlight")
 _LABELED_ACTIONS = (*_TARGET_ACTIONS, "adjust", "fill-field")
 _GESTURE_ACTIONS = ("mark", "drag", "resize", "scroll-edge")
 _DIRECTIONS = {
@@ -196,10 +197,19 @@ class MiniWoBAction:
 
 def _case_action(data, task):
     action = MiniWoBAction.from_dict(data)
-    if action.kind not in TASKS[task].actions:
+    spec = TASKS[task]
+    if action.kind not in spec.actions:
         raise ValueError(f"MiniWoB policy contains an action unsupported by {task!r}")
-    if action.kind == "drag" and action.value not in TASKS[task].directions:
+    if action.kind == "drag" and action.value not in spec.directions:
         raise ValueError(f"MiniWoB drag direction unavailable to {task!r}")
+    if (
+        action.kind in ("check", "uncheck")
+        and spec.check_labels
+        and action.value not in spec.check_labels
+    ):
+        raise ValueError(f"MiniWoB check applies to a different control in {task!r}")
+    if action.kind == "fill-field" and spec.field_labels and action.value not in spec.field_labels:
+        raise ValueError(f"MiniWoB fill applies to a different control in {task!r}")
     return action
 
 
@@ -221,6 +231,8 @@ class _Predicate:
             _fields(data, {"type", "label", "state"}, "MiniWoB check condition")
             if type(data["state"]) is not bool:
                 raise ValueError("MiniWoB check condition needs a boolean state")
+            if spec.check_labels and data["label"] not in spec.check_labels:
+                raise ValueError("MiniWoB condition needs a checkable control")
             return cls(kind, _text(data["label"], "MiniWoB check condition label"), data["state"])
         if kind == "label" and spec.labels:
             _fields(data, {"type", "label"}, "MiniWoB label condition")
@@ -435,9 +447,10 @@ class _Frame:
             "MiniWoB frame",
         )
         labels, checked, value = data["labels"], data["checked"], data["value"]
+        label_limit = 34 if spec.label_mode == "calendar-pages" else _MAX_CONTROLS
         if (
             not isinstance(labels, list)
-            or len(labels) > _MAX_CONTROLS
+            or len(labels) > label_limit
             or (bool(spec.labels) != bool(labels) and not spec.label_can_disappear)
         ):
             raise ValueError("Invalid MiniWoB control labels")
@@ -457,6 +470,11 @@ class _Frame:
             len(labels) if spec.checks or spec.multi_select or spec.selected_buttons else 0
         ):
             raise ValueError("MiniWoB check states do not match the controls")
+        if spec.check_labels and any(
+            state and label not in spec.check_labels
+            for label, state in zip(labels, checked, strict=True)
+        ):
+            raise ValueError("MiniWoB observation checked a control outside its selection group")
         if spec.field:
             value = _text(value, "MiniWoB field value", empty=True)
         elif value is not None:
@@ -482,6 +500,41 @@ class _Frame:
                 raise ValueError("Invalid MiniWoB SVG shape observation")
             if spec.context_mode == "expanded" and context[0] not in ("false", "true"):
                 raise ValueError("Invalid MiniWoB disclosure state")
+            if spec.context_mode == "tiles" and context:
+                entries = [entry.partition(":") for entry in context]
+                if (
+                    len(entries) != 5
+                    or tuple(label for label, _, _ in entries) != labels
+                    or {value for _, _, value in entries} != set("12345")
+                ):
+                    raise ValueError("Invalid MiniWoB numbered tile observation")
+            if spec.context_mode == "tiles" and (
+                len(set(labels)) != len(labels)
+                or any(
+                    re.fullmatch(r"Tile [0-9]{1,3} [0-9]{1,3}", label) is None for label in labels
+                )
+            ):
+                raise ValueError("Invalid MiniWoB tile position")
+            if spec.context_mode == "polygon" and context[0] not in ("3", "4", "5", "6", "7"):
+                raise ValueError("Invalid MiniWoB polygon side count")
+            if spec.context_mode == "blocks" and any(
+                re.fullmatch(r"[1-9]|10", item) is None for item in context
+            ):
+                raise ValueError("Invalid MiniWoB count of visible blocks")
+            if spec.context_mode == "menu-icons":
+                if context[0] and re.fullmatch(r"ui-icon-[a-z0-9-]+", context[0]) is None:
+                    raise ValueError("Invalid MiniWoB prompt icon")
+                icons = [entry.partition(":") for entry in context[1:]]
+                if any(
+                    not symbol or label not in labels or not icon.startswith("ui-icon-")
+                    for label, symbol, icon in icons
+                ):
+                    raise ValueError("Invalid MiniWoB icon menu observation")
+            if spec.label_mode == "calendar-pages":
+                if not labels or labels[0] != "Date picker" or bool(context) != (len(labels) > 1):
+                    raise ValueError("MiniWoB calendar controls disagree with the visible month")
+                if context:
+                    datetime.strptime(" ".join(context[0].split()), "%B %Y")
             numeric_counts = {"points": 2, "bounds": 4, "translation": 2, "scroll": 2}
             if spec.context_mode in numeric_counts:
                 for item in context:
@@ -508,6 +561,11 @@ class _Frame:
             if not isinstance(fields, list) or len(fields) != len(labels):
                 raise ValueError("MiniWoB field values do not match the labeled controls")
             fields = tuple(_text(text, "MiniWoB field value", empty=True) for text in fields)
+            if spec.field_labels and any(
+                value and label not in spec.field_labels
+                for label, value in zip(labels, fields, strict=True)
+            ):
+                raise ValueError("MiniWoB observation populated a control outside its input group")
         return cls(labels, tuple(checked), value, float(reward), float(raw), done, context, fields)
 
     def to_dict(self):
@@ -565,7 +623,7 @@ def _reference_actions(task, goal, frame):
 
 
 def _navigation_action(task, goal, frame, steps):
-    tabs = task in ("click-tab-2", "click-tab-2-hard")
+    tabs = task in ("click-tab-2", "click-tab-2-easy", "click-tab-2-hard")
     pattern = (
         r'Switch between the tabs to find and click on the link "(.+)"\.'
         if tabs
@@ -697,7 +755,7 @@ def _observed_task_action(task, goal, frame):
             if not frame.checked[position]:
                 return MiniWoBAction("click", frame.labels[position])
         return MiniWoBAction("submit")
-    if task == "click-collapsible-nodelay":
+    if task in ("click-collapsible", "click-collapsible-nodelay"):
         return (
             MiniWoBAction("submit")
             if frame.context[0] == "true"
@@ -828,6 +886,15 @@ def _route_fixtures(context, fixtures):
     context.route("**/*", serve)
 
 
+def _project_values(labels, subset, observed, default):
+    if not subset:
+        return observed
+    if len(subset) != len(observed):
+        raise _TaskError("changed_controls")
+    values = dict(zip(subset, observed, strict=True))
+    return [values.get(label, default) for label in labels]
+
+
 def _frame(page, instance, spec, deadline):
     if page.url != instance.url:
         raise _TaskError("outside_fixture")
@@ -847,6 +914,7 @@ def _frame(page, instance, spec, deadline):
     if spec.multi_select or spec.selected_buttons:
         selected = page.locator("option:checked" if spec.multi_select else ".selected")
         checked = [option.and_(selected).count() == 1 for option in page.locator(spec.labels).all()]
+    checked = _project_values(labels, spec.check_labels, checked, False)
     value = (
         page.locator(spec.field).input_value(timeout=_remaining(deadline)) if spec.field else None
     )
@@ -861,10 +929,11 @@ def _frame(page, instance, spec, deadline):
     if spec.context:
         data["context"] = _read_context(page, spec, deadline)
     if spec.fields:
-        data["fields"] = [
+        values = [
             field.input_value(timeout=_remaining(deadline))
             for field in page.locator(spec.fields).all()
         ]
+        data["fields"] = _project_values(labels, spec.field_labels, values, "")
     return _Frame.from_dict(data, spec)
 
 
@@ -878,9 +947,9 @@ def _action_positions(frame, action):
         position = _label_index(frame, action)
         if position is None:
             return None
-        if (
-            action.kind == "adjust"
-            and abs(action.number - int(frame.context[position])) > _MAX_SLIDER_MOVEMENT
+        if action.kind == "adjust" and (
+            position >= len(frame.context)
+            or abs(action.number - int(frame.context[position])) > _MAX_SLIDER_MOVEMENT
         ):
             return None
         return (position,)
@@ -929,6 +998,15 @@ def _reorder(page, controls, positions, deadline):
     _pointer_drag(page, (start_x, start_y), (start_x, finish_y))
 
 
+def _wait_for_accordion(page, deadline):
+    area = page.locator("#area")
+    while area.evaluate(
+        "area => window.jQuery(area).find(':animated').length !== 0",
+        timeout=_remaining(deadline),
+    ):
+        page.wait_for_timeout(min(12, _remaining(deadline)))
+
+
 def _act(page, instance, spec, action, frame, deadline, timeout_error):
     if page.url != instance.url:
         raise _TaskError("outside_fixture")
@@ -944,10 +1022,12 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
                 pass
     elif action.kind == "submit":
         page.locator(spec.submit).click(timeout=timeout)
-        if spec.label_mode == "calendar":
+        if spec.label_mode in ("calendar", "calendar-pages"):
             page.locator("#ui-datepicker-div").wait_for(
                 state="hidden", timeout=_remaining(deadline)
             )
+        if spec.wait_accordion:
+            _wait_for_accordion(page, deadline)
     elif action.kind in _GESTURE_ACTIONS:
         _perform_gesture(page, spec, action, deadline)
     else:
@@ -956,8 +1036,10 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
         positions = _action_positions(frame, action)
         if positions is None:
             raise _TaskError("invalid_target")
-        controls = page.locator(spec.checks if action.kind in ("check", "uncheck") else spec.labels)
-        if controls.count() != len(frame.labels):
+        checks = action.kind in ("check", "uncheck")
+        control_labels = spec.check_labels if checks and spec.check_labels else frame.labels
+        controls = page.locator(spec.checks if checks else spec.labels)
+        if controls.count() != len(control_labels):
             raise _TaskError("changed_controls")
         if action.kind == "select-many":
             page.locator(spec.multi_select).select_option(index=list(positions), timeout=timeout)
@@ -966,14 +1048,30 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
             _reorder(page, controls, positions, deadline)
             return
         position = positions[0]
-        target = controls.nth(position)
+        target = (
+            _read_tiles(page, controls, deadline)[position][1]
+            if spec.label_mode == "tiles"
+            else controls.nth(
+                control_labels.index(action.value) if checks and spec.check_labels else position
+            )
+        )
         if action.kind == "focus":
             target.focus(timeout=_remaining(deadline))
+        elif action.kind == "hover":
+            target.hover(timeout=_remaining(deadline))
+            submenu = target.locator("xpath=following-sibling::ul[1]")
+            if submenu.count():
+                submenu.wait_for(state="visible", timeout=_remaining(deadline))
+        elif action.kind == "highlight":
+            target.select_text(timeout=_remaining(deadline))
         elif action.kind == "fill-field":
             inputs = page.locator(spec.fields)
-            if inputs.count() != len(frame.labels):
+            field_labels = spec.field_labels or frame.labels
+            if inputs.count() != len(field_labels):
                 raise _TaskError("changed_controls")
-            inputs.nth(position).fill(action.field_text, timeout=_remaining(deadline))
+            inputs.nth(field_labels.index(action.value)).fill(
+                action.field_text, timeout=_remaining(deadline)
+            )
         elif action.kind == "adjust":
             distance = action.number - int(frame.context[position])
             key = "ArrowRight" if distance > 0 else "ArrowLeft"
@@ -981,14 +1079,17 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
                 target.press(key, timeout=_remaining(deadline))
         elif action.kind == "click":
             _click_visible(target, deadline, timeout_error)
-            if spec.label_mode == "calendar" and action.value == "Date picker":
+            calendar = spec.label_mode in ("calendar", "calendar-pages")
+            if calendar and action.value == "Date picker":
                 page.locator(spec.labels).nth(1).wait_for(
                     state="visible", timeout=_remaining(deadline)
                 )
-            elif spec.label_mode == "calendar":
+            elif calendar and action.value.startswith("Day "):
                 page.locator("#ui-datepicker-div").wait_for(
                     state="hidden", timeout=_remaining(deadline)
                 )
+            if spec.wait_accordion and action.value.startswith("Section #"):
+                _wait_for_accordion(page, deadline)
         elif action.kind == "select":
             page.locator(spec.field).select_option(index=position, timeout=_remaining(deadline))
         else:
@@ -996,11 +1097,14 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
             operation(timeout=_remaining(deadline))
 
 
-def _choose_action(case, goal, frame, steps):
+def _choose_action(case, goal, frame, steps, initial=None):
     if case.rules is not None:
         return next((rule.action for rule in case.rules if rule.matches(frame, len(steps))), None)
     if case.actions is not None:
         return case.actions[len(steps)] if len(steps) < len(case.actions) else None
+    if case.task in EXPLORATION_REFERENCES:
+        action = EXPLORATION_REFERENCES[case.task](case.task, goal, frame, initial or frame)
+        return _case_action(action, case.task) if action is not None else None
     if case.task in WIDGET_REFERENCES:
         action = WIDGET_REFERENCES[case.task](case.task, goal, frame, steps)
         return _case_action(action, case.task) if action is not None else None
@@ -1034,6 +1138,7 @@ def _choose_action(case, goal, frame, steps):
     if case.task in ("click-shape", "count-shape", "identify-shape"):
         return _shape_action(case.task, goal, frame)
     if case.task in (
+        "click-collapsible",
         "click-collapsible-nodelay",
         "click-tab",
         "grid-coordinate",
@@ -1068,7 +1173,10 @@ def _episode_summary(case, goal, initial, steps, reason):
 def _execute_case(page, case, task_class, browser_error, timeout_error):
     spec = TASKS[case.task]
     instance = task_class(
-        seed=case.seed, base_url=f"{_ORIGIN}/miniwob/", episode_max_time=case.timeout_ms
+        seed=case.seed,
+        base_url=f"{_ORIGIN}/miniwob/",
+        episode_max_time=case.timeout_ms,
+        remove_human_display=not spec.keep_prompt,
     )
     initial = goal = None
     steps = []
@@ -1078,12 +1186,12 @@ def _execute_case(page, case, task_class, browser_error, timeout_error):
         page.set_default_navigation_timeout(_remaining(deadline))
         goal_text, _ = instance.setup(page)
         goal = _text(goal_text, "MiniWoB goal")
-        frame = _frame(page, instance, spec, deadline)
+        frame = starting = _frame(page, instance, spec, deadline)
         initial = frame.to_dict()
         for _ in range(case.max_actions):
             if frame.terminated:
                 break
-            action = _choose_action(case, goal, frame, steps)
+            action = _choose_action(case, goal, frame, steps, starting)
             if action is None:
                 break
             _act(page, instance, spec, action, frame, deadline, timeout_error)
@@ -1208,11 +1316,21 @@ def run_miniwob(suite: MiniWoBSuite, assets: Path):
 
 
 def _reveals_controls(task, spec, frame, action, observed):
-    if task == "use-autocomplete-nodelay" and action.kind in ("fill", "click"):
+    if task in ("use-autocomplete", "use-autocomplete-nodelay") and action.kind in (
+        "fill",
+        "click",
+    ):
+        return True
+    if task in ("click-menu", "click-menu-2") and action.kind in ("hover", "click"):
         return True
     if action.kind != "click":
         return False
-    if task == "choose-date-easy":
+    if task in (
+        "choose-date-easy",
+        "choose-date-medium",
+        "choose-date-nodelay",
+        "ascending-numbers",
+    ):
         return True
     if task == "navigate-tree":
         if action.value.startswith("Open "):
@@ -1270,6 +1388,39 @@ def _verify_widget_transition(task, spec, frame, action, observed):
         return True
     if task == "guess-number" and action.kind == "submit":
         return True
+    if task == "ascending-numbers" and action.kind == "click":
+        if observed.terminated:
+            expected = frame.labels
+        else:
+            if observed.context:
+                raise ValueError("MiniWoB still exposes numbers after hiding the tiles")
+            expected = tuple(label for label in frame.labels if label != action.value)
+        if observed.labels != expected:
+            raise ValueError("MiniWoB trace does not account for the selected tile")
+        return not observed.terminated
+    if mode == "selection":
+        if observed.context[:-1] != frame.context[:-1]:
+            raise ValueError("MiniWoB trace altered paragraph text during selection")
+        if action.kind == "highlight":
+            selected = "".join(observed.context[-1].split())
+            expected = "".join(frame.context[frame.labels.index(action.value)].split())
+            if selected != expected:
+                raise ValueError("MiniWoB trace does not record the requested text selection")
+        elif observed.context[-1] not in (frame.context[-1], ""):
+            raise ValueError("MiniWoB trace unexpectedly changed selected text")
+        return True
+    if mode == "menu-icons":
+        if observed.context[0] != frame.context[0]:
+            raise ValueError("MiniWoB menu changed its prompt icon")
+        return action.kind in ("click", "hover")
+    if spec.label_mode == "calendar-pages" and action.kind == "click":
+        if action.value in ("Previous month", "Next month"):
+            previous = datetime.strptime(" ".join(frame.context[0].split()), "%B %Y")
+            current = datetime.strptime(" ".join(observed.context[0].split()), "%B %Y")
+            change = (current.year - previous.year) * 12 + current.month - previous.month
+            if change != (-1 if action.value == "Previous month" else 1):
+                raise ValueError("MiniWoB trace calendar did not move by the requested month")
+        return True
     return False
 
 
@@ -1307,15 +1458,23 @@ def _verify_transition(task, spec, frame, action, observed, positions):
     if action.kind in ("fill", "select") and observed.value != action.value:
         raise ValueError("MiniWoB trace did not record the requested field value")
     if (
-        task == "use-autocomplete-nodelay"
+        task in ("use-autocomplete", "use-autocomplete-nodelay")
         and action.kind == "click"
         and observed.value != action.value
     ):
         raise ValueError("MiniWoB trace did not record the selected autocomplete option")
-    if task == "choose-date-easy" and action.kind == "click" and action.value.startswith("Day "):
-        day = datetime.strptime(observed.value, "%m/%d/%Y").day
-        if day != int(action.value.removeprefix("Day ")):
+    if (
+        spec.label_mode in ("calendar", "calendar-pages")
+        and action.kind == "click"
+        and action.value.startswith("Day ")
+    ):
+        selected = datetime.strptime(observed.value, "%m/%d/%Y")
+        if selected.day != int(action.value.removeprefix("Day ")):
             raise ValueError("MiniWoB trace did not record the selected date")
+        if spec.label_mode == "calendar-pages":
+            displayed = datetime.strptime(" ".join(frame.context[0].split()), "%B %Y")
+            if (selected.year, selected.month) != (displayed.year, displayed.month):
+                raise ValueError("MiniWoB trace selected a date outside the observed calendar page")
     if action.kind == "fill-field":
         expected = list(frame.fields)
         expected[positions[0]] = action.field_text
@@ -1376,7 +1535,7 @@ def _verify_episode(case, episode):
     if goal is not None:
         _text(goal, "MiniWoB goal")
     spec = TASKS[case.task]
-    frame = _Frame.from_dict(initial, spec) if initial is not None else None
+    frame = starting = _Frame.from_dict(initial, spec) if initial is not None else None
     if frame is not None and goal is None:
         raise ValueError("MiniWoB initial observation lacks its task goal")
     for index, step in enumerate(steps):
@@ -1385,7 +1544,7 @@ def _verify_episode(case, episode):
         if (
             frame is None
             or frame.terminated
-            or action != _choose_action(case, goal, frame, steps[:index])
+            or action != _choose_action(case, goal, frame, steps[:index], starting)
         ):
             raise ValueError("MiniWoB trace action differs from the policy")
         positions = _action_positions(frame, action)
@@ -1400,9 +1559,9 @@ def _verify_episode(case, episode):
     elif reason == "step_limit":
         valid = frame is not None and not frame.terminated and len(steps) == case.max_actions
     elif reason == "actions_exhausted":
-        valid = can_act and _choose_action(case, goal, frame, steps) is None
+        valid = can_act and _choose_action(case, goal, frame, steps, starting) is None
     elif reason == "invalid_target":
-        next_action = _choose_action(case, goal, frame, steps) if can_act else None
+        next_action = _choose_action(case, goal, frame, steps, starting) if can_act else None
         valid = next_action is not None and _action_positions(frame, next_action) is None
     else:
         valid = (frame is None or not frame.terminated) and len(steps) < case.max_actions
