@@ -2,9 +2,12 @@ import copy
 import os
 import unittest
 from pathlib import Path
+from time import monotonic
+from unittest.mock import Mock
 
 from agentlab import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
 from agentlab._miniwob_canvas import _polygon_sides
+from agentlab._miniwob_views import _read_labels
 from agentlab.miniwob import (
     _FIXED_DEPENDENCIES,
     TASKS,
@@ -29,6 +32,21 @@ def _digest(trace):
 
 
 class ExplorationStateTests(unittest.TestCase):
+    def test_calendar_reads_a_full_month_in_one_dom_snapshot(self):
+        days = [f"Day {i}" for i in range(1, 32)]
+        for task, labels in (
+            ("choose-date-easy", ["Date picker", *days]),
+            ("choose-date-nodelay", ["Date picker", "Previous month", "Next month", *days]),
+        ):
+            controls = Mock(spec_set=["evaluate_all"])
+            controls.evaluate_all.return_value = labels
+            page = Mock(spec_set=["locator"])
+            page.locator.return_value = controls
+            with self.subTest(task=task):
+                self.assertEqual(_read_labels(page, TASKS[task], monotonic() + 1), labels)
+                controls.evaluate_all.assert_called_once()
+                page.locator.assert_called_once_with(TASKS[task].labels)
+
     def test_new_actions_are_typed_and_cannot_cross_compound_control_groups(self):
         for action in (
             {"type": "hover", "label": "Playback"},
@@ -113,15 +131,23 @@ class OfficialExplorationTests(unittest.TestCase):
         suite = MiniWoBSuite.load(EXAMPLE)
         assets = Path(os.environ["AGENTLAB_MINIWOB_ASSETS"])
         trace = run_miniwob(suite, assets)
+        negative = {"count-wrong", "form-wrong", "highlight-wrong"}
+        budgets = {"calendar-budget", "menu-budget"}
+        for record in trace["episodes"]:
+            identifier = record["id"]
+            with self.subTest(case=identifier):
+                if identifier in budgets:
+                    self.assertEqual((record["reason"], record["raw_reward"]), ("step_limit", 0.0))
+                else:
+                    expected = -1.0 if identifier in negative else 1.0
+                    self.assertEqual(
+                        (record["reason"], record["raw_reward"]), ("terminated", expected)
+                    )
         self.assertEqual(trace["metrics"]["episodes"], 20)
         self.assertEqual(trace["metrics"]["successes"], 15)
         self.assertEqual(trace["metrics"]["terminated"], 18)
         by_id = {record["id"]: record for record in trace["episodes"]}
         self.assertEqual(by_id["count-sides"]["initial"]["context"], ["7"])
-        for identifier in ("count-wrong", "form-wrong", "highlight-wrong"):
-            self.assertEqual(by_id[identifier]["raw_reward"], -1.0)
-        for identifier in ("calendar-budget", "menu-budget"):
-            self.assertEqual(by_id[identifier]["reason"], "step_limit")
         self.assertEqual(by_id["addition"]["initial"]["context"], ["10", "1"])
         self.assertEqual(by_id["ascending"]["steps"][0]["after"]["context"], [])
         self.assertEqual(len(by_id["ascending"]["initial"]["context"]), 5)

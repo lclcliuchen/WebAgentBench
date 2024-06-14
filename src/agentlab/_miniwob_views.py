@@ -201,27 +201,16 @@ def _read_labels(page, spec, deadline):
         return [f"Shade {index}" for index in range(1, controls.count() + 1)]
     if spec.label_mode == "tiles":
         return [label for label, _, _ in _read_tiles(page, controls, deadline)]
-    if spec.label_mode == "calendar":
-        return [
-            (
-                "Date picker"
-                if control.and_(page.locator("#datepicker")).count()
-                else f"Day {control.inner_text(timeout=_remaining(deadline)).strip()}"
-            )
-            for control in controls.all()
-        ]
-    if spec.label_mode == "calendar-pages":
-        result = []
-        for control in controls.all():
-            if control.and_(page.locator("#datepicker")).count():
-                result.append("Date picker")
-            elif control.and_(page.locator(".ui-datepicker-prev")).count():
-                result.append("Previous month")
-            elif control.and_(page.locator(".ui-datepicker-next")).count():
-                result.append("Next month")
-            else:
-                result.append(f"Day {control.inner_text(timeout=_remaining(deadline)).strip()}")
-        return result
+    if spec.label_mode in ("calendar", "calendar-pages"):
+        _remaining(deadline)
+        return controls.evaluate_all(
+            """controls => controls.map(control => {
+                if (control.id === 'datepicker') return 'Date picker';
+                if (control.classList.contains('ui-datepicker-prev')) return 'Previous month';
+                if (control.classList.contains('ui-datepicker-next')) return 'Next month';
+                return 'Day ' + control.innerText.trim();
+            })"""
+        )
     if spec.label_mode == "tree":
         labels = []
         for control in controls.all():
