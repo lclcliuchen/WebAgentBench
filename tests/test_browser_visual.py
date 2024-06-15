@@ -8,7 +8,8 @@ import zlib
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
-from zipfile import ZipFile
+from unittest.mock import patch
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from agentlab.benchmark import BenchmarkDataset
 from agentlab.browser import (
@@ -22,6 +23,7 @@ from agentlab.browser_visual import (
     BrowserVisualEvidence,
     BrowserVisualFrame,
     BrowserVisualSpec,
+    VisualTargetGeometry,
     _VisualRuntime,
     capture_browser_visual,
     compare_browser_visual,
@@ -31,6 +33,7 @@ from agentlab.browser_visual import (
 from agentlab.model import fingerprint
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "browser" / "visual"
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 def _chunk(kind, payload):
@@ -45,7 +48,7 @@ def _chunk(kind, payload):
 def _png(width, height, rows, *, color=2, level=6):
     header = struct.pack(">IIBBBBB", width, height, 8, color, 0, 0, 0)
     return (
-        b"\x89PNG\r\n\x1a\n"
+        _PNG_SIGNATURE
         + _chunk(b"IHDR", header)
         + _chunk(b"IDAT", zlib.compress(rows, level))
         + _chunk(b"IEND", b"")
@@ -75,8 +78,8 @@ def _write_variant(root, first, second):
     return BrowserPlan.load(filename)
 
 
-def _synthetic(image=None, *, spec=None, runtime=None, missing=False):
-    dataset, plan = _fixture()
+def _synthetic(image=None, *, spec=None, runtime=None, missing=False, targets=(), inputs=None):
+    dataset, plan = _fixture() if inputs is None else inputs
     task = plan.tasks[0]
     steps, frames = [], []
     state = "put"
@@ -111,7 +114,7 @@ def _synthetic(image=None, *, spec=None, runtime=None, missing=False):
                 fingerprint(outcome.to_dict()),
                 fingerprint(step.to_dict()),
                 sha256(png).hexdigest(),
-                (),
+                targets,
                 png,
             )
         )
@@ -132,6 +135,12 @@ def _mutate_archive(path, destination, mutation):
     with ZipFile(destination, "w") as archive:
         for name, data in sorted(records.items()):
             archive.writestr(name, data)
+
+
+def _change_json(records, path, update):
+    document = json.loads(records[path])
+    update(document)
+    records[path] = json.dumps(document).encode("ascii")
 
 
 class BrowserVisualUnitTests(unittest.TestCase):
@@ -157,6 +166,36 @@ class BrowserVisualUnitTests(unittest.TestCase):
             with self.subTest(image_size=len(image)), self.assertRaises(ValueError):
                 decode_viewport_png(image)
 
+    def test_decoder_verifies_png_chunk_structure_and_compression(self):
+        header = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+        ihdr = _chunk(b"IHDR", header)
+        pixels = zlib.compress(b"\0\1\2\3")
+        image = _chunk(b"IDAT", pixels)
+        end = _chunk(b"IEND", b"")
+        text = _chunk(b"tEXt", b"Note\x00geometry")
+        split = _chunk(b"IDAT", pixels[:3]) + _chunk(b"IDAT", pixels[3:])
+        self.assertEqual(
+            decode_viewport_png(_PNG_SIGNATURE + ihdr + text + split + text + end).rgba,
+            b"\1\2\3\xff",
+        )
+        failures = (
+            (b"not a PNG", "bounded PNG"),
+            (_PNG_SIGNATURE + _chunk(b"bad!", b""), "invalid chunk type"),
+            (_PNG_SIGNATURE + struct.pack(">I4sI", 100, b"IHDR", 0), "truncated"),
+            (_PNG_SIGNATURE + image + end, "begin with one image header"),
+            (_PNG_SIGNATURE + _chunk(b"IHDR", header[:-1] + b"\1") + image + end, "noninterlaced"),
+            (_PNG_SIGNATURE + ihdr + image + text + image + end, "must be consecutive"),
+            (_PNG_SIGNATURE + ihdr + image + _chunk(b"acTL", b""), "animated chunk"),
+            (_PNG_SIGNATURE + ihdr + image, "no terminal chunk"),
+            (_PNG_SIGNATURE + ihdr + _chunk(b"IDAT", b"invalid") + end, "valid zlib stream"),
+            (_PNG_SIGNATURE + ihdr + _chunk(b"IDAT", pixels[:-1]) + end, "decoded scanlines"),
+            (_PNG_SIGNATURE + ihdr + _chunk(b"IDAT", pixels + b"extra") + end, "decoded scanlines"),
+            (_png(1, 1, b"\5\1\2\3"), "decoded scanlines"),
+        )
+        for malformed, message in failures:
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                decode_viewport_png(malformed)
+
     def test_strict_spec(self):
         spec = BrowserVisualSpec.load(_EXAMPLE / "spec.json")
         self.assertEqual(
@@ -164,8 +203,10 @@ class BrowserVisualUnitTests(unittest.TestCase):
             sorted(row["test_id"] for row in spec.to_dict()["targets"]),
         )
         for update in (
+            {"schema_version": True},
             {"viewport": {"width": True, "height": 64}},
             {"viewport": {"width": 1920, "height": 1920}},
+            {"targets": [{"test_id": f"target-{i}"} for i in range(33)]},
             {"targets": [{"test_id": "entry", "role": "invented"}]},
             {"targets": [{"test_id": "entry"}, {"test_id": "entry"}]},
             {"targets": [{"test_id": "#selector"}]},
@@ -211,6 +252,165 @@ class BrowserVisualUnitTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, message):
                         BrowserVisualEvidence.load(changed)
 
+    def test_archive_rejects_invalid_inventory_runtime_and_evidence_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original, changed = root / "original.zip", root / "changed.zip"
+            _synthetic().save(original)
+            cases = (
+                ("format", "visual-format-unknown", "Unsupported browser visual"),
+                ("frames", None, "exactly one frame"),
+                ("evidence_id", "0" * 64, "identity differs from its verified contents"),
+                ("run_id", "0" * 64, "identity differs from its verified contents"),
+            )
+            for key, value, message in cases:
+                with self.subTest(key=key):
+                    _mutate_archive(
+                        original,
+                        changed,
+                        lambda records: _change_json(
+                            records, "visual.json", lambda manifest: manifest.update({key: value})
+                        ),
+                    )
+                    with self.assertRaisesRegex(ValueError, message):
+                        BrowserVisualEvidence.load(changed)
+
+            cases = (
+                (
+                    "visual.json",
+                    lambda doc: doc["runtime"].update(chromium="other"),
+                    "does not match the verified",
+                ),
+                (
+                    "visual.json",
+                    lambda doc: doc["runtime"].update(machine="x" * 129),
+                    "length limit",
+                ),
+                (
+                    "visual.json",
+                    lambda doc: doc["frames"][0].update(frame_id="0" * 64),
+                    "frame identity",
+                ),
+                (
+                    "visual.json",
+                    lambda doc: doc["frames"][0].update(targets={}),
+                    "target inventory",
+                ),
+                ("plan.json", lambda doc: doc.update(fixtures=[]), "invalid fixture inventory"),
+            )
+            for filename, update, message in cases:
+                with self.subTest(message=message):
+                    _mutate_archive(
+                        original,
+                        changed,
+                        lambda records: _change_json(records, filename, update),
+                    )
+                    with self.assertRaisesRegex(ValueError, message):
+                        BrowserVisualEvidence.load(changed)
+
+    def test_archive_rejects_corrupt_container_and_bounded_payloads(self):
+        evidence = _synthetic()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original, changed = root / "original.zip", root / "changed.zip"
+            evidence.save(original)
+            with ZipFile(original) as archive, ZipFile(changed, "w", ZIP_DEFLATED) as compressed:
+                for name in archive.namelist():
+                    compressed.writestr(name, archive.read(name))
+            with self.assertRaisesRegex(ValueError, "uncompressed records"):
+                BrowserVisualEvidence.load(changed)
+            with self.assertRaisesRegex(ValueError, "central directory"):
+                changed.write_bytes(original.read_bytes() + b"extra")
+                BrowserVisualEvidence.load(changed)
+            with self.assertRaisesRegex(ValueError, "total byte budget"):
+                changed.write_bytes(b"too short")
+                BrowserVisualEvidence.load(changed)
+            with self.assertRaisesRegex(ValueError, "Invalid browser visual archive"):
+                data = original.read_bytes()
+                offset = struct.unpack_from("<I", data, len(data) - 6)[0]
+                changed.write_bytes(data[:offset] + b"BAD!" + data[offset + 4 :])
+                BrowserVisualEvidence.load(changed)
+            with self.assertRaisesRegex(ValueError, "entry count differs from its footer"):
+                data = bytearray(original.read_bytes())
+                count = struct.unpack_from("<H", data, len(data) - 12)[0]
+                struct.pack_into("<HH", data, len(data) - 14, count + 1, count + 1)
+                changed.write_bytes(data)
+                BrowserVisualEvidence.load(changed)
+
+            cases = (
+                (lambda records: records.pop("run.json"), "is missing or exceeds"),
+                (lambda records: records.update({"dataset.json": b"\xff"}), "is not valid JSON"),
+            )
+            for mutation, message in cases:
+                _mutate_archive(original, changed, mutation)
+                with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                    BrowserVisualEvidence.load(changed)
+            with patch("agentlab.browser_visual._MAX_IMAGES_BYTES", 8):
+                with self.assertRaisesRegex(ValueError, "Visual archive PNGs exceed"):
+                    BrowserVisualEvidence.load(original)
+                with self.assertRaisesRegex(ValueError, "Browser visual PNGs exceed"):
+                    evidence.save(root / "over-budget.zip")
+            with patch("agentlab.browser_visual._MAX_TOTAL_BYTES", 8):
+                with self.assertRaisesRegex(ValueError, "exceeds its byte limit"):
+                    evidence.save(root / "over-budget.zip")
+            dataset_bytes = len(json.dumps(evidence.dataset.to_dict()))
+            with patch("agentlab.browser_visual._MAX_TOTAL_BYTES", dataset_bytes):
+                with self.assertRaisesRegex(ValueError, "fixtures exceed their byte budget"):
+                    BrowserVisualEvidence.load(original)
+            self.assertFalse((root / "over-budget.zip").exists())
+
+    def test_rejects_legacy_plans_and_frame_budget_before_browser_start(self):
+        root = _EXAMPLE.parent
+        dataset = BenchmarkDataset.load(root / "dataset.json")
+        plan = BrowserPlan.load(root / "plan.json")
+        spec = BrowserVisualSpec(64, 64)
+        with self.assertRaisesRegex(ValueError, "requires an episode plan"):
+            capture_browser_visual(dataset, plan, spec)
+        valid = _synthetic()
+        with patch("agentlab.browser_visual._MAX_FRAMES", 2):
+            with self.assertRaisesRegex(ValueError, "at most 2 planned frames"):
+                capture_browser_visual(valid.dataset, valid.plan, spec)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "extra-frames.zip"
+            oversized = replace(valid, frames=valid.frames[:1] * 257)
+            with self.assertRaisesRegex(ValueError, "exceeds its frame budget"):
+                oversized.save(output)
+            self.assertFalse(output.exists())
+
+    def test_archive_validates_target_identity_and_clipping_without_browser(self):
+        spec = BrowserVisualSpec.from_dict(
+            {
+                "schema_version": 1,
+                "viewport": {"width": 64, "height": 64},
+                "targets": [{"test_id": "clipped", "role": "textbox"}],
+            }
+        )
+        observed = VisualTargetGeometry(
+            "clipped",
+            "textbox",
+            "visible",
+            (-6.0, 60.0, 10.0, 8.0),
+            (0.0, 60.0, 4.0, 4.0),
+        )
+        valid = _synthetic(spec=spec, targets=(observed,))
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "evidence.zip"
+            valid.save(output)
+            self.assertEqual(BrowserVisualEvidence.load(output).frames[0].targets, (observed,))
+            for invalid, message in (
+                (replace(observed, test_id="other"), "does not match its request"),
+                (replace(observed, bounds=(True, 60.0, 10.0, 8.0)), "bounded finite numbers"),
+                (replace(observed, bounds=(-6.0, 60.0, 0.0, 8.0)), "positive area"),
+                (replace(observed, status="outside_viewport"), "conflicts with its viewport"),
+                (
+                    replace(observed, visible_bounds=(0.0, 60.0, 5.0, 4.0)),
+                    "does not match its viewport",
+                ),
+            ):
+                with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                    _synthetic(spec=spec, targets=(invalid,)).save(output)
+            self.assertEqual(BrowserVisualEvidence.load(output), valid)
+
     def test_comparison_defines_png_pixels_alignment_and_incompatible_geometry(self):
         baseline = _synthetic()
         recompressed = compare_browser_visual(baseline, _synthetic(_flat_png(level=0)))
@@ -231,6 +431,34 @@ class BrowserVisualUnitTests(unittest.TestCase):
         missing = compare_browser_visual(baseline, _synthetic(missing=True))
         self.assertEqual([row["step"] for row in missing["baseline_only"]], [0, 1, 2])
         self.assertEqual((missing["candidate_only"], missing["frames"]), ([], []))
+
+    def test_comparison_keeps_different_pages_and_dataset_slots_distinct(self):
+        baseline = _synthetic()
+        dataset, plan = _fixture()
+        page = "alternate.html"
+        alternate = replace(
+            plan,
+            fixtures=tuple(
+                sorted(
+                    (
+                        replace(asset, path=page) if asset.path == "fixture.html" else asset
+                        for asset in plan.fixtures
+                    ),
+                    key=lambda asset: asset.path,
+                )
+            ),
+            tasks=(replace(plan.tasks[0], page=page),),
+        )
+        result = compare_browser_visual(baseline, _synthetic(inputs=(dataset, alternate)))
+        self.assertTrue(result["same_dataset"])
+        self.assertTrue(all(row["pixel_status"] == "page_mismatch" for row in result["frames"]))
+        other_dataset = replace(dataset, name="Other local validation cases")
+        other = _synthetic(inputs=(other_dataset, replace(plan, dataset_id=other_dataset.id)))
+        result = compare_browser_visual(baseline, other)
+        self.assertFalse(result["same_dataset"])
+        self.assertEqual(result["frames"], [])
+        self.assertEqual(result["baseline_only"], result["candidate_only"])
+        self.assertEqual([row["step"] for row in result["baseline_only"]], [0, 1, 2])
 
     def test_invalid_geometry_or_missing_frame_fails_before_comparison(self):
         valid = _synthetic()
