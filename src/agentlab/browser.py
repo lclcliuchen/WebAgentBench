@@ -455,7 +455,15 @@ def _episode_frame(page, task, deadline):
 
 
 def _run_episode(
-    context, task, fixtures, timeout_ms, browser_error, timeout_error, *, observer=None
+    context,
+    task,
+    fixtures,
+    timeout_ms,
+    browser_error,
+    timeout_error,
+    *,
+    observer=None,
+    episode_policy=None,
 ):
     page = context.new_page()
     deadline = monotonic() + timeout_ms / 1000
@@ -470,7 +478,10 @@ def _run_episode(
             frame = _episode_frame(page, task, deadline)
             if _current_page(page, fixtures) != current:
                 raise _TaskError("observation_page_changed")
-            decision, reason, result = task._evaluate(state, frame, completed)
+            if episode_policy is None:
+                decision, reason, result = task._evaluate(state, frame, completed)
+            else:
+                decision, reason, result = episode_policy(task, current, state, frame, completed)
             step = EpisodeStep(current, state, frame, decision)
             trace_bytes += len(json_text(step.to_dict()))
             if trace_bytes > _MAX_CASE_TRACE_BYTES:
@@ -530,7 +541,7 @@ def _validate_timeout(timeout_ms):
 
 
 @contextmanager
-def _open_chromium(plan, *, viewport=None, episode_observer=None):
+def _open_chromium(plan, *, viewport=None, episode_observer=None, episode_policy=None):
     try:
         from playwright.sync_api import Error, TimeoutError, sync_playwright
     except ImportError as error:
@@ -539,7 +550,7 @@ def _open_chromium(plan, *, viewport=None, episode_observer=None):
     with sync_playwright() as playwright:
         try:
             options = {"headless": True, "timeout": 30_000}
-            if episode_observer is not None:
+            if episode_observer is not None or episode_policy is not None:
                 options["args"] = ["--disable-gpu", "--renderer-process-limit=1"]
             browser = playwright.chromium.launch(**options)
         except Error as error:
@@ -568,6 +579,7 @@ def _open_chromium(plan, *, viewport=None, episode_observer=None):
                             Error,
                             TimeoutError,
                             observer=episode_observer,
+                            episode_policy=episode_policy,
                         )
                     else:
                         outcome = _run_task(

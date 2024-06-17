@@ -18,6 +18,13 @@ from .browser import (
     run_browser_benchmark,
 )
 from .browser_html import write_browser_report
+from .browser_policy import (
+    BrowserPolicyEvidence,
+    BrowserPolicySpec,
+    RecordedBrowserPolicyProvider,
+    replay_browser_policy,
+    run_browser_policy,
+)
 from .browser_report import compare_browser_runs
 from .browser_store import DEFAULT_LEASE_SECONDS, BrowserRunStore, _validate_shard
 from .browser_study import BrowserStudy, BrowserStudyStore
@@ -38,6 +45,10 @@ from .browser_visual import (
     capture_browser_visual,
     compare_browser_visual,
     replay_browser_visual,
+)
+from .browser_visual_report import (
+    DEFAULT_VISUAL_REPORT_BYTES,
+    write_browser_visual_report,
 )
 from .miniwob import MiniWoBSuite, load_miniwob_trace, replay_miniwob, run_miniwob
 from .model import Plan, json_text, load_json
@@ -249,6 +260,29 @@ def _parser():
     visual_frame.add_argument("case_id")
     visual_frame.add_argument("step", type=_nonnegative)
     visual_frame.add_argument("output", type=Path)
+    visual_report = benchmark_commands.add_parser(
+        "browser-visual-html", help="write an offline review of two visual archives"
+    )
+    visual_report.add_argument("baseline", type=Path)
+    visual_report.add_argument("candidate", type=Path)
+    visual_report.add_argument("output", type=Path)
+    visual_report.add_argument("--case", action="append", dest="case_ids", metavar="ID")
+    visual_report.add_argument("--only-changes", action="store_true")
+    visual_report.add_argument(
+        "--max-bytes", type=_nonnegative, default=DEFAULT_VISUAL_REPORT_BYTES
+    )
+    policy_run = benchmark_commands.add_parser(
+        "browser-policy", help="run a local browser episode using recorded policy responses"
+    )
+    for name in ("dataset", "plan", "spec", "responses", "output"):
+        policy_run.add_argument(name, type=Path)
+    policy_run.add_argument("--fixture-root", type=Path)
+    policy_run.add_argument("--timeout-ms", type=_nonnegative, default=DEFAULT_TIMEOUT_MS)
+    policy_replay = benchmark_commands.add_parser(
+        "browser-replay-policy", help="verify a portable browser policy archive"
+    )
+    policy_replay.add_argument("archive", type=Path)
+    policy_replay.add_argument("--rerun", action="store_true")
     study = benchmark_commands.add_parser("study", help="run a local browser study")
     study_commands = study.add_subparsers(dest="study_command", required=True)
     study_init = study_commands.add_parser("init", help="snapshot the study manifest and fixtures")
@@ -394,34 +428,37 @@ def _study_analysis(args):
         )
 
 
-def _browser_html(args):
-    inputs = (args.dataset, args.plan, args.trace)
-    if args.output.resolve() in {path.resolve() for path in inputs}:
-        raise ValueError("Browser report output must differ from its inputs")
-    dataset = BenchmarkDataset.load(args.dataset)
-    plan = BrowserPlan.load(args.plan, fixture_root=args.fixture_root)
-    trace = load_browser_trace(args.trace)
+def _publish_html(output, render):
     staged = None
     try:
         with NamedTemporaryFile(
-            "w", dir=args.output.parent, encoding="utf-8", newline="", delete=False
+            "w", dir=output.parent, encoding="utf-8", newline="", delete=False
         ) as stream:
             staged = Path(stream.name)
-            receipt = write_browser_report(
-                dataset,
-                plan,
-                trace,
-                stream,
-                allow_partial=args.allow_partial,
-            )
-        staged.replace(args.output)
+            receipt = render(stream)
+        staged.replace(output)
         return receipt
     finally:
         if staged is not None:
             staged.unlink(missing_ok=True)
 
 
-def _require_visual_output(output, sources):
+def _browser_html(args):
+    _require_visual_output(
+        args.output, (args.dataset, args.plan, args.trace), label="Browser report"
+    )
+    dataset = BenchmarkDataset.load(args.dataset)
+    plan = BrowserPlan.load(args.plan, fixture_root=args.fixture_root)
+    trace = load_browser_trace(args.trace)
+    return _publish_html(
+        args.output,
+        lambda stream: write_browser_report(
+            dataset, plan, trace, stream, allow_partial=args.allow_partial
+        ),
+    )
+
+
+def _require_visual_output(output, sources, *, label="Browser visual"):
     resolved = output.resolve()
     output_exists = output.exists()
     if any(
@@ -429,7 +466,46 @@ def _require_visual_output(output, sources):
         or (output_exists and source.exists() and output.samefile(source))
         for source in sources
     ):
-        raise ValueError("Browser visual output must differ from its inputs")
+        raise ValueError(f"{label} output must differ from its inputs")
+
+
+def _visual_html(args):
+    _require_visual_output(args.output, (args.baseline, args.candidate))
+    baseline = BrowserVisualEvidence.load(args.baseline)
+    candidate = BrowserVisualEvidence.load(args.candidate)
+    return _publish_html(
+        args.output,
+        lambda stream: write_browser_visual_report(
+            baseline,
+            candidate,
+            stream,
+            case_ids=args.case_ids,
+            only_changes=args.only_changes,
+            max_bytes=args.max_bytes,
+        ),
+    )
+
+
+def _browser_policy(args):
+    plan = BrowserPlan.load(args.plan, fixture_root=args.fixture_root)
+    root = args.fixture_root if args.fixture_root is not None else args.plan.parent
+    inputs = (
+        args.dataset,
+        args.plan,
+        args.spec,
+        args.responses,
+        *(root / fixture.path for fixture in plan.fixtures),
+    )
+    _require_visual_output(args.output, inputs, label="Browser policy")
+    evidence = run_browser_policy(
+        BenchmarkDataset.load(args.dataset),
+        plan,
+        BrowserPolicySpec.load(args.spec, plan=plan),
+        RecordedBrowserPolicyProvider.load(args.responses),
+        timeout_ms=args.timeout_ms,
+    )
+    evidence.save(args.output)
+    return evidence.to_dict()
 
 
 def _capture_visual(args):
@@ -491,6 +567,12 @@ def _benchmark(args):
         return replay_browser_visual(BrowserVisualEvidence.load(args.archive))
     if command == "browser-visual-frame":
         return _export_visual_frame(args)
+    if command == "browser-visual-html":
+        return _visual_html(args)
+    if command == "browser-policy":
+        return _browser_policy(args)
+    if command == "browser-replay-policy":
+        return replay_browser_policy(BrowserPolicyEvidence.load(args.archive), rerun=args.rerun)
     if command == "miniwob":
         return run_miniwob(MiniWoBSuite.load(args.suite), args.assets)
     if command == "miniwob-replay":

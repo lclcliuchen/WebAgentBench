@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "plan_id": "913e53d7c8fdbf5b97adc4d122b5c8f88e4a76ce1f7db9a45b5c1871158364e0",
+  "max_calls": 2,
+  "cases": [
+    {
+      "case_id": "put-toggle",
+      "max_calls": 2,
+      "actions": [
+        {
+          "id": "check-parcel",
+          "action": {
+            "type": "check",
+            "target": "toggle"
+          }
+        },
+        {
+          "id": "put-parcel",
+          "action": {
+            "type": "fill",
+            "target": "entry",
+            "value": "Field parcel"
+          }
+        },
+        {
+          "id": "uncheck-parcel",
+          "action": {
+            "type": "uncheck",
+            "target": "toggle"
+          }
+        }
+      ]
+    }
+  ]
+}

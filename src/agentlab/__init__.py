@@ -10,6 +10,13 @@ from .browser import (
 )
 from .browser_episode import EpisodePolicy, EpisodeStep, EpisodeTask, EpisodeTrace
 from .browser_html import write_browser_report
+from .browser_policy import (
+    BrowserPolicyEvidence,
+    BrowserPolicySpec,
+    RecordedBrowserPolicyProvider,
+    replay_browser_policy,
+    run_browser_policy,
+)
 from .browser_report import compare_browser_runs
 from .browser_store import BrowserRunStore
 from .browser_study import BrowserStudy, BrowserStudyRun, BrowserStudyStore
@@ -35,6 +42,7 @@ from .browser_visual import (
     decode_viewport_png,
     replay_browser_visual,
 )
+from .browser_visual_report import write_browser_visual_report
 from .comparison import compare_experiments
 from .miniwob import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
 from .model import Plan, Sample, Trial
@@ -45,6 +53,8 @@ __all__ = [
     "BenchmarkDataset",
     "BrowserOutcome",
     "BrowserPlan",
+    "BrowserPolicyEvidence",
+    "BrowserPolicySpec",
     "BrowserRun",
     "BrowserRunStore",
     "BrowserStudy",
@@ -65,6 +75,7 @@ __all__ = [
     "MiniWoBSuite",
     "Plan",
     "RecordedPredictions",
+    "RecordedBrowserPolicyProvider",
     "Sample",
     "Trial",
     "VisualTargetGeometry",
@@ -78,11 +89,14 @@ __all__ = [
     "load_browser_study_analysis",
     "merge_browser_study_archives",
     "replay_browser_trace",
+    "replay_browser_policy",
     "replay_browser_visual",
     "replay_miniwob",
     "run_browser_benchmark",
+    "run_browser_policy",
     "run_miniwob",
     "verify_browser_study_analysis",
     "write_browser_report",
     "write_browser_study_archive",
+    "write_browser_visual_report",
 ]

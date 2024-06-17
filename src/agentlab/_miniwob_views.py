@@ -112,6 +112,43 @@ def _menu_icon(control, deadline):
     return ""
 
 
+def _spatial_context(controls, mode, deadline):
+    if mode == "drawing":
+        return controls.evaluate(
+            """svg => {
+                const marker = svg.querySelector('circle#circ');
+                const center = [marker.cx.baseVal.value, marker.cy.baseVal.value];
+                const context = [center.map(n => n.toFixed(4)).join(',')];
+                const path = svg.querySelector('path[d]');
+                if (path) {
+                    const {x, y, width, height} = path.getBBox();
+                    const bounds = [x, y, width, height].map(n => n.toFixed(4)).join(',');
+                    context.push(path.getAttribute('d') + ':' + bounds);
+                }
+                return context;
+            }""",
+            timeout=_remaining(deadline),
+        )
+    return controls.evaluate(
+        """svg => {
+            const origin = svg.getBoundingClientRect();
+            const shapes = [], boxes = [];
+            for (const shape of svg.children) {
+                const box = shape.getBoundingClientRect();
+                const bounds = [box.x - origin.x, box.y - origin.y, box.width, box.height]
+                    .map(n => n.toFixed(4)).join(',');
+                if (shape.id === 'shape-container') {
+                    boxes.push('box:' + bounds);
+                } else {
+                    shapes.push(shape.localName + ':' + shape.getAttribute('fill') + ':' + bounds);
+                }
+            }
+            return [...shapes, ...boxes];
+        }""",
+        timeout=_remaining(deadline),
+    )
+
+
 def _read_context(page, spec, deadline):
     controls = page.locator(spec.context)
     if spec.context_mode == "value":
@@ -120,6 +157,22 @@ def _read_context(page, spec, deadline):
         return _shape_context(page, controls, deadline)
     if spec.context_mode == "expanded":
         return [controls.get_attribute("aria-expanded", timeout=_remaining(deadline))]
+    if spec.context_mode in ("drawing", "transfers"):
+        return _spatial_context(controls, spec.context_mode, deadline)
+    if spec.context_mode == "swatch":
+        color = controls.evaluate(
+            "element => getComputedStyle(element).backgroundColor", timeout=_remaining(deadline)
+        )
+        match = re.fullmatch(r"rgb\((\d+), (\d+), (\d+)\)", color)
+        if not match:
+            raise _TaskError("changed_controls")
+        return ["".join(f"{int(part):02X}" for part in match.groups())]
+    if spec.context_mode == "game-board":
+        _remaining(deadline)
+        return controls.evaluate_all(
+            """cells => cells.map(cell => cell.classList.contains('mark-x') ? 'X'
+                  : cell.classList.contains('mark-o') ? 'O' : '')"""
+        )
     if spec.context_mode == "selection":
         selection = page.locator("#area").evaluate(
             """area => {
@@ -172,7 +225,7 @@ def _read_context(page, spec, deadline):
             timeout=_remaining(deadline),
         )
         return [str(_polygon_sides(rows))]
-    if spec.context_mode == "text":
+    if spec.context_mode in ("text", "dropdown"):
         return [text.strip() for text in controls.all_inner_texts()]
     return _widget_context(controls, spec.context_mode, deadline)
 
@@ -195,8 +248,25 @@ def _read_labels(page, spec, deadline):
         return [
             control.get_attribute("id", timeout=_remaining(deadline)) for control in controls.all()
         ]
-    if spec.label_mode == "shapes":
+    if spec.label_mode in ("shapes", "spatial-shapes"):
         return [f"Shape {index}" for index in range(1, controls.count() + 1)]
+    if spec.label_mode == "pie":
+        _remaining(deadline)
+        return controls.evaluate_all(
+            """nodes => {
+                const spreader = nodes.find(node => node.id.endsWith('spreadertitle'));
+                if (!spreader) return [];
+                const titles = spreader.textContent === '-' ? nodes.filter(node => node !== spreader)
+                    .map(node => node.textContent.trim()) : [];
+                return ['Pie menu', ...titles];
+            }"""
+        )
+    if spec.label_mode == "dropdown":
+        _remaining(deadline)
+        return controls.evaluate_all(
+            """nodes => nodes.map(node => node.matches('.selectric .button') ? 'Dropdown'
+                : node.innerText.trim())"""
+        )
     if spec.label_mode == "shades":
         return [f"Shade {index}" for index in range(1, controls.count() + 1)]
     if spec.label_mode == "tiles":

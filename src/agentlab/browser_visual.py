@@ -857,9 +857,20 @@ def _different_pixels(before, after):
 
 def compare_browser_visual(baseline: BrowserVisualEvidence, candidate: BrowserVisualEvidence):
     """Compare verified local evidence, aligning steps only within the same dataset."""
-    baseline, candidate = _verify_evidence(baseline), _verify_evidence(candidate)
-    before = {(frame.case_id, frame.step): frame for frame in baseline.frames}
-    after = {(frame.case_id, frame.step): frame for frame in candidate.frames}
+    return _compare_verified_visual(_verify_evidence(baseline), _verify_evidence(candidate))
+
+
+def _compare_verified_visual(baseline, candidate, *, inspect_pixels=_different_pixels, cases=None):
+    before = {
+        (frame.case_id, frame.step): frame
+        for frame in baseline.frames
+        if cases is None or frame.case_id in cases
+    }
+    after = {
+        (frame.case_id, frame.step): frame
+        for frame in candidate.frames
+        if cases is None or frame.case_id in cases
+    }
     same_dataset = baseline.dataset.id == candidate.dataset.id
     same_viewport = baseline.spec.viewport == candidate.spec.viewport
     same_runtime = baseline.runtime == candidate.runtime
@@ -880,7 +891,7 @@ def compare_browser_visual(baseline: BrowserVisualEvidence, candidate: BrowserVi
             status = "page_mismatch"
         else:
             if images not in pixel_counts:
-                pixel_counts[images] = 0 if same_png else _different_pixels(left.png, right.png)
+                pixel_counts[images] = 0 if same_png else inspect_pixels(left.png, right.png)
             differences = pixel_counts[images]
             status = "same_pixels" if differences == 0 else "different_pixels"
         frames.append(

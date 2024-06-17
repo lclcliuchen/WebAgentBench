@@ -12,7 +12,22 @@ from pathlib import Path, PurePosixPath
 from time import monotonic
 
 from ._miniwob_exploration import EXPLORATION_REFERENCES
-from ._miniwob_gestures import _perform_gesture, _pointer_drag
+from ._miniwob_gestures import _perform_gesture, _place_shape, _pointer_drag
+from ._miniwob_selection import (
+    SELECTION_REFERENCES,
+    _hex_color,
+    _validate_selection_frame,
+    _verify_selection_transition,
+)
+from ._miniwob_spatial import (
+    _ANGLE_ANCHORS,
+    _TRANSFER_LIMIT,
+    SPATIAL_REFERENCES,
+    _local_point,
+    _stroke_points,
+    _validate_spatial_frame,
+    _verify_spatial_transition,
+)
 from ._miniwob_tasks import (
     BROWSERGYM_VERSION,
     COMMON_ASSETS,
@@ -57,8 +72,8 @@ _HEADERS = {
     "Referrer-Policy": "no-referrer",
 }
 _TARGET_ACTIONS = ("click", "check", "uncheck", "select", "focus", "hover", "highlight")
-_LABELED_ACTIONS = (*_TARGET_ACTIONS, "adjust", "fill-field")
-_GESTURE_ACTIONS = ("mark", "drag", "resize", "scroll-edge")
+_LABELED_ACTIONS = (*_TARGET_ACTIONS, "adjust", "fill-field", "place")
+_GESTURE_ACTIONS = ("mark", "drag", "resize", "scroll-edge", "stroke")
 _DIRECTIONS = {
     "drag": ("left", "right", "up", "down", "inside"),
     "resize": ("smaller", "larger"),
@@ -104,6 +119,7 @@ class MiniWoBAction:
     field_text: str | None = None
     point: tuple[int, int] | None = None
     axis: str | None = None
+    stroke: tuple[tuple[int, int], ...] = ()
 
     @classmethod
     def from_dict(cls, data):
@@ -157,6 +173,13 @@ class MiniWoBAction:
             if type(x) is not int or type(y) is not int or not 2 <= x <= 149 or not 2 <= y <= 129:
                 raise ValueError("MiniWoB marks must lie inside the bounded local plot")
             return cls(kind, point=(x, y))
+        if kind == "stroke":
+            _fields(data, {"type", "points"}, "MiniWoB plot stroke")
+            return cls(kind, stroke=_stroke_points(data["points"]))
+        if kind == "place":
+            _fields(data, {"type", "label", "x", "y"}, "MiniWoB shape placement")
+            label = _text(data["label"], "MiniWoB shape label")
+            return cls(kind, label, point=_local_point([data["x"], data["y"]], _TRANSFER_LIMIT))
         if kind in tuple(_DIRECTIONS):
             _fields(
                 data,
@@ -186,8 +209,10 @@ class MiniWoBAction:
             result["source"], result["destination"] = self.order
         if self.kind == "adjust":
             result["number"] = self.number
-        if self.kind == "mark":
+        if self.kind in ("mark", "place"):
             result["x"], result["y"] = self.point
+        if self.kind == "stroke":
+            result["points"] = [list(point) for point in self.stroke]
         if self.kind in _DIRECTIONS:
             result["direction"] = self.value
         if self.kind == "resize":
@@ -210,6 +235,12 @@ def _case_action(data, task):
         raise ValueError(f"MiniWoB check applies to a different control in {task!r}")
     if action.kind == "fill-field" and spec.field_labels and action.value not in spec.field_labels:
         raise ValueError(f"MiniWoB fill applies to a different control in {task!r}")
+    if (
+        action.kind == "fill"
+        and spec.scene_assets == "color-picker"
+        and not _hex_color(action.value)
+    ):
+        raise ValueError("MiniWoB color input needs six uppercase hexadecimal digits")
     return action
 
 
@@ -556,6 +587,10 @@ class _Frame:
                 for item in context
             ):
                 raise ValueError("MiniWoB slider observation is outside the task's integer range")
+            _validate_spatial_frame(spec.context_mode, context, labels)
+        _validate_selection_frame(spec.label_mode, spec.context_mode, context, labels)
+        if spec.label_mode == "grid-list" and (len(labels) != 9 or len(set(labels)) != 9):
+            raise ValueError("Invalid MiniWoB grid ordering")
         fields = data.get("fields")
         if spec.fields:
             if not isinstance(fields, list) or len(fields) != len(labels):
@@ -623,7 +658,7 @@ def _reference_actions(task, goal, frame):
 
 
 def _navigation_action(task, goal, frame, steps):
-    tabs = task in ("click-tab-2", "click-tab-2-easy", "click-tab-2-hard")
+    tabs = task in ("click-tab-2", "click-tab-2-easy", "click-tab-2-medium", "click-tab-2-hard")
     pattern = (
         r'Switch between the tabs to find and click on the link "(.+)"\.'
         if tabs
@@ -942,10 +977,12 @@ def _label_index(frame, action):
     return matches[0] if matches and (action.kind == "click" or len(matches) == 1) else None
 
 
-def _action_positions(frame, action):
+def _action_positions(frame, action, spec=None):
     if action.kind in _LABELED_ACTIONS:
         position = _label_index(frame, action)
         if position is None:
+            return None
+        if spec is not None and spec.context_mode == "game-board" and frame.context[position]:
             return None
         if action.kind == "adjust" and (
             position >= len(frame.context)
@@ -998,6 +1035,64 @@ def _reorder(page, controls, positions, deadline):
     _pointer_drag(page, (start_x, start_y), (start_x, finish_y))
 
 
+def _reorder_grid(page, controls, positions, deadline):
+    source, destination = positions
+    drag = controls.nth(source).locator("xpath=..")
+    drop = controls.nth(destination).locator("xpath=..")
+    origin, target = (
+        element.bounding_box(timeout=_remaining(deadline)) for element in (drag, drop)
+    )
+    if origin is None or target is None:
+        raise _TaskError("changed_controls")
+    start = (origin["x"] + origin["width"] / 2, origin["y"] + origin["height"] / 2)
+    finish = (
+        target["x"] + target["width"] * (0.7 if source < destination else 0.3),
+        target["y"] + target["height"] / 2,
+    )
+    grid = page.locator("#sortable").bounding_box(timeout=_remaining(deadline))
+    if grid is None:
+        raise _TaskError("changed_controls")
+    approach = grid["x"] - 1 if source < destination else grid["x"] + grid["width"] + 1
+    # The sortable inserts before or after a cell based on the cursor's approach direction.
+    page.mouse.move(*start)
+    page.mouse.down()
+    try:
+        page.mouse.move(approach, start[1])
+        page.mouse.move(approach, finish[1])
+        page.mouse.move(*finish)
+    finally:
+        page.mouse.up()
+
+
+def _click_pie(page, position, deadline, timeout_error):
+    spreader = page.locator("#wheelnav-divWheel-spreadertitle")
+    if position == 0:
+        expanded = spreader.text_content(timeout=_remaining(deadline)) == "-"
+        _click_visible(spreader, deadline, timeout_error)
+        while not spreader.evaluate(
+            """(spreader, expanded) => {
+                if ((spreader.textContent === '-') === expanded) return false;
+                const titles = spreader.ownerSVGElement.querySelectorAll('text[id*="-title-"]');
+                return Array.from(titles).every(item => {
+                    const transforms = item.transform.baseVal;
+                    const matrix = transforms.numberOfItems && transforms.getItem(0).matrix;
+                    return matrix && (expanded ? matrix.a < .06 : matrix.a > .98);
+                });
+            }""",
+            expanded,
+            timeout=_remaining(deadline),
+        ):
+            page.wait_for_timeout(min(15, _remaining(deadline)))
+    else:
+        titles = page.locator("#divWheel text[id^='wheelnav-divWheel-title-']")
+        identity = titles.nth(position - 1).get_attribute("id", timeout=_remaining(deadline))
+        if identity is None or re.fullmatch(r"wheelnav-divWheel-title-[0-7]", identity) is None:
+            raise _TaskError("changed_controls")
+        # Wheelnav moves the hovered SVG node in the DOM, so hold its identity across input.
+        _click_visible(page.locator(f"#{identity}"), deadline, timeout_error)
+        spreader.wait_for(state="detached", timeout=_remaining(deadline))
+
+
 def _wait_for_accordion(page, deadline):
     area = page.locator("#area")
     while area.evaluate(
@@ -1033,21 +1128,28 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
     else:
         if tuple(_read_labels(page, spec, deadline)) != frame.labels:
             raise _TaskError("changed_controls")
-        positions = _action_positions(frame, action)
+        positions = _action_positions(frame, action, spec)
         if positions is None:
             raise _TaskError("invalid_target")
         checks = action.kind in ("check", "uncheck")
         control_labels = spec.check_labels if checks and spec.check_labels else frame.labels
         controls = page.locator(spec.checks if checks else spec.labels)
+        if spec.label_mode == "pie":
+            _click_pie(page, positions[0], deadline, timeout_error)
+            return
         if controls.count() != len(control_labels):
             raise _TaskError("changed_controls")
         if action.kind == "select-many":
             page.locator(spec.multi_select).select_option(index=list(positions), timeout=timeout)
             return
         if action.kind == "reorder":
-            _reorder(page, controls, positions, deadline)
+            reorder = _reorder_grid if spec.label_mode == "grid-list" else _reorder
+            reorder(page, controls, positions, deadline)
             return
         position = positions[0]
+        if action.kind == "place":
+            _place_shape(page, spec, action, position, deadline)
+            return
         target = (
             _read_tiles(page, controls, deadline)[position][1]
             if spec.label_mode == "tiles"
@@ -1102,6 +1204,10 @@ def _choose_action(case, goal, frame, steps, initial=None):
         return next((rule.action for rule in case.rules if rule.matches(frame, len(steps))), None)
     if case.actions is not None:
         return case.actions[len(steps)] if len(steps) < len(case.actions) else None
+    observed = SPATIAL_REFERENCES.get(case.task) or SELECTION_REFERENCES.get(case.task)
+    if observed:
+        action = observed(case.task, goal, frame)
+        return _case_action(action, case.task) if action is not None else None
     if case.task in EXPLORATION_REFERENCES:
         action = EXPLORATION_REFERENCES[case.task](case.task, goal, frame, initial or frame)
         return _case_action(action, case.task) if action is not None else None
@@ -1326,6 +1432,7 @@ def _reveals_controls(task, spec, frame, action, observed):
     if action.kind != "click":
         return False
     if task in (
+        "choose-date",
         "choose-date-easy",
         "choose-date-medium",
         "choose-date-nodelay",
@@ -1337,6 +1444,8 @@ def _reveals_controls(task, spec, frame, action, observed):
             return True
         matching_expander = f"Open {action.value.removeprefix('Choose ')}"
         return matching_expander in frame.labels or matching_expander in observed.labels
+    if spec.label_mode in ("dropdown", "pie"):
+        return True
     return action.value in spec.navigation_labels or (
         task == "click-tab-2-hard" and action.value.isdecimal()
     )
@@ -1345,7 +1454,7 @@ def _reveals_controls(task, spec, frame, action, observed):
 def _verify_widget_transition(task, spec, frame, action, observed):
     mode = spec.context_mode
     if action.kind == "mark":
-        anchors = 1 if task == "circle-center" else 2
+        anchors = _ANGLE_ANCHORS.get(task, 1 if task == "circle-center" else 2)
         if (
             len(observed.context) != anchors + 1
             or observed.context[:anchors] != frame.context[:anchors]
@@ -1438,7 +1547,13 @@ def _verify_transition(task, spec, frame, action, observed, positions):
             and observed.terminated
         ):
             raise ValueError("MiniWoB trace controls changed during a completed action")
-    dynamic_widget = _verify_widget_transition(task, spec, frame, action, observed)
+    dynamic_widget = (
+        _verify_spatial_transition(spec.context_mode, frame, action, observed)
+        or _verify_selection_transition(
+            spec.label_mode, spec.context_mode, frame, action, observed, positions
+        )
+        or _verify_widget_transition(task, spec, frame, action, observed)
+    )
     if action.kind == "adjust":
         position = positions[0]
         lo, hi = sorted((int(frame.context[position]), action.number))
@@ -1457,6 +1572,12 @@ def _verify_transition(task, spec, frame, action, observed, positions):
         raise ValueError("MiniWoB trace visible context changed during a completed action")
     if action.kind in ("fill", "select") and observed.value != action.value:
         raise ValueError("MiniWoB trace did not record the requested field value")
+    if (
+        spec.scene_assets == "color-picker"
+        and action.kind == "submit"
+        and observed.value != frame.value
+    ):
+        raise ValueError("MiniWoB trace changed color while submitting the selected value")
     if (
         task in ("use-autocomplete", "use-autocomplete-nodelay")
         and action.kind == "click"
@@ -1547,7 +1668,7 @@ def _verify_episode(case, episode):
             or action != _choose_action(case, goal, frame, steps[:index], starting)
         ):
             raise ValueError("MiniWoB trace action differs from the policy")
-        positions = _action_positions(frame, action)
+        positions = _action_positions(frame, action, spec)
         if positions is None:
             raise ValueError("MiniWoB trace acted on an absent or ambiguous control")
         observed = _Frame.from_dict(step["after"], spec)
@@ -1562,7 +1683,7 @@ def _verify_episode(case, episode):
         valid = can_act and _choose_action(case, goal, frame, steps, starting) is None
     elif reason == "invalid_target":
         next_action = _choose_action(case, goal, frame, steps, starting) if can_act else None
-        valid = next_action is not None and _action_positions(frame, next_action) is None
+        valid = next_action is not None and _action_positions(frame, next_action, spec) is None
     else:
         valid = (frame is None or not frame.terminated) and len(steps) < case.max_actions
     if not valid or json_text(_episode_summary(case, goal, initial, steps, reason)) != json_text(

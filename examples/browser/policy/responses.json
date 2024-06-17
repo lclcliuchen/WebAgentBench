@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "provider": "local-fixture",
+  "model": "parcel-observation-v1",
+  "records": [
+    {
+      "request_id": "8314a015f5cc19a48de045f1a29270870345781e42ed228abe836bd3ba8451c6",
+      "action_id": "check-parcel"
+    },
+    {
+      "request_id": "e81630c470c8ed4e25202d5d35d51f3533533f995243be6006ef1ecb4a1f9876",
+      "action_id": "put-parcel"
+    }
+  ]
+}

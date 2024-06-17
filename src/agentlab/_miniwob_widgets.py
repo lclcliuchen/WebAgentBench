@@ -95,7 +95,8 @@ def _drag_inside(task, goal, frame, steps):
 
 
 def _drag_shape(task, goal, frame, steps):
-    match = re.fullmatch(r"Drag the item (left|right|up|down) then press Submit\.", goal)
+    noun = "circle" if task == "drag-circle" else "item"
+    match = re.fullmatch(rf"Drag the {noun} (left|right|up|down) then press Submit\.", goal)
     if match is None:
         raise ValueError("Unrecognized direction for MiniWoB shape")
     x, y = map(float, frame.context[0].split(","))
@@ -156,6 +157,7 @@ WIDGET_REFERENCES = {
     "click-shades": _shade,
     "click-widget": _clicked_label,
     "drag-box": _drag_inside,
+    "drag-circle": _drag_shape,
     "drag-single-shape": _drag_shape,
     "find-greatest": _cards,
     "find-midpoint": _plot,

@@ -122,6 +122,7 @@ def _count_blocks(task, goal, frame, initial):
 
 EXPLORATION_REFERENCES = {
     "ascending-numbers": _ascending,
+    "choose-date": _calendar,
     "choose-date-medium": _calendar,
     "choose-date-nodelay": _calendar,
     "click-menu": _menu,
