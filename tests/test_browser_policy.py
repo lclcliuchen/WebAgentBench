@@ -52,7 +52,12 @@ class _LocalProvider:
 @contextmanager
 def _local_execution(_plan, *, episode_policy):
     def execute(task, _timeout):
-        parcel, confirmed = "", 0
+        parcel = (
+            None
+            if any(signal.name == "parcel" and signal.optional for signal in task.observations)
+            else ""
+        )
+        confirmed = 0
         state = task.policy.initial_state
         steps = []
         for index in range(task.max_steps + 1):
@@ -208,6 +213,24 @@ class BrowserPolicyTests(unittest.TestCase):
                     lambda doc: doc["evidence"]["calls"].reverse(),
                     "differs from the verified episode observation",
                 ),
+                (
+                    lambda doc: doc["evidence"].update(plan_id="0" * 64),
+                    "does not match its dataset and episode plan",
+                ),
+                (
+                    lambda doc: doc["evidence"]["run"]["outcomes"][0].update(id="other-case"),
+                    "does not match its planned case",
+                ),
+                (
+                    lambda doc: doc["evidence"]["run"]["outcomes"][0]["episode"]["steps"][0].update(
+                        state="unplanned-state"
+                    ),
+                    "invalid state, fixture, or action index",
+                ),
+                (
+                    lambda doc: doc["evidence"].update(compiled_plan_id="0" * 64),
+                    "identity differs from its verified contents",
+                ),
                 (lambda doc: doc["assets"].clear(), "asset inventory"),
                 (
                     lambda doc: doc["assets"].update({next(iter(doc["assets"])): "AA=="}),
@@ -223,6 +246,117 @@ class BrowserPolicyTests(unittest.TestCase):
                     changed.write_text(json.dumps(bundle), encoding="ascii")
                     with self.assertRaisesRegex(ValueError, message):
                         BrowserPolicyEvidence.load(changed)
+
+    def test_spec_and_provider_reject_ambiguous_inputs_before_execution(self):
+        provider = self.provider.to_dict()
+        for data, message in (
+            ({**provider, "provider": "fixture\nunsourced"}, "printable labels"),
+            (
+                {**provider, "records": provider["records"] + [provider["records"][0]]},
+                "duplicate request IDs",
+            ),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                RecordedBrowserPolicyProvider.from_dict(data)
+        with tempfile.TemporaryDirectory() as directory:
+            invalid = Path(directory) / "responses.json"
+            invalid.write_bytes(b"\xff")
+            with self.assertRaisesRegex(ValueError, "not valid JSON"):
+                RecordedBrowserPolicyProvider.load(invalid)
+
+        base = self.spec.to_dict()
+        case = base["cases"][0]
+        for bad, message in (
+            ({**base, "max_calls": True}, "Total model calls"),
+            ({**base, "cases": [{**case, "max_calls": 17}]}, "Per-case model calls"),
+            ({**base, "cases": [case, case]}, "case IDs must be unique"),
+            (
+                {**base, "cases": [{**case, "actions": case["actions"] + [case["actions"][0]]}]},
+                "Duplicate model action",
+            ),
+            ({**base, "cases": [{**case, "case_id": "other-case"}]}, "cover each planned case"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                BrowserPolicySpec.from_dict(bad, plan=self.plan)
+
+    def test_missing_optional_value_stops_without_executing_a_model_action(self):
+        task = self.plan.tasks[0]
+        observations = tuple(
+            replace(signal, optional=True) if signal.name == "parcel" else signal
+            for signal in task.observations
+        )
+        plan = replace(self.plan, tasks=(replace(task, observations=observations),))
+        case = self.spec.to_dict()["cases"][0]
+        case["actions"] = [
+            {"id": "copy", "action": {"type": "fill", "target": "entry", "value_from": "parcel"}},
+        ]
+        spec = BrowserPolicySpec.from_dict(
+            {**self.spec.to_dict(), "plan_id": plan.id, "cases": [case]}, plan=plan
+        )
+        provider = _LocalProvider(lambda request: _response(request, "copy"))
+        evidence = run_browser_policy(self.dataset, plan, spec, provider)
+        outcome = evidence.run.outcomes[0]
+        self.assertEqual(evidence.stops, (("put-toggle", "missing_action_value"),))
+        self.assertEqual(outcome.completed_actions, 0)
+        self.assertIsNone(outcome.episode.steps[0].decision)
+        self.assertEqual(len(provider.requests), 1)
+        self.assertIsNone(evidence.calls[0].request.to_dict()["observations"][1]["value"])
+        self.assertTrue(replay_browser_policy(evidence, rerun=True)["rerun"]["equal"])
+
+    def test_portable_assets_require_bounded_canonical_bytes_and_unique_paths(self):
+        evidence = run_browser_policy(self.dataset, self.plan, self.spec, self.provider)
+        with tempfile.TemporaryDirectory() as directory:
+            original, changed = Path(directory) / "original.json", Path(directory) / "changed.json"
+            evidence.save(original)
+            template = original.read_bytes()
+            for encoded, reason in (
+                ({}, "encoded byte budget"),
+                ("!!==", "not valid base64"),
+                ("AB==", "not canonical base64"),
+            ):
+                bundle = json.loads(template)
+                bundle["assets"][next(iter(bundle["assets"]))] = encoded
+                changed.write_text(json.dumps(bundle), encoding="ascii")
+                with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                    BrowserPolicyEvidence.load(changed)
+
+            for mutate, reason in (
+                (
+                    lambda plan: plan["fixtures"].append(plan["fixtures"][0]),
+                    "duplicate fixture paths",
+                ),
+                (lambda plan: plan["fixtures"].reverse(), "plan or dataset is not canonical"),
+            ):
+                bundle = json.loads(template)
+                mutate(bundle["plan"])
+                changed.write_text(json.dumps(bundle), encoding="ascii")
+                with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                    BrowserPolicyEvidence.load(changed)
+            with patch("agentlab.browser_policy._MAX_TOTAL_BYTES", 1):
+                with self.assertRaisesRegex(ValueError, "decoded byte budget"):
+                    BrowserPolicyEvidence.load(original)
+
+    def test_failed_save_keeps_previous_evidence_and_removes_staging_file(self):
+        evidence = run_browser_policy(self.dataset, self.plan, self.spec, self.provider)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            destination = root / "evidence.json"
+            evidence.save(destination)
+            before = destination.read_bytes()
+
+            with patch("agentlab.browser_policy._MAX_BUNDLE_BYTES", len(before) - 1):
+                with self.assertRaisesRegex(ValueError, "exceeds its byte budget"):
+                    evidence.save(destination)
+            with patch(
+                "agentlab.browser_policy.Path.replace",
+                side_effect=PermissionError("destination denied"),
+            ):
+                with self.assertRaisesRegex(PermissionError, "destination denied"):
+                    evidence.save(destination)
+            with self.assertRaises(FileNotFoundError):
+                evidence.save(root / "missing-parent" / "evidence.json")
+            self.assertEqual(destination.read_bytes(), before)
+            self.assertEqual(list(root.iterdir()), [destination])
 
     def test_cli_verifies_receipt_and_protects_hardlinked_inputs(self):
         paths = [

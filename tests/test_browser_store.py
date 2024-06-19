@@ -8,6 +8,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 from agentlab import (
@@ -175,6 +176,34 @@ class BrowserRunStoreTests(unittest.TestCase):
             self.assertTrue(later._commit_claim(adopted, browser_id, "completed", result))
             self.assertEqual(earlier.verify()["outcomes"], 1)
             self.assertEqual(earlier.status()["attempts"], 1)
+
+    def test_stop_after_claim_releases_work_before_browser_execution(self):
+        stop = Event()
+        with BrowserRunStore(self.path) as store:
+            with patch("agentlab.browser_store._open_chromium", _browser):
+                self.assertEqual(store.run(limit=1)["completed"], 1)
+            claim_next = store._claim_next
+
+            def claim_and_stop(*args):
+                claim = claim_next(*args)
+                self.assertIsNotNone(claim)
+                stop.set()
+                return claim
+
+            with (
+                patch.object(store, "_claim_next", side_effect=claim_and_stop),
+                patch(
+                    "agentlab.browser_store._open_chromium",
+                    lambda plan: _browser(plan, interrupt=True),
+                ),
+            ):
+                interrupted = store.run(_stop=stop)
+            self.assertEqual((interrupted["claimed"], interrupted["discarded"]), (1, 1))
+            self.assertEqual(store.status()["completed"], 1)
+            self.assertEqual(store.status()["leased"], 0)
+            with patch("agentlab.browser_store._open_chromium", _browser):
+                self.assertEqual(store.run()["completed"], 3)
+            self.assertEqual(store.status()["attempts"], 4)
 
     def test_abrupt_process_exit_leaves_a_recoverable_lease(self):
         crashed = subprocess.run(
