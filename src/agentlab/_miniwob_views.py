@@ -3,6 +3,7 @@
 import re
 
 from ._miniwob_canvas import _polygon_sides
+from ._miniwob_editor import _read_editor
 from .browser import _remaining, _TaskError
 
 
@@ -149,6 +150,62 @@ def _spatial_context(controls, mode, deadline):
     )
 
 
+def _checkbox_image(controls, deadline):
+    value = controls.evaluate(
+        """image => {
+            const width = image.naturalWidth, height = image.naturalHeight;
+            if (width < 58 || width > 80 || height < 102 || height > 125) return null;
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const draw = canvas.getContext('2d');
+            draw.drawImage(image, 0, 0);
+            const pixels = draw.getImageData(0, 0, width, height).data;
+            let left = width, top = height;
+            for (let y = 0; y < height; y++) {
+                for (let x = 0; x < width; x++) {
+                    if (pixels[4 * (y * width + x)] > 70) {
+                        left = Math.min(left, x);
+                        top = Math.min(top, y);
+                    }
+                }
+            }
+            if (left + 50 >= width || top + 95 >= height) return null;
+            let result = '';
+            for (let y = 0; y < 7; y++) {
+                for (let x = 0; x < 4; x++) {
+                    const intensity = pixels[4 * ((top + 5 + y * 15) * width + left + 5 + x * 15)];
+                    if (intensity !== 102 && intensity !== 255) return null;
+                    result += intensity === 255 ? '1' : '0';
+                }
+            }
+            return result;
+        }""",
+        timeout=_remaining(deadline),
+    )
+    if value is None:
+        raise _TaskError("changed_controls")
+    return value
+
+
+def _day_context(controls, deadline):
+    return controls.evaluate(
+        """calendar => {
+            const result = [];
+            for (const event of calendar.querySelectorAll('.event')) {
+                const start = Math.round((parseFloat(event.style.top) - 4) / 20.42);
+                const end = start + Math.round(parseFloat(event.style.height) / 20);
+                const name = event.id !== 'newEvent' ? 'busy'
+                    : calendar.querySelector('#create-event') ? 'draft' : 'created';
+                result.push(`${name}:${start},${end}`);
+                if (name === 'created') result.push(event.textContent);
+            }
+            return result;
+        }""",
+        timeout=_remaining(deadline),
+    )
+
+
 def _read_context(page, spec, deadline):
     controls = page.locator(spec.context)
     if spec.context_mode == "value":
@@ -159,6 +216,23 @@ def _read_context(page, spec, deadline):
         return [controls.get_attribute("aria-expanded", timeout=_remaining(deadline))]
     if spec.context_mode in ("drawing", "transfers"):
         return _spatial_context(controls, spec.context_mode, deadline)
+    if spec.context_mode == "source-text":
+        _remaining(deadline)
+        return controls.evaluate_all("nodes => nodes.map(node => node.value)")
+    if spec.context_mode == "digit-grid":
+        controls.wait_for(state="visible", timeout=_remaining(deadline))
+        return [_checkbox_image(controls, deadline)]
+    if spec.context_mode == "day-planner":
+        return _day_context(controls, deadline)
+    if spec.context_mode == "editor":
+        return _read_editor(controls, deadline)
+    if spec.context_mode == "search-results":
+        return controls.evaluate(
+            """area => [area.querySelector('#pagination .active a')?.textContent.trim() || '',
+                ...Array.from(area.querySelectorAll('#page-content .search-title'),
+                              item => item.textContent.trim())]""",
+            timeout=_remaining(deadline),
+        )
     if spec.context_mode == "swatch":
         color = controls.evaluate(
             "element => getComputedStyle(element).backgroundColor", timeout=_remaining(deadline)
@@ -225,7 +299,7 @@ def _read_context(page, spec, deadline):
             timeout=_remaining(deadline),
         )
         return [str(_polygon_sides(rows))]
-    if spec.context_mode in ("text", "dropdown"):
+    if spec.context_mode in ("text", "dropdown", "number-draw", "heat-signal", "cube"):
         return [text.strip() for text in controls.all_inner_texts()]
     return _widget_context(controls, spec.context_mode, deadline)
 
@@ -266,6 +340,28 @@ def _read_labels(page, spec, deadline):
         return controls.evaluate_all(
             """nodes => nodes.map(node => node.matches('.selectric .button') ? 'Dropdown'
                 : node.innerText.trim())"""
+        )
+    if spec.label_mode == "movie-form":
+        _remaining(deadline)
+        return controls.evaluate_all(
+            """inputs => inputs.map(input => {
+                const row = input.closest('p, tr, .row, .field, .ui-entry');
+                const label = row.textContent.trim();
+                if (/genre/i.test(label)) return 'Genre';
+                if (/director/i.test(label)) return 'Director';
+                if (/year|released date/i.test(label)) return 'Year';
+                return label;
+            })"""
+        )
+    if spec.label_mode == "search-results":
+        _remaining(deadline)
+        return controls.evaluate_all(
+            """nodes => {
+                let index = 0;
+                return nodes.map(node => node.id === 'search' ? 'Search'
+                    : node.matches('.search-title') ? 'Result ' + (++index)
+                    : 'Page ' + node.textContent.trim());
+            }"""
         )
     if spec.label_mode == "shades":
         return [f"Shade {index}" for index in range(1, controls.count() + 1)]

@@ -25,6 +25,11 @@ from .browser_policy import (
     replay_browser_policy,
     run_browser_policy,
 )
+from .browser_policy_http import (
+    DEFAULT_HTTP_POLICY_RESPONSE_BYTES,
+    DEFAULT_HTTP_POLICY_TIMEOUT_MS,
+    HTTPBrowserPolicyProvider,
+)
 from .browser_report import compare_browser_runs
 from .browser_store import DEFAULT_LEASE_SECONDS, BrowserRunStore, _validate_shard
 from .browser_study import BrowserStudy, BrowserStudyStore
@@ -39,6 +44,7 @@ from .browser_study_archive import (
     write_browser_study_archive,
 )
 from .browser_study_matrix import BrowserStudyMatrix
+from .browser_study_variants import compare_browser_variants, verify_browser_variants
 from .browser_visual import (
     BrowserVisualEvidence,
     BrowserVisualSpec,
@@ -278,6 +284,22 @@ def _parser():
         policy_run.add_argument(name, type=Path)
     policy_run.add_argument("--fixture-root", type=Path)
     policy_run.add_argument("--timeout-ms", type=_nonnegative, default=DEFAULT_TIMEOUT_MS)
+    policy_http = benchmark_commands.add_parser(
+        "browser-policy-http", help="choose typed local fixture actions through a chat API"
+    )
+    for name in ("dataset", "plan", "spec", "output"):
+        policy_http.add_argument(name, type=Path)
+    policy_http.add_argument("--endpoint", required=True)
+    policy_http.add_argument("--model", required=True)
+    policy_http.add_argument("--api-key-env", metavar="NAME")
+    policy_http.add_argument("--fixture-root", type=Path)
+    policy_http.add_argument("--timeout-ms", type=_nonnegative, default=DEFAULT_TIMEOUT_MS)
+    policy_http.add_argument(
+        "--request-timeout-ms", type=_nonnegative, default=DEFAULT_HTTP_POLICY_TIMEOUT_MS
+    )
+    policy_http.add_argument(
+        "--max-response-bytes", type=_nonnegative, default=DEFAULT_HTTP_POLICY_RESPONSE_BYTES
+    )
     policy_replay = benchmark_commands.add_parser(
         "browser-replay-policy", help="verify a portable browser policy archive"
     )
@@ -337,7 +359,13 @@ def _parser():
     merge_archives.add_argument("--allow-partial", action="store_true")
     analysis = study_commands.add_parser("analyze", help="measure effects across matched runs")
     verify = study_commands.add_parser("verify-analysis", help="recompute a saved study analysis")
-    for command in (analysis, verify):
+    variants = study_commands.add_parser(
+        "compare-variants", help="compare variants on a common matched cohort"
+    )
+    verify_variants = study_commands.add_parser(
+        "verify-variants", help="verify a saved variant comparison"
+    )
+    for command in (analysis, verify, variants, verify_variants):
         command.add_argument("source", type=Path, help="study directory or portable archive")
         command.add_argument("--archive", action="store_true", help="read a portable archive")
     analysis.add_argument("candidate")
@@ -345,6 +373,13 @@ def _parser():
     analysis.add_argument("--confidence", type=float, default=0.95)
     analysis.add_argument("--details", action="store_true")
     verify.add_argument("report", type=Path)
+    variants.add_argument(
+        "candidates", nargs="*", help="variants to compare (default: all non-baseline variants)"
+    )
+    variants.add_argument("--baseline")
+    variants.add_argument("--confidence", type=float, default=0.95)
+    variants.add_argument("--details", action="store_true")
+    verify_variants.add_argument("report", type=Path)
     miniwob = benchmark_commands.add_parser(
         "miniwob", help="run pinned official local MiniWoB tasks"
     )
@@ -389,7 +424,7 @@ def _study(args):
                 args.sources, args.output, allow_partial=args.allow_partial
             )
         }
-    if command in ("analyze", "verify-analysis"):
+    if command in ("analyze", "verify-analysis", "compare-variants", "verify-variants"):
         return _study_analysis(args)
     with BrowserStudyStore(
         args.directory, readonly=command in ("export", "report", "partitions")
@@ -419,6 +454,16 @@ def _study_analysis(args):
     with handle as source:
         if args.study_command == "verify-analysis":
             return verify_browser_study_analysis(source, load_browser_study_analysis(args.report))
+        if args.study_command == "verify-variants":
+            return verify_browser_variants(source, load_browser_study_analysis(args.report))
+        if args.study_command == "compare-variants":
+            return compare_browser_variants(
+                source,
+                args.candidates or None,
+                baseline=args.baseline,
+                confidence=args.confidence,
+                details=args.details,
+            )
         return analyze_browser_study(
             source,
             args.candidate,
@@ -493,15 +538,31 @@ def _browser_policy(args):
         args.dataset,
         args.plan,
         args.spec,
-        args.responses,
         *(root / fixture.path for fixture in plan.fixtures),
     )
+    if args.benchmark_command == "browser-policy":
+        inputs = (*inputs, args.responses)
     _require_visual_output(args.output, inputs, label="Browser policy")
+    if args.benchmark_command == "browser-policy":
+        provider = RecordedBrowserPolicyProvider.load(args.responses)
+    else:
+        key = None
+        if args.api_key_env is not None:
+            key = os.environ.get(args.api_key_env)
+            if not key:
+                raise ValueError("Configured model bearer environment variable is unset or empty")
+        provider = HTTPBrowserPolicyProvider(
+            args.endpoint,
+            args.model,
+            api_key=key,
+            timeout_ms=args.request_timeout_ms,
+            max_response_bytes=args.max_response_bytes,
+        )
     evidence = run_browser_policy(
         BenchmarkDataset.load(args.dataset),
         plan,
         BrowserPolicySpec.load(args.spec, plan=plan),
-        RecordedBrowserPolicyProvider.load(args.responses),
+        provider,
         timeout_ms=args.timeout_ms,
     )
     evidence.save(args.output)
@@ -569,7 +630,7 @@ def _benchmark(args):
         return _export_visual_frame(args)
     if command == "browser-visual-html":
         return _visual_html(args)
-    if command == "browser-policy":
+    if command in ("browser-policy", "browser-policy-http"):
         return _browser_policy(args)
     if command == "browser-replay-policy":
         return replay_browser_policy(BrowserPolicyEvidence.load(args.archive), rerun=args.rerun)

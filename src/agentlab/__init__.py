@@ -12,11 +12,14 @@ from .browser_episode import EpisodePolicy, EpisodeStep, EpisodeTask, EpisodeTra
 from .browser_html import write_browser_report
 from .browser_policy import (
     BrowserPolicyEvidence,
+    BrowserPolicyProvider,
+    BrowserPolicyRequest,
     BrowserPolicySpec,
     RecordedBrowserPolicyProvider,
     replay_browser_policy,
     run_browser_policy,
 )
+from .browser_policy_http import BrowserPolicyHTTPError, HTTPBrowserPolicyProvider
 from .browser_report import compare_browser_runs
 from .browser_store import BrowserRunStore
 from .browser_study import BrowserStudy, BrowserStudyRun, BrowserStudyStore
@@ -32,6 +35,7 @@ from .browser_study_archive import (
 )
 from .browser_study_graph import BrowserStudyDependency
 from .browser_study_matrix import BrowserStudyMatrix
+from .browser_study_variants import compare_browser_variants, verify_browser_variants
 from .browser_visual import (
     BrowserVisualEvidence,
     BrowserVisualFrame,
@@ -54,6 +58,9 @@ __all__ = [
     "BrowserOutcome",
     "BrowserPlan",
     "BrowserPolicyEvidence",
+    "BrowserPolicyHTTPError",
+    "BrowserPolicyProvider",
+    "BrowserPolicyRequest",
     "BrowserPolicySpec",
     "BrowserRun",
     "BrowserRunStore",
@@ -71,6 +78,7 @@ __all__ = [
     "EpisodeStep",
     "EpisodeTask",
     "EpisodeTrace",
+    "HTTPBrowserPolicyProvider",
     "MiniWoBAction",
     "MiniWoBSuite",
     "Plan",
@@ -82,6 +90,7 @@ __all__ = [
     "analyze_browser_study",
     "capture_browser_visual",
     "compare_browser_runs",
+    "compare_browser_variants",
     "compare_browser_visual",
     "compare_experiments",
     "decode_viewport_png",
@@ -96,6 +105,7 @@ __all__ = [
     "run_browser_policy",
     "run_miniwob",
     "verify_browser_study_analysis",
+    "verify_browser_variants",
     "write_browser_report",
     "write_browser_study_archive",
     "write_browser_visual_report",

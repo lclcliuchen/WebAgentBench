@@ -70,6 +70,44 @@ SCENE_ASSETS = {
         "common/special/tic-tac-toe/o.png": "69cf28b082bcf4eeff65f9ceb4bc8600b6e2a7c6f8acdaceb30435b98137ec87",
     },
 }
+_JQUERY = "core/jquery-ui/external/jquery/jquery.js"
+_PINNED_JQUERY = {_JQUERY: WIDGET_ASSETS[_JQUERY]}
+SCENE_ASSETS.update(
+    {
+        "jquery": _PINNED_JQUERY,
+        "cube": {
+            "common/special/drag-cube/cube.css": "69497b56a0a62fd15f268e2b8d2469b2d44b1a74071be337d99f240ecb7f09c2",
+            "common/special/drag-cube/cube.js": "1918a3d201bab64bcd070f8e4565162077a012ff5fead5c60f55bf886303c5f1",
+            "common/special/drag-cube/blank.png": "47e44a83e8debe7374243e1a4e7b86917ad3922d21556fd9c74797ab4a9b4264",
+        },
+        "pagination": {
+            **_PINNED_JQUERY,
+            "common/special/search-engine/jquery.twbsPagination.min.js": "201107d483fcdcfc15729d89ad2a79396b0bc3f8839a6b3b2e95e7af3f6db0fb",
+        },
+        "editor": {
+            **_PINNED_JQUERY,
+            "common/special/text-editor/quill.snow.css": "f30ae6c12c7dbf1bbcad25904abfef7dc56340f482ed4ba71cd5d05bffefcbbb",
+            "common/special/text-editor/quill.min.js": "86c95c548361e9963f42564fb712f5d76d562b2cca1299e22f885b937da9d90d",
+        },
+        "checkbox-digits": {
+            f"common/special/checkbox-numbers/ch_{digit}.png": digest
+            for digit, digest in enumerate(
+                (
+                    "232c7f3106837500910564d35155f1a06a2d95f8939f87c9b5d0801dc48c55fe",
+                    "69a408b3f1859c4e3ef5973a5362322f2df740dccb59c4448dba5b430cc89c05",
+                    "5fa4fae7ee713a9d75fddb5064236ac2e1645217e2379f9732b83731b618a5ec",
+                    "112e0b4e5e1cad652821a3c0431b7a9c0afb9985c00afaf9451791933c15b2d7",
+                    "90e297031a9fecd6016d4227d068a49c31b26cc212648a024eeff9e182fc05a0",
+                    "872e25c4eba83f49a3806406fd0722c401343fabffebd6987729f8aeaafba7f9",
+                    "300589af6b4fcb48f6ffa730b278d44c4794e14dba37ea9a2f8f4af49e3a99d3",
+                    "a33bdeb6f61c84f278527b64992ba7b109f85c34611667c6063f28bee19b63cd",
+                    "cbc46ab5434b5c409587896318e7ba054c74cad1087616a4d88db1b9e9d2323b",
+                    "27e96b8b591249ec37ac703941c4500df289fd00bea9bc1f7e40dfca496e72ea",
+                )
+            )
+        },
+    }
+)
 SHAPE_NODES = "#area_svg > :is(circle, rect, polygon, text)"
 MOVABLE_SHAPES = "#area_svg > :is(circle, rect:not([id=shape-container]), polygon)"
 PIE_LABELS = "#divWheel [id=wheelnav-divWheel-spreadertitle], #divWheel text[id*='-title-']"
@@ -77,6 +115,12 @@ DROPDOWN_LABELS = (
     ".selectric .button, .selectric-items:visible li:not([data-index='0']), #buttons button"
 )
 BOARD_CELLS = tuple(f"Cell {index + 1}" for index in range(9))
+PIXEL_CELLS = tuple(f"Pixel {index + 1}" for index in range(28))
+MOVIE_INPUTS = "#area input[type=text]"
+MOVIE_SUBMIT = "#area > button, #area .submit-row > button, #area div.final, #area div.ui-submit"
+SEARCH_CONTROLS = (
+    "#search, #page-content .search-title, " "#pagination li:not(.first, .last, .prev, .next) > a"
+)
 
 
 @dataclass(frozen=True)
@@ -108,6 +152,8 @@ class _TaskSpec:
     field_labels: tuple[str, ...] = ()
     keep_prompt: bool = False
     wait_accordion: bool = False
+    optional_field: bool = False
+    empty_fragment: bool = False
 
 
 TASKS = {
@@ -908,5 +954,147 @@ TASKS = {
         context_size=1,
         keep_prompt=True,
         scene_assets="color-picker",
+    ),
+    "click-checkboxes-soft": _TaskSpec(
+        "ClickCheckboxesSoftTask",
+        "2cf9530da48c9f87dd84318db17a1a617856e20312237f4964d78eef37a81b60",
+        ("check", "uncheck", "submit"),
+        labels="#boxes label",
+        checks="#boxes input[type=checkbox]",
+        widget_assets=True,
+    ),
+    "click-test": _TaskSpec(
+        "ClickTestTask",
+        "daa326de996985f6dc7d0a9d4d071d69685e809f05576d328f0764f1c66a8aa4",
+        ("click",),
+        labels="#area button",
+    ),
+    "click-test-2": _TaskSpec(
+        "ClickTest2Task",
+        "8f48bfe4d45a5ec736e38651bd501438d3252f639cd0fdd6547eafa141708d47",
+        ("click",),
+        labels="#area button",
+    ),
+    "click-test-transfer": _TaskSpec(
+        "ClickTestTransferTask",
+        "d898157feacd5c08497f7a0c4c7b1dc8e0360b7efea62122d6076ad623f302d2",
+        ("click",),
+        labels="#area button",
+    ),
+    "copy-paste": _TaskSpec(
+        "CopyPasteTask",
+        "2a9596734936dfa3bd55dba3abab9a379f876c4c6ca54ae6805e7e181b658c12",
+        ("fill", "submit"),
+        field="#answer-input",
+        context="#area textarea",
+        context_mode="source-text",
+        context_size=1,
+    ),
+    "copy-paste-2": _TaskSpec(
+        "CopyPaste2Task",
+        "e33b4236820bfc6b165efd523a8102c848bb399a65cb90e97cdb8c6834c555cc",
+        ("fill", "submit"),
+        field="#answer-input",
+        context="#area textarea",
+        context_mode="source-text",
+        context_size=3,
+    ),
+    "daily-calendar": _TaskSpec(
+        "DailyCalendarTask",
+        "312a0f44ede576652c9db6e6e7d9b4f4d1d836a429faaf963abf6ac35cc865cb",
+        ("slot-range", "fill", "submit"),
+        field="#event-name",
+        optional_field=True,
+        context="#area",
+        context_mode="day-planner",
+        context_size=(3, 5),
+        submit="#create-event .create",
+        scene_assets="jquery",
+    ),
+    "drag-cube": _TaskSpec(
+        "DragCubeTask",
+        "d47bf550826029079166e8701e2842aa6504fb37ec157af17613d7e24acdb0a6",
+        ("drag", "submit"),
+        context=".cube .cube-image.active",
+        context_mode="cube",
+        context_size=1,
+        pointer="#wrapper .viewport",
+        directions=("left", "right", "up", "down"),
+        scene_assets="cube",
+    ),
+    "generate-number": _TaskSpec(
+        "GenerateNumberTask",
+        "9e911715129bdfbc579bd20e4938d80667de8fc1a76d04181a85f032dcb7551f",
+        ("click", "submit"),
+        labels="#generate",
+        context="#display-number",
+        context_mode="number-draw",
+        context_size=1,
+        submit="#submit",
+        scene_assets="jquery",
+    ),
+    "hot-cold": _TaskSpec(
+        "HotColdTask",
+        "80c3f1bce92c1a6e188409648e7557842ec3321a26610c6dc36ada10290c36bc",
+        ("probe", "point-click"),
+        context="#display",
+        context_mode="heat-signal",
+        context_size=1,
+        pointer="#touch-area",
+        scene_assets="jquery",
+    ),
+    "multi-layouts": _TaskSpec(
+        "MultiLayoutsTask",
+        "e3037895be59fc09cc9b24d9db59150e2f555911176a1ea588b645da5c612f67",
+        ("fill-field", "submit"),
+        labels=MOVIE_INPUTS,
+        label_mode="movie-form",
+        fields=MOVIE_INPUTS,
+        submit=MOVIE_SUBMIT,
+        scene_assets="jquery",
+    ),
+    "multi-orderings": _TaskSpec(
+        "MultiOrderingsTask",
+        "f139ef6ad9c53d1448a4e90d9b30f896a0864d4659512728048426688e19cf42",
+        ("fill-field", "submit"),
+        labels=MOVIE_INPUTS,
+        label_mode="movie-form",
+        fields=MOVIE_INPUTS,
+        submit=MOVIE_SUBMIT,
+        scene_assets="jquery",
+    ),
+    "number-checkboxes": _TaskSpec(
+        "NumberCheckboxesTask",
+        "141c283ffd63514deba3cd1bd288931c8afdd301af0e3699942ede82a978fc88",
+        ("check", "uncheck", "submit"),
+        labels="#checkboxes input",
+        fixed_labels=PIXEL_CELLS,
+        checks="#checkboxes input",
+        context="#area aside div:visible img",
+        context_mode="digit-grid",
+        context_size=1,
+        scene_assets="checkbox-digits",
+    ),
+    "search-engine": _TaskSpec(
+        "SearchEngineTask",
+        "6bc2c629001797b047d540ceac33d967445830cc2e0c4426c40364c726350020",
+        ("fill", "click"),
+        labels=SEARCH_CONTROLS,
+        label_mode="search-results",
+        field="#search-text",
+        context="#area",
+        context_mode="search-results",
+        context_size=(1, 4),
+        scene_assets="pagination",
+        empty_fragment=True,
+    ),
+    "text-editor": _TaskSpec(
+        "TextEditorTask",
+        "d376e4a8e0eafae58937222fd97e1c608d5abacb9f8fe19ab5408dec26e85811",
+        ("format-text", "submit"),
+        context="#editor .ql-editor",
+        context_mode="editor",
+        context_size=(1, 32),
+        scene_assets="editor",
     ),
 }

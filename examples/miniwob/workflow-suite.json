@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "name": "official-miniwob-local-workflows",
+  "cases": [
+    {"id": "button", "task": "click-test", "seed": 42, "max_actions": 1, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "button-choice", "task": "click-test-2", "seed": 73, "max_actions": 1, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "button-transfer", "task": "click-test-transfer", "seed": 42, "max_actions": 1, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {
+      "id": "button-wrong", "task": "click-test-2", "seed": 42, "max_actions": 1, "timeout_ms": 6500,
+      "policy": {"type": "script", "actions": [{"type": "click", "label": "TWO"}]}
+    },
+    {"id": "calendar", "task": "daily-calendar", "seed": 2, "max_actions": 3, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "calendar-budget", "task": "daily-calendar", "seed": 2, "max_actions": 1, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "copy", "task": "copy-paste", "seed": 73, "max_actions": 2, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "copy-multiple", "task": "copy-paste-2", "seed": 42, "max_actions": 2, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "cube", "task": "drag-cube", "seed": 73, "max_actions": 10, "timeout_ms": 8500, "policy": {"type": "reference"}},
+    {"id": "digit", "task": "number-checkboxes", "seed": 73, "max_actions": 29, "timeout_ms": 8500, "policy": {"type": "reference"}},
+    {"id": "editor", "task": "text-editor", "seed": 73, "max_actions": 2, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "editor-color", "task": "text-editor", "seed": 10, "max_actions": 2, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "find-heat", "task": "hot-cold", "seed": 42, "max_actions": 20, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "movie-layout", "task": "multi-layouts", "seed": 73, "max_actions": 4, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "movie-order", "task": "multi-orderings", "seed": 42, "max_actions": 4, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "number", "task": "generate-number", "seed": 73, "max_actions": 12, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "search", "task": "search-engine", "seed": 2, "max_actions": 5, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "synonyms", "task": "click-checkboxes-soft", "seed": 42, "max_actions": 7, "timeout_ms": 6500, "policy": {"type": "reference"}}
+  ]
+}

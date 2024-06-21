@@ -481,7 +481,9 @@ def _run_episode(
             if episode_policy is None:
                 decision, reason, result = task._evaluate(state, frame, completed)
             else:
-                decision, reason, result = episode_policy(task, current, state, frame, completed)
+                decision, reason, result = episode_policy(
+                    task, current, state, frame, completed, deadline=deadline
+                )
             step = EpisodeStep(current, state, frame, decision)
             trace_bytes += len(json_text(step.to_dict()))
             if trace_bytes > _MAX_CASE_TRACE_BYTES:

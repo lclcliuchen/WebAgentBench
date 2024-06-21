@@ -11,8 +11,28 @@ from operator import add, mul, sub
 from pathlib import Path, PurePosixPath
 from time import monotonic
 
+from ._miniwob_editor import (
+    _FORMATS,
+    _apply_format,
+    _editor_reference,
+    _editor_runs,
+    _editor_span,
+    _verify_editor_transition,
+)
 from ._miniwob_exploration import EXPLORATION_REFERENCES
+from ._miniwob_forms import (
+    FORM_REFERENCES,
+    _validate_form_frame,
+    _verify_form_transition,
+)
 from ._miniwob_gestures import _perform_gesture, _place_shape, _pointer_drag
+from ._miniwob_pointer import (
+    _HEAT_LIMITS,
+    POINTER_REFERENCES,
+    _slot_range,
+    _validate_pointer_frame,
+    _verify_pointer_transition,
+)
 from ._miniwob_selection import (
     SELECTION_REFERENCES,
     _hex_color,
@@ -72,8 +92,17 @@ _HEADERS = {
     "Referrer-Policy": "no-referrer",
 }
 _TARGET_ACTIONS = ("click", "check", "uncheck", "select", "focus", "hover", "highlight")
-_LABELED_ACTIONS = (*_TARGET_ACTIONS, "adjust", "fill-field", "place")
-_GESTURE_ACTIONS = ("mark", "drag", "resize", "scroll-edge", "stroke")
+_LABELED_ACTIONS = (*_TARGET_ACTIONS, "adjust", "fill-field", "place", "format-text")
+_GESTURE_ACTIONS = (
+    "mark",
+    "drag",
+    "resize",
+    "scroll-edge",
+    "stroke",
+    "probe",
+    "point-click",
+    "slot-range",
+)
 _DIRECTIONS = {
     "drag": ("left", "right", "up", "down", "inside"),
     "resize": ("smaller", "larger"),
@@ -138,6 +167,13 @@ class MiniWoBAction:
                 _text(data["label"], "MiniWoB field label"),
                 field_text=_text(data["text"], "MiniWoB field input", empty=True),
             )
+        if kind == "format-text":
+            _fields(data, {"type", "label", "text"}, "MiniWoB editor formatting")
+            if data["label"] not in _FORMATS:
+                raise ValueError("Unknown MiniWoB editor style")
+            return cls(
+                kind, data["label"], field_text=_text(data["text"], "MiniWoB formatted text")
+            )
         if kind == "submit":
             _fields(data, {"type"}, "MiniWoB submit action")
             return cls(kind)
@@ -180,6 +216,12 @@ class MiniWoBAction:
             _fields(data, {"type", "label", "x", "y"}, "MiniWoB shape placement")
             label = _text(data["label"], "MiniWoB shape label")
             return cls(kind, label, point=_local_point([data["x"], data["y"]], _TRANSFER_LIMIT))
+        if kind in ("probe", "point-click"):
+            _fields(data, {"type", "x", "y"}, "MiniWoB heat-map point")
+            return cls(kind, point=_local_point([data["x"], data["y"]], _HEAT_LIMITS))
+        if kind == "slot-range":
+            _fields(data, {"type", "start", "end"}, "MiniWoB calendar range")
+            return cls(kind, order=_slot_range(data["start"], data["end"]))
         if kind in tuple(_DIRECTIONS):
             _fields(
                 data,
@@ -201,7 +243,7 @@ class MiniWoBAction:
             result["label"] = self.value
         if self.kind == "fill":
             result["text"] = self.value
-        if self.kind == "fill-field":
+        if self.kind in ("fill-field", "format-text"):
             result["text"] = self.field_text
         if self.kind == "select-many":
             result["labels"] = list(self.selection)
@@ -209,8 +251,10 @@ class MiniWoBAction:
             result["source"], result["destination"] = self.order
         if self.kind == "adjust":
             result["number"] = self.number
-        if self.kind in ("mark", "place"):
+        if self.kind in ("mark", "place", "probe", "point-click"):
             result["x"], result["y"] = self.point
+        if self.kind == "slot-range":
+            result["start"], result["end"] = self.order
         if self.kind == "stroke":
             result["points"] = [list(point) for point in self.stroke]
         if self.kind in _DIRECTIONS:
@@ -588,6 +632,10 @@ class _Frame:
             ):
                 raise ValueError("MiniWoB slider observation is outside the task's integer range")
             _validate_spatial_frame(spec.context_mode, context, labels)
+            _validate_pointer_frame(spec.context_mode, context)
+            if spec.context_mode == "editor":
+                _editor_runs(context)
+        _validate_form_frame(spec, context, labels)
         _validate_selection_frame(spec.label_mode, spec.context_mode, context, labels)
         if spec.label_mode == "grid-list" and (len(labels) != 9 or len(set(labels)) != 9):
             raise ValueError("Invalid MiniWoB grid ordering")
@@ -930,9 +978,21 @@ def _project_values(labels, subset, observed, default):
     return [values.get(label, default) for label in labels]
 
 
-def _frame(page, instance, spec, deadline):
-    if page.url != instance.url:
+def _fixture_location(page, instance, spec):
+    expected = instance.url
+    actual = page.url
+    if actual == expected:
+        return
+    if not spec.empty_fragment or actual != expected + "#":
         raise _TaskError("outside_fixture")
+    # The pinned search fixture uses an empty anchor for its terminal result click.
+    page.evaluate(
+        "() => history.replaceState(history.state, '', location.pathname + location.search)"
+    )
+
+
+def _frame(page, instance, spec, deadline):
+    _fixture_location(page, instance, spec)
     page.set_default_timeout(_remaining(deadline))
     reward, done, _, info = instance.validate(page, [])
     if info.get("error") is not None or "RAW_REWARD_GLOBAL" not in info:
@@ -943,16 +1003,24 @@ def _frame(page, instance, spec, deadline):
             locator.is_checked(timeout=_remaining(deadline))
             for locator in page.locator(spec.checks).all()
         ]
-        if spec.checks
+        if spec.checks and spec.context_mode != "digit-grid"
         else []
     )
+    if spec.context_mode == "digit-grid":
+        _remaining(deadline)
+        checked = page.locator(spec.checks).evaluate_all("nodes => nodes.map(node => node.checked)")
     if spec.multi_select or spec.selected_buttons:
         selected = page.locator("option:checked" if spec.multi_select else ".selected")
         checked = [option.and_(selected).count() == 1 for option in page.locator(spec.labels).all()]
     checked = _project_values(labels, spec.check_labels, checked, False)
-    value = (
-        page.locator(spec.field).input_value(timeout=_remaining(deadline)) if spec.field else None
-    )
+    value = None
+    if spec.field:
+        field = page.locator(spec.field)
+        value = (
+            ""
+            if spec.optional_field and not field.count()
+            else field.input_value(timeout=_remaining(deadline))
+        )
     data = {
         "labels": labels,
         "checked": checked,
@@ -978,6 +1046,11 @@ def _label_index(frame, action):
 
 
 def _action_positions(frame, action, spec=None):
+    if action.kind == "format-text":
+        return () if _editor_span(frame.context[0], action.field_text) is not None else None
+    if spec is not None and spec.context_mode == "day-planner":
+        expected_size = 3 if action.kind == "slot-range" else 4
+        return () if len(frame.context) == expected_size else None
     if action.kind in _LABELED_ACTIONS:
         position = _label_index(frame, action)
         if position is None:
@@ -1103,8 +1176,12 @@ def _wait_for_accordion(page, deadline):
 
 
 def _act(page, instance, spec, action, frame, deadline, timeout_error):
-    if page.url != instance.url:
-        raise _TaskError("outside_fixture")
+    _fixture_location(page, instance, spec)
+    if (
+        spec.context_mode in ("editor", "day-planner")
+        and _action_positions(frame, action, spec) is None
+    ):
+        raise _TaskError("invalid_target")
     timeout = _remaining(deadline)
     if action.kind == "fill":
         page.locator(spec.field).fill(action.value, timeout=timeout)
@@ -1125,6 +1202,8 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
             _wait_for_accordion(page, deadline)
     elif action.kind in _GESTURE_ACTIONS:
         _perform_gesture(page, spec, action, deadline)
+    elif action.kind == "format-text":
+        _apply_format(page, spec, frame, action, deadline)
     else:
         if tuple(_read_labels(page, spec, deadline)) != frame.labels:
             raise _TaskError("changed_controls")
@@ -1204,7 +1283,16 @@ def _choose_action(case, goal, frame, steps, initial=None):
         return next((rule.action for rule in case.rules if rule.matches(frame, len(steps))), None)
     if case.actions is not None:
         return case.actions[len(steps)] if len(steps) < len(case.actions) else None
-    observed = SPATIAL_REFERENCES.get(case.task) or SELECTION_REFERENCES.get(case.task)
+    if case.task == "text-editor":
+        return _case_action(_editor_reference(goal, frame), case.task)
+    if case.task in POINTER_REFERENCES:
+        action = POINTER_REFERENCES[case.task](case.task, goal, frame, steps)
+        return _case_action(action, case.task) if action is not None else None
+    observed = (
+        SPATIAL_REFERENCES.get(case.task)
+        or SELECTION_REFERENCES.get(case.task)
+        or FORM_REFERENCES.get(case.task)
+    )
     if observed:
         action = observed(case.task, goal, frame)
         return _case_action(action, case.task) if action is not None else None
@@ -1444,7 +1532,7 @@ def _reveals_controls(task, spec, frame, action, observed):
             return True
         matching_expander = f"Open {action.value.removeprefix('Choose ')}"
         return matching_expander in frame.labels or matching_expander in observed.labels
-    if spec.label_mode in ("dropdown", "pie"):
+    if spec.label_mode in ("dropdown", "pie", "search-results"):
         return True
     return action.value in spec.navigation_labels or (
         task == "click-tab-2-hard" and action.value.isdecimal()
@@ -1549,6 +1637,9 @@ def _verify_transition(task, spec, frame, action, observed, positions):
             raise ValueError("MiniWoB trace controls changed during a completed action")
     dynamic_widget = (
         _verify_spatial_transition(spec.context_mode, frame, action, observed)
+        or _verify_pointer_transition(spec.context_mode, frame, action, observed)
+        or _verify_form_transition(spec.context_mode, frame, action, observed)
+        or (spec.context_mode == "editor" and _verify_editor_transition(frame, action, observed))
         or _verify_selection_transition(
             spec.label_mode, spec.context_mode, frame, action, observed, positions
         )

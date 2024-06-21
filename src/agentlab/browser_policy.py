@@ -1,4 +1,4 @@
-"""Typed offline inference and portable decision evidence for browser fixtures."""
+"""Typed model decisions and portable evidence for local browser fixtures."""
 
 from base64 import b64decode, b64encode
 from binascii import Error as Base64Error
@@ -210,7 +210,7 @@ def _response(request_id, action_id):
 
 
 class BrowserPolicyProvider(Protocol):
-    """Protocol for trusted, synchronous, local model inference."""
+    """Protocol for trusted, synchronous model inference over fixture observations."""
 
     provider_id: str
     model_id: str
@@ -293,18 +293,19 @@ def _working_plan(plan, spec):
 
 
 class _Decisions:
-    def __init__(self, source_plan, spec, predict):
+    def __init__(self, source_plan, spec, predict, *, predict_before=None):
         self.source_plan = source_plan
         self.spec = spec
         self.spec_id = spec.id
         self.plan_id = source_plan.id
         self.predict = predict
+        self.predict_before = predict_before
         self.calls = []
         self.stops = {}
         self.selected = {case.case_id: {} for case in spec.cases}
         self.cases = {case.case_id: case for case in spec.cases}
 
-    def decide(self, task, page, state, frame, index):
+    def decide(self, task, page, state, frame, index, *, deadline=None):
         task._validate_frame(frame)
         decision, reason, result = task._evaluate(state, frame, index)
         if reason != "no_matching_rule":
@@ -333,7 +334,10 @@ class _Decisions:
         )
         if len(json_text(request.to_dict())) > _MAX_REQUEST_BYTES:
             raise ValueError("Typed model request exceeds the per-call byte budget")
-        response = self.predict(request)
+        if self.predict_before is None or deadline is None:
+            response = self.predict(request)
+        else:
+            response = self.predict_before(request, deadline)
         _version(response, {"request_id", "action_id"}, "Browser policy decision")
         if response["request_id"] != request.id:
             raise ValueError("Browser policy response does not match its typed request")
@@ -447,7 +451,7 @@ def run_browser_policy(
     *,
     timeout_ms=DEFAULT_TIMEOUT_MS,
 ) -> BrowserPolicyEvidence:
-    """Run bounded local model decisions inside the existing Chromium fixture sandbox."""
+    """Run bounded model decisions inside the existing local Chromium fixture sandbox."""
     _validate_timeout(timeout_ms)
     dataset = BenchmarkDataset.from_dict(dataset.to_dict())
     plan = _validated_plan(dataset, plan)
@@ -456,7 +460,9 @@ def run_browser_policy(
         provider = RecordedBrowserPolicyProvider.from_dict(provider.to_dict())
     identity = _provider_labels(provider.provider_id, provider.model_id)
     working = _working_plan(plan, spec)
-    controller = _Decisions(plan, spec, provider.predict)
+    controller = _Decisions(
+        plan, spec, provider.predict, predict_before=getattr(provider, "predict_before", None)
+    )
     with _open_chromium(working, episode_policy=controller.decide) as (chromium, execute):
         outcomes = tuple(execute(task, timeout_ms) for task in working.tasks)
     compiled = _validated_plan(dataset, controller.compile(working))

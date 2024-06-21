@@ -215,23 +215,43 @@ The Python API includes `BrowserVisualSpec`, `capture_browser_visual`, and
 `BrowserVisualEvidence.load`. Use `.png(case_id, step)` to read an original
 image, with step numbers starting at zero.
 
-### Replay recorded browser policy decisions
+### Run and replay browser policy decisions
 
-Expose verified observations and a finite set of action IDs to a browser policy.
-The recorded provider returns a decision for the exact request identifier,
-including the observed values and previous choices. Each decision selects one
-declared action or abstains. The archive stores the decision budget, calls,
-chosen actions, trace, and local fixtures.
+Browser policies receive typed observations from sealed local fixtures and a
+finite set of action IDs. Each decision chooses one declared action or abstains.
+The recorded provider looks up the exact request ID, which binds the observation
+values, available choices, and call position.
 
 ```sh
 agentlab benchmark browser-policy examples/browser/visual/dataset.json \
   examples/browser/visual/plan.json examples/browser/policy/spec.json \
-  examples/browser/policy/responses.json policy.zip
-agentlab benchmark browser-replay-policy policy.zip --rerun
+  examples/browser/policy/responses.json policy.json
+agentlab benchmark browser-replay-policy policy.json --rerun
 ```
 
-`browser-replay-policy` rebuilds the action sequence and verifies the run. Use
-`--rerun` to exercise the recorded decisions in local Chromium.
+Use `browser-policy-http` with an explicit Chat Completions endpoint that supports
+JSON-object responses and `max_completion_tokens`. Set the bearer token in the
+environment variable named by `--api-key-env`, or omit that flag for a local
+endpoint that accepts unauthenticated requests. Plain HTTP requires a literal
+loopback address. Network endpoints use verified HTTPS. [Chat Completions request and response fields](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+
+```sh
+agentlab benchmark browser-policy-http examples/browser/visual/dataset.json \
+  examples/browser/visual/plan.json examples/browser/policy/spec.json policy.json \
+  --endpoint http://127.0.0.1:8000/v1/chat/completions --model local-model
+```
+
+The HTTP adapter sends typed fixture observations and allowed action IDs to the
+configured model. It validates one complete JSON decision, enforces response
+size and request deadlines, and leaves the browser within the same local fixture
+scope. Use `--request-timeout-ms` to set the request deadline and `--timeout-ms`
+for the whole case. Each request uses the earlier deadline.
+
+The portable archive stores fixture bytes, typed requests and decisions, and
+the verified trace. The bearer token stays in the HTTP transport.
+`browser-replay-policy` reconstructs the action sequence and verifies the
+trace. Use `--rerun` to exercise the captured decisions in local Chromium
+offline.
 
 ### Compare variants across a browser study
 
@@ -355,17 +375,42 @@ Use `--baseline` to select another reference or `--archive` to read a portable
 study file. Verification recomputes the analysis from its original snapshot.
 The Python functions are `analyze_browser_study` and `verify_browser_study_analysis`.
 
+#### Compare multiple variants on the same cohort
+
+```sh
+agentlab benchmark study init examples/browser/study-variants.json variants-study
+agentlab benchmark study prepare variants-study
+agentlab benchmark study run variants-study
+agentlab benchmark study compare-variants variants-study --details > variants.json
+agentlab benchmark study verify-variants variants-study variants.json
+```
+
+Every ranking uses exactly the case slots measured in the baseline and every
+selected candidate. Coverage counts show eligible slots before the intersection,
+and `--details` identifies which candidates excluded each slot. A study with no
+common measured slots yields no ranking. Tied variants share a tier.
+
+The [order review example](examples/browser/study-variants.json) compares a repeat
+of the control with a variant that changes the order quantity. Each arm uses
+the same fixtures and grading rules.
+
+The ranking gives each measured seed cluster equal weight. Directional p-values
+use Holm adjustment across the declared candidate family. Confidence intervals
+describe each individual candidate, and group-level tests are exploratory.
+Declare the candidate family before inspecting the outcomes. Use `--archive`
+to compare a portable study, or `compare_browser_variants` from Python.
+
 ## Run official MiniWoB tasks locally
 
 The optional MiniWoB adapter calls BrowserGym 0.14.2's task setup and validator on the original MiniWoB++ pages. The adapter serves SHA-256-verified assets from memory in a fresh offline Chromium context for each case. [BrowserGym MiniWoB setup](https://github.com/ServiceNow/BrowserGym/blob/b9e68945ef28dfbdae6304a19a39f1fc977c9d63/browsergym/miniwob/README.md)
 
 | Task group | Supported tasks |
 | --- | --- |
-| Buttons, links, and choices | `choose-list`, `click-button`, `click-button-sequence`, `click-checkboxes`, `click-checkboxes-large`, `click-checkboxes-transfer`, `click-link`, `click-option`, `click-scroll-list`, `click-widget` |
-| Revealing content and navigation | `click-collapsible`, `click-collapsible-nodelay`, `click-collapsible-2`, `click-collapsible-2-nodelay`, `click-dialog`, `click-dialog-2`, `click-menu`, `click-menu-2`, `click-pie`, `click-pie-nodelay`, `click-tab`, `click-tab-2`, `click-tab-2-easy`, `click-tab-2-medium`, `click-tab-2-hard`, `navigate-tree` |
-| Text and forms | `choose-date`, `choose-date-easy`, `choose-date-medium`, `choose-date-nodelay`, `enter-date`, `enter-text`, `enter-text-2`, `enter-text-dynamic`, `enter-time`, `find-word`, `focus-text`, `focus-text-2`, `form-sequence`, `form-sequence-2`, `form-sequence-3`, `highlight-text`, `highlight-text-2`, `read-table`, `read-table-2`, `resize-textarea`, `scroll-text`, `scroll-text-2`, `unicode-test`, `use-autocomplete`, `use-autocomplete-nodelay` |
-| Shapes, drawing, and color | `bisect-angle`, `circle-center`, `click-color`, `click-shades`, `click-shape`, `count-shape`, `count-sides`, `drag-box`, `drag-circle`, `drag-shapes`, `drag-shapes-2`, `drag-single-shape`, `draw-circle`, `draw-line`, `find-midpoint`, `grid-coordinate`, `identify-shape`, `right-angle`, `use-colorwheel`, `use-colorwheel-2` |
-| Ordering, games, and numeric widgets | `ascending-numbers`, `drag-items`, `drag-items-grid`, `drag-sort-numbers`, `find-greatest`, `guess-number`, `odd-or-even`, `simple-algebra`, `simple-arithmetic`, `tic-tac-toe`, `use-slider`, `use-slider-2`, `use-spinner`, `visual-addition` |
+| Buttons, links, and choices | `choose-list`, `click-button`, `click-button-sequence`, `click-checkboxes`, `click-checkboxes-large`, `click-checkboxes-soft`, `click-checkboxes-transfer`, `click-link`, `click-option`, `click-scroll-list`, `click-test`, `click-test-2`, `click-test-transfer`, `click-widget` |
+| Revealing content and navigation | `click-collapsible`, `click-collapsible-nodelay`, `click-collapsible-2`, `click-collapsible-2-nodelay`, `click-dialog`, `click-dialog-2`, `click-menu`, `click-menu-2`, `click-pie`, `click-pie-nodelay`, `click-tab`, `click-tab-2`, `click-tab-2-easy`, `click-tab-2-medium`, `click-tab-2-hard`, `navigate-tree`, `search-engine` |
+| Text and forms | `choose-date`, `choose-date-easy`, `choose-date-medium`, `choose-date-nodelay`, `copy-paste`, `copy-paste-2`, `daily-calendar`, `enter-date`, `enter-text`, `enter-text-2`, `enter-text-dynamic`, `enter-time`, `find-word`, `focus-text`, `focus-text-2`, `form-sequence`, `form-sequence-2`, `form-sequence-3`, `highlight-text`, `highlight-text-2`, `multi-layouts`, `multi-orderings`, `read-table`, `read-table-2`, `resize-textarea`, `scroll-text`, `scroll-text-2`, `text-editor`, `unicode-test`, `use-autocomplete`, `use-autocomplete-nodelay` |
+| Shapes, drawing, and color | `bisect-angle`, `circle-center`, `click-color`, `click-shades`, `click-shape`, `count-shape`, `count-sides`, `drag-box`, `drag-circle`, `drag-cube`, `drag-shapes`, `drag-shapes-2`, `drag-single-shape`, `draw-circle`, `draw-line`, `find-midpoint`, `grid-coordinate`, `identify-shape`, `right-angle`, `use-colorwheel`, `use-colorwheel-2` |
+| Ordering, games, and numeric widgets | `ascending-numbers`, `drag-items`, `drag-items-grid`, `drag-sort-numbers`, `find-greatest`, `generate-number`, `guess-number`, `hot-cold`, `number-checkboxes`, `odd-or-even`, `simple-algebra`, `simple-arithmetic`, `tic-tac-toe`, `use-slider`, `use-slider-2`, `use-spinner`, `visual-addition` |
 
 Install `.[miniwob]` in a separate Python 3.11 or 3.12 environment. The pinned BrowserGym release uses Playwright 1.44, so this extra and the regular `.[browser]` extra use separate environments. Point `--assets` at the official repository's `miniwob/html` directory at commit `7fd85d71a4b60325c6585396ec4f48377d049838`. [Pinned MiniWoB++ source](https://github.com/Farama-Foundation/miniwob-plusplus/tree/7fd85d71a4b60325c6585396ec4f48377d049838)
 
@@ -381,6 +426,7 @@ agentlab benchmark miniwob examples/miniwob/scene-suite.json --assets "$MINIWOB_
 agentlab benchmark miniwob examples/miniwob/widget-suite.json --assets "$MINIWOB_HTML"
 agentlab benchmark miniwob examples/miniwob/exploration-suite.json --assets "$MINIWOB_HTML"
 agentlab benchmark miniwob examples/miniwob/spatial-suite.json --assets "$MINIWOB_HTML"
+agentlab benchmark miniwob examples/miniwob/workflow-suite.json --assets "$MINIWOB_HTML"
 ```
 
 A suite's cases specify `id`, `task`, `seed`, `max_actions`, `timeout_ms`, and `policy`. A `reference` policy uses the task's goal and observations. A `script` policy supplies an ordered `actions` list. A `rules` policy evaluates its ordered rules after each observation and executes the first rule whose `when` conditions all match. The last rule may have an empty `when` for a fallback. With no match, the episode ends as `actions_exhausted`. The observation suite uses one rule set to take different tab paths on two seeds. [Reference and script suite](examples/miniwob/suite.json) [Observation suite](examples/miniwob/observation-suite.json)
@@ -409,6 +455,9 @@ Each rule has an `action`. Actions and observations are constrained to each task
 | `mark` | integer `x` and `y` | Click a point in the task's bounded SVG plot |
 | `stroke` | `points` with 2 to 37 integer `[x, y]` pairs | Draw one continuous stroke inside the declared SVG plot |
 | `place` | observed `label`, integer `x` and `y` | Drag the center of a visible shape to a position in the declared SVG plot |
+| `probe`, `point-click` | integer `x` and `y` | Read a heat signal at a position in the puzzle or click that position |
+| `slot-range` | inclusive zero-based `start` and `end` half-hour slots | Drag across one to three half-hour slots in the local day planner |
+| `format-text` | format `label` and exact visible `text` | Apply a supported editor toolbar style to one word or the full visible paragraph |
 | `drag` | task-specific `direction` | Drag the declared shape left, right, up, down, or into the larger box |
 | `resize` | `axis` of `width` or `height`, `direction` of `smaller` or `larger` | Drag the textarea's resize handle |
 | `scroll-edge` | `direction` of `top` or `bottom` | Scroll the task's textarea with a native wheel action |
@@ -422,6 +471,8 @@ The widget suite includes multi-step date selection, visible autocomplete sugges
 The exploration suite includes animated disclosures, nested menus, calendar paging, compound forms, and canvas polygon outlines. The number board records its initial visible values and uses rendered positions to identify the blank tiles that remain after the first move. [Exploration suite](examples/miniwob/exploration-suite.json)
 
 The spatial suite covers native drawing strokes, two-dimensional sorting, SVG shape transfers, radial menus, a compound dropdown, color swatches, and a seeded tic-tac-toe board. It records the rendered SVG path and shape bounds, and retains fractional geometric scores and the board's raw draw reward. It also includes a rejected stroke and an incomplete calendar episode. [Spatial and selection suite](examples/miniwob/spatial-suite.json)
+
+The workflow suite draws a digit from its rendered reference, pages through synthetic search results, selects a free calendar range, and formats text with the editor toolbar. The copy tasks transfer the visible fixture text within Chromium while leaving the system clipboard available to other applications. The cube and heat puzzle policies use the visible face and temperature feedback to choose their next actions. [Local workflow suite](examples/miniwob/workflow-suite.json)
 
 The trace records the original goal, observations, completed actions, binary and raw task rewards, and whether BrowserGym ended the episode or the local budget or policy stopped it. Replay recomputes each action from the preceding observation and checks the trace and asset identities. Live replay repeats the cases and compares the full trace on the recorded runtime versions. In Python, use `run_miniwob(MiniWoBSuite.load(path), assets)` and `replay_miniwob(suite, trace)`.
 

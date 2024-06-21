@@ -76,19 +76,81 @@ def _place_shape(page, spec, action, position, deadline):
     _pointer_drag(page, source, (left + x + adjustment, top + y + adjustment))
 
 
+def _select_calendar_slots(page, action, deadline):
+    start, end = action.order
+    slots = page.locator("#area .half-hour")
+    if slots.count() != 48 or page.locator("#newEvent").count():
+        raise _TaskError("changed_controls")
+    first, last = slots.nth(start), slots.nth(end)
+    first.evaluate(
+        "slot => slot.scrollIntoView({block: 'center', behavior: 'instant'})",
+        timeout=_remaining(deadline),
+    )
+    origin, target = _box(first, deadline), _box(last, deadline)
+    x = origin["x"] + origin["width"] - 3
+    page.mouse.move(x, _center(origin)[1])
+    page.mouse.down()
+    try:
+        # Keep the pointer outside the draft overlay while extending the selection.
+        page.mouse.move(x - 1, _center(target)[1])
+        draft = _box(page.locator("#newEvent"), deadline)
+        page.mouse.move(*_center(draft))
+    finally:
+        page.mouse.up()
+    page.locator("#create-event").wait_for(state="visible", timeout=_remaining(deadline))
+
+
+def _turn_cube(page, control, action, deadline):
+    center = _center(_box(control, deadline))
+    dx, dy = {"left": (-34, 0), "right": (34, 0), "up": (0, -45), "down": (0, 45)}[action.value]
+    cube = control.locator(".cube")
+    page.mouse.move(*center)
+    page.wait_for_timeout(min(42, _remaining(deadline)))
+    before = cube.get_attribute("style", timeout=_remaining(deadline))
+    page.mouse.down()
+    try:
+        page.mouse.move(center[0] + dx, center[1] + dy)
+        for _ in range(8):
+            if cube.get_attribute("style", timeout=_remaining(deadline)) != before:
+                break
+            page.wait_for_timeout(min(6, _remaining(deadline)))
+    finally:
+        page.mouse.up()
+    unchanged = 0
+    previous = before
+    while unchanged < 3:
+        page.wait_for_timeout(min(23, _remaining(deadline)))
+        current = cube.get_attribute("style", timeout=_remaining(deadline))
+        unchanged = unchanged + 1 if current == previous else 0
+        previous = current
+    if previous == before:
+        raise _TaskError("changed_controls")
+
+
 def _perform_gesture(page, spec, action, deadline):
+    if action.kind == "slot-range":
+        _select_calendar_slots(page, action, deadline)
+        return
     control = page.locator(spec.pointer)
+    if spec.context_mode == "cube":
+        _turn_cube(page, control, action, deadline)
+        return
     if action.kind == "stroke":
         _draw_stroke(page, control, action, deadline)
         return
     box = _box(control, deadline)
     source = _center(box)
-    if action.kind == "mark":
+    if action.kind in ("mark", "probe", "point-click"):
         # The pinned plots use page X and page Y minus the fixed query height.
         x, y = action.point[0] - box["x"], action.point[1] + 50 - box["y"]
         if not 0 <= x < box["width"] or not 0 <= y < box["height"]:
             raise _TaskError("changed_controls")
-        control.click(position={"x": x, "y": y}, timeout=_remaining(deadline))
+        if action.kind == "mark":
+            control.click(position={"x": x, "y": y}, timeout=_remaining(deadline))
+        elif action.kind == "probe":
+            page.mouse.move(action.point[0], action.point[1] + 50)
+        else:
+            page.mouse.click(action.point[0], action.point[1] + 50)
         return
     if action.kind == "scroll-edge":
         page.mouse.move(*source)
