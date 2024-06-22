@@ -457,6 +457,7 @@ Each rule has an `action`. Actions and observations are constrained to each task
 | `place` | observed `label`, integer `x` and `y` | Drag the center of a visible shape to a position in the declared SVG plot |
 | `probe`, `point-click` | integer `x` and `y` | Read a heat signal at a position in the puzzle or click that position |
 | `slot-range` | inclusive zero-based `start` and `end` half-hour slots | Drag across one to three half-hour slots in the local day planner |
+| `orient` | integer `face` from 1 to 6 | Turn the cube using bounded drags and record the face shown at the end |
 | `format-text` | format `label` and exact visible `text` | Apply a supported editor toolbar style to one word or the full visible paragraph |
 | `drag` | task-specific `direction` | Drag the declared shape left, right, up, down, or into the larger box |
 | `resize` | `axis` of `width` or `height`, `direction` of `smaller` or `larger` | Drag the textarea's resize handle |

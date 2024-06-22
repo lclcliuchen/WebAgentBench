@@ -102,6 +102,7 @@ _GESTURE_ACTIONS = (
     "probe",
     "point-click",
     "slot-range",
+    "orient",
 )
 _DIRECTIONS = {
     "drag": ("left", "right", "up", "down", "inside"),
@@ -222,6 +223,12 @@ class MiniWoBAction:
         if kind == "slot-range":
             _fields(data, {"type", "start", "end"}, "MiniWoB calendar range")
             return cls(kind, order=_slot_range(data["start"], data["end"]))
+        if kind == "orient":
+            _fields(data, {"type", "face"}, "MiniWoB cube orientation")
+            face = data["face"]
+            if type(face) is not int or not 1 <= face <= 6:
+                raise ValueError("MiniWoB cube face must be an integer from 1 to 6")
+            return cls(kind, number=face)
         if kind in tuple(_DIRECTIONS):
             _fields(
                 data,
@@ -255,6 +262,8 @@ class MiniWoBAction:
             result["x"], result["y"] = self.point
         if self.kind == "slot-range":
             result["start"], result["end"] = self.order
+        if self.kind == "orient":
+            result["face"] = self.number
         if self.kind == "stroke":
             result["points"] = [list(point) for point in self.stroke]
         if self.kind in _DIRECTIONS:

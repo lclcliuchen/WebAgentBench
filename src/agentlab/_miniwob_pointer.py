@@ -57,13 +57,7 @@ def _cube_reference(task, goal, frame, steps):
     current = frame.context[0]
     if current == match[1]:
         return {"type": "submit"}
-    if match[1] in ("1", "6"):
-        direction = "up" if match[1] == "1" else "down"
-    elif current in ("1", "6"):
-        direction = "up" if current == "1" else "down"
-    else:
-        direction = "right"
-    return {"type": "drag", "direction": direction}
+    return {"type": "orient", "face": int(match[1])}
 
 
 def _heat_band(point, probe):
@@ -119,7 +113,9 @@ def _validate_pointer_frame(mode, context):
 
 
 def _verify_pointer_transition(mode, frame, action, observed):
-    if mode == "cube" and action.kind == "drag":
+    if mode == "cube" and action.kind == "orient":
+        if observed.context != (str(action.number),) or observed.terminated:
+            raise ValueError("MiniWoB cube did not reach the requested face")
         return True
     if mode == "heat-signal":
         if action.kind == "probe" and (not observed.context[0] or observed.terminated):

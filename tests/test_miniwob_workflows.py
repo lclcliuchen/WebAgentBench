@@ -35,6 +35,7 @@ class WorkflowMiniWoBTests(unittest.TestCase):
             {"type": "point-click", "x": 154, "y": 124},
             {"type": "slot-range", "start": 18, "end": 20},
             {"type": "format-text", "label": "Blue", "text": "Visible word"},
+            {"type": "orient", "face": 5},
         )
         for action in cases:
             self.assertEqual(MiniWoBAction.from_dict(action).to_dict(), action)
@@ -45,6 +46,8 @@ class WorkflowMiniWoBTests(unittest.TestCase):
             {**cases[2], "start": -1},
             {**cases[3], "label": "custom CSS"},
             {**cases[3], "script": "console.log(1)"},
+            {**cases[4], "face": False},
+            {**cases[4], "face": 7},
         ):
             with self.subTest(action=action), self.assertRaises(ValueError):
                 MiniWoBAction.from_dict(action)
@@ -66,6 +69,19 @@ class WorkflowMiniWoBTests(unittest.TestCase):
         for fake in (["One quiet word", "Blue:0,9"], ["One quiet text", "Blue:4,9"]):
             with self.subTest(fake=fake), self.assertRaises(ValueError):
                 _verify_editor_transition(before, action, _frame("text-editor", context=fake))
+
+    def test_cube_replay_requires_the_requested_face(self):
+        before = _frame("drag-cube", context=["6"])
+        action = MiniWoBAction.from_dict({"type": "orient", "face": 5})
+        with self.assertRaisesRegex(ValueError, "requested face"):
+            _verify_transition(
+                "drag-cube",
+                TASKS["drag-cube"],
+                before,
+                action,
+                _frame("drag-cube", context=["4"]),
+                (),
+            )
 
     def test_calendar_replay_rejects_a_changed_busy_slot_and_forged_draft(self):
         spec = TASKS["daily-calendar"]
@@ -151,3 +167,7 @@ class WorkflowMiniWoBTests(unittest.TestCase):
             episodes["copy-multiple"]["initial"]["context"][1],
             episodes["copy-multiple"]["steps"][0]["after"]["value"],
         )
+        turn = episodes["cube"]["steps"][0]
+        self.assertEqual(turn["action"], {"type": "orient", "face": 3})
+        self.assertEqual(turn["after"]["context"], ["3"])
+        self.assertEqual(len(episodes["cube"]["steps"]), 2)

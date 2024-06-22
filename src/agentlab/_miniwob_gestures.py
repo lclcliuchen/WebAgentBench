@@ -1,5 +1,7 @@
 """Execute bounded pointer interactions on the declared local MiniWoB controls."""
 
+import re
+
 from ._miniwob_views import _scroll_state
 from .browser import _remaining, _TaskError
 
@@ -100,9 +102,9 @@ def _select_calendar_slots(page, action, deadline):
     page.locator("#create-event").wait_for(state="visible", timeout=_remaining(deadline))
 
 
-def _turn_cube(page, control, action, deadline):
+def _turn_cube(page, control, movement, deadline):
     center = _center(_box(control, deadline))
-    dx, dy = {"left": (-34, 0), "right": (34, 0), "up": (0, -45), "down": (0, 45)}[action.value]
+    dx, dy = movement
     cube = control.locator(".cube")
     page.mouse.move(*center)
     page.wait_for_timeout(min(42, _remaining(deadline)))
@@ -127,13 +129,46 @@ def _turn_cube(page, control, action, deadline):
         raise _TaskError("changed_controls")
 
 
+def _cube_movement(face, pitch, yaw):
+    if face in (1, 6):
+        target, current, axis, sign = (264 if face == 1 else 88), pitch, 1, -1
+    elif 46 <= pitch <= 130 or 220 <= pitch <= 308:
+        target, current, axis, sign = (180 if 90 < pitch < 270 else 0), pitch, 1, -1
+    elif 90 < pitch < 270:
+        target, current, axis, sign = (0, 177, 86, 0, 269)[face - 1], yaw, 0, -1
+    else:
+        target, current, axis, sign = (0, 0, 269, 177, 86)[face - 1], yaw, 0, 1
+    delta = (target - current + 180) % 360 - 180
+    amount = min(50, max(7, round(abs(delta) / 2.7))) * sign
+    amount = amount if delta >= 0 else -amount
+    return (amount, 0) if axis == 0 else (0, amount)
+
+
+def _orient_cube(page, control, face, deadline):
+    active = control.locator(".cube-image.active")
+    cube = control.locator(".cube")
+    while not cube.get_attribute("style", timeout=_remaining(deadline)):
+        page.wait_for_timeout(min(20, _remaining(deadline)))
+    for _ in range(8):
+        if active.text_content(timeout=_remaining(deadline)) == str(face):
+            return
+        style = cube.get_attribute("style", timeout=_remaining(deadline)) or ""
+        angles = re.search(r"rotateX\((-?[\d.]+)deg\) rotateY\((-?[\d.]+)deg\)", style)
+        if angles is None:
+            raise _TaskError("changed_controls")
+        pitch, yaw = (float(angle) % 360 for angle in angles.groups())
+        _turn_cube(page, control, _cube_movement(face, pitch, yaw), deadline)
+    if active.text_content(timeout=_remaining(deadline)) != str(face):
+        raise _TaskError("changed_controls")
+
+
 def _perform_gesture(page, spec, action, deadline):
     if action.kind == "slot-range":
         _select_calendar_slots(page, action, deadline)
         return
     control = page.locator(spec.pointer)
-    if spec.context_mode == "cube":
-        _turn_cube(page, control, action, deadline)
+    if action.kind == "orient":
+        _orient_cube(page, control, action.number, deadline)
         return
     if action.kind == "stroke":
         _draw_stroke(page, control, action, deadline)

@@ -1014,12 +1014,11 @@ TASKS = {
     "drag-cube": _TaskSpec(
         "DragCubeTask",
         "d47bf550826029079166e8701e2842aa6504fb37ec157af17613d7e24acdb0a6",
-        ("drag", "submit"),
+        ("orient", "submit"),
         context=".cube .cube-image.active",
         context_mode="cube",
         context_size=1,
         pointer="#wrapper .viewport",
-        directions=("left", "right", "up", "down"),
         scene_assets="cube",
     ),
     "generate-number": _TaskSpec(
