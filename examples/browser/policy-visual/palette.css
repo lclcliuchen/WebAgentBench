@@ -1,0 +1,17 @@
+body {
+  margin: 12px;
+  font: 14px sans-serif;
+}
+
+.swatch {
+  width: 80px;
+  height: 64px;
+}
+
+.sample-a .swatch {
+  background-color: #c83737;
+}
+
+.sample-b .swatch {
+  background-color: #215bc5;
+}

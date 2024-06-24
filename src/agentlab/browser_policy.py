@@ -32,6 +32,12 @@ from .browser_episode import (
     _Rule,
     _Transition,
 )
+from .browser_policy_visual import (
+    BrowserPolicyImage,
+    BrowserPolicyViewport,
+    _policy_screenshot,
+    _PolicyImages,
+)
 from .browser_report import _read_run, _validated_plan
 from .model import _fields, _label, fingerprint, json_text, load_json
 
@@ -178,9 +184,10 @@ class BrowserPolicyRequest:
     call_index: int
     observations: tuple[tuple[str, str, Answer | None], ...]
     actions: tuple[tuple[str, _PolicyAction], ...]
+    image: BrowserPolicyImage | None = None
 
     def _payload(self):
-        return {
+        payload = {
             "schema_version": _VERSION,
             "dataset_id": self.dataset_id,
             "plan_id": self.plan_id,
@@ -195,6 +202,9 @@ class BrowserPolicyRequest:
             ],
             "actions": [{"id": name, "action": action.to_dict()} for name, action in self.actions],
         }
+        if self.image is not None:
+            payload["image"] = self.image.to_dict()
+        return payload
 
     @property
     def id(self):
@@ -293,19 +303,23 @@ def _working_plan(plan, spec):
 
 
 class _Decisions:
-    def __init__(self, source_plan, spec, predict, *, predict_before=None):
+    def __init__(
+        self, source_plan, spec, predict, *, predict_before=None, viewport=None, recorded_image=None
+    ):
         self.source_plan = source_plan
         self.spec = spec
         self.spec_id = spec.id
         self.plan_id = source_plan.id
         self.predict = predict
         self.predict_before = predict_before
+        self.images = None if viewport is None else _PolicyImages(viewport)
+        self.recorded_image = recorded_image
         self.calls = []
         self.stops = {}
         self.selected = {case.case_id: {} for case in spec.cases}
         self.cases = {case.case_id: case for case in spec.cases}
 
-    def decide(self, task, page, state, frame, index, *, deadline=None):
+    def decide(self, task, page, state, frame, index, *, deadline=None, browser_page=None):
         task._validate_frame(frame)
         decision, reason, result = task._evaluate(state, frame, index)
         if reason != "no_matching_rule":
@@ -318,6 +332,16 @@ class _Decisions:
                 "case_call_budget" if index >= case.max_calls else "total_call_budget"
             )
             return None, "no_matching_rule", None
+        image = None
+        if self.images is not None:
+            if self.recorded_image is not None:
+                image = self.recorded_image(call_index)
+            elif browser_page is not None and deadline is not None:
+                png = _policy_screenshot(browser_page, page, task, frame, deadline)
+                image = BrowserPolicyImage(self.images.viewport, png)
+            else:
+                raise ValueError("Visual policy decisions require a verified browser capture")
+            image = self.images.add(image)
         request = BrowserPolicyRequest(
             self.source_plan.dataset_id,
             self.plan_id,
@@ -331,6 +355,7 @@ class _Decisions:
                 for (name, value), signal in zip(frame, task.observations, strict=True)
             ),
             case.actions,
+            image,
         )
         if len(json_text(request.to_dict())) > _MAX_REQUEST_BYTES:
             raise ValueError("Typed model request exceeds the per-call byte budget")
@@ -345,6 +370,11 @@ class _Decisions:
         options = dict(case.actions)
         if action_id is not None and (not isinstance(action_id, str) or action_id not in options):
             raise ValueError("Browser policy response must select a declared action ID or null")
+        if image is not None and action_id is not None and browser_page is not None:
+            if _policy_screenshot(browser_page, page, task, frame, deadline) != image.png:
+                raise ValueError(
+                    "Browser policy screenshot changed while waiting for the model decision"
+                )
         self.calls.append(_PolicyCall(request, action_id))
         if action_id is None:
             self.stops[task.case_id] = "model_abstained"
@@ -383,9 +413,10 @@ class BrowserPolicyEvidence:
     stops: tuple[tuple[str, str], ...]
     compiled_plan: BrowserPlan
     run: BrowserRun
+    viewport: BrowserPolicyViewport | None = None
 
     def _report(self):
-        return {
+        report = {
             "format": _FORMAT,
             "dataset_id": self.dataset.id,
             "plan_id": self.plan.id,
@@ -396,6 +427,9 @@ class BrowserPolicyEvidence:
             "stops": dict(self.stops),
             "run": self.run.to_dict(),
         }
+        if self.viewport is not None:
+            report["visual"] = self.viewport.to_dict()
+        return report
 
     @property
     def id(self):
@@ -405,6 +439,16 @@ class BrowserPolicyEvidence:
         """Return all verified decisions and outcomes without the bundled fixture bytes."""
         report = self._report()
         return {**report, "evidence_id": fingerprint(report)}
+
+    def screenshot(self, case_id: str, step: int) -> bytes:
+        """Return the exact PNG used for the selected model decision."""
+        if type(step) is not int:
+            raise ValueError("Policy screenshot steps require a zero-based integer")
+        for call in self.calls:
+            request = call.request
+            if request.case_id == case_id and request.step == step and request.image is not None:
+                return request.image.png
+        raise ValueError("No policy screenshot for the requested case and step")
 
     def response_provider(self):
         """Build an exact offline lookup provider from the captured exchanges."""
@@ -440,6 +484,7 @@ def _evidence(dataset, plan, spec, identity, controller, compiled, run):
         tuple(sorted(controller.stops.items())),
         compiled,
         run,
+        None if controller.images is None else controller.images.viewport,
     )
 
 
@@ -450,20 +495,31 @@ def run_browser_policy(
     provider: BrowserPolicyProvider,
     *,
     timeout_ms=DEFAULT_TIMEOUT_MS,
+    viewport: BrowserPolicyViewport | None = None,
 ) -> BrowserPolicyEvidence:
     """Run bounded model decisions inside the existing local Chromium fixture sandbox."""
     _validate_timeout(timeout_ms)
     dataset = BenchmarkDataset.from_dict(dataset.to_dict())
     plan = _validated_plan(dataset, plan)
     spec = BrowserPolicySpec.from_dict(spec.to_dict(), plan=plan)
+    if viewport is not None and not isinstance(viewport, BrowserPolicyViewport):
+        raise ValueError("Visual policies require a BrowserPolicyViewport")
     if isinstance(provider, RecordedBrowserPolicyProvider):
         provider = RecordedBrowserPolicyProvider.from_dict(provider.to_dict())
     identity = _provider_labels(provider.provider_id, provider.model_id)
     working = _working_plan(plan, spec)
     controller = _Decisions(
-        plan, spec, provider.predict, predict_before=getattr(provider, "predict_before", None)
+        plan,
+        spec,
+        provider.predict,
+        predict_before=getattr(provider, "predict_before", None),
+        viewport=viewport,
     )
-    with _open_chromium(working, episode_policy=controller.decide) as (chromium, execute):
+    options = {} if viewport is None else {"viewport": viewport.size}
+    with _open_chromium(working, episode_policy=controller.decide, **options) as (
+        chromium,
+        execute,
+    ):
         outcomes = tuple(execute(task, timeout_ms) for task in working.tasks)
     compiled = _validated_plan(dataset, controller.compile(working))
     result = BrowserRun(
@@ -473,10 +529,12 @@ def run_browser_policy(
         dataset,
         plan,
         _evidence(dataset, plan, spec, identity, controller, compiled, result).to_dict(),
+        images=controller.images,
     )
 
 
-def _verify(dataset, plan, report):
+def _verify(dataset, plan, report, *, images=None):
+    visual_fields = {"visual"} if isinstance(report, dict) and "visual" in report else set()
     _fields(
         report,
         {
@@ -490,6 +548,7 @@ def _verify(dataset, plan, report):
             "stops",
             "run",
             "evidence_id",
+            *visual_fields,
         },
         "Browser policy evidence",
     )
@@ -500,10 +559,16 @@ def _verify(dataset, plan, report):
     ):
         raise ValueError("Browser policy evidence does not match its dataset and episode plan")
     spec = BrowserPolicySpec.from_dict(report["spec"], plan=plan)
+    viewport = BrowserPolicyViewport.from_dict(report["visual"]) if visual_fields else None
+    if viewport != (None if images is None else images.viewport):
+        raise ValueError(
+            "Browser policy screenshot inventory does not match its visual configuration"
+        )
     identity_record = report["provider"]
     _fields(identity_record, {"id", "model"}, "Browser policy provider identity")
     identity = _provider_labels(identity_record["id"], identity_record["model"])
-    calls = iter(_list(report["calls"], 0, spec.max_calls, "Browser policy inference records"))
+    raw_calls = _list(report["calls"], 0, spec.max_calls, "Browser policy inference records")
+    calls = iter(raw_calls)
 
     def recorded(request):
         call = next(calls, None)
@@ -512,12 +577,19 @@ def _verify(dataset, plan, report):
             raise ValueError("Recorded model request differs from the verified episode observation")
         return call["response"]
 
+    def recorded_image(index):
+        record = raw_calls[index] if index < len(raw_calls) else None
+        _fields(record, {"request", "response"}, "Recorded visual policy call")
+        request = record["request"]
+        identity = request.get("image") if isinstance(request, dict) else None
+        return images.resolve(identity)
+
     working = _working_plan(plan, spec)
     run_report = report["run"]
     raw_outcomes = run_report.get("outcomes") if isinstance(run_report, dict) else None
     outcomes = _list(raw_outcomes, len(working.tasks), len(working.tasks), "Model policy outcomes")
     documents = {fixture.path for fixture in plan.fixtures if fixture.resource[1] == "document"}
-    controller = _Decisions(plan, spec, recorded)
+    controller = _Decisions(plan, spec, recorded, viewport=viewport, recorded_image=recorded_image)
     for task, raw in zip(working.tasks, outcomes, strict=True):
         outcome = BrowserOutcome._from_dict(raw)
         if outcome.case_id != task.case_id or outcome.episode is None:
@@ -534,6 +606,8 @@ def _verify(dataset, plan, report):
                 raise ValueError("Recorded response does not produce the verified browser decision")
     if next(calls, None) is not None:
         raise ValueError("Browser policy evidence has calls outside the verified episode trace")
+    if images is not None and controller.images.images.keys() != images.images.keys():
+        raise ValueError("Browser policy screenshot inventory contains unreferenced PNGs")
     compiled = _validated_plan(dataset, controller.compile(working))
     run, _, _ = _read_run(compiled, run_report, role="Model policy", allow_partial=False)
     result = _evidence(dataset, plan, spec, identity, controller, compiled, run)
@@ -544,7 +618,12 @@ def _verify(dataset, plan, report):
 
 def _load(path):
     bundle = _read_json(path, _MAX_BUNDLE_BYTES)
-    _fields(bundle, {"dataset", "plan", "assets", "evidence"}, "Portable browser policy evidence")
+    image_fields = {"images"} if isinstance(bundle, dict) and "images" in bundle else set()
+    _fields(
+        bundle,
+        {"dataset", "plan", "assets", "evidence", *image_fields},
+        "Portable browser policy evidence",
+    )
     dataset = BenchmarkDataset.from_dict(bundle["dataset"])
     plan_doc = bundle["plan"]
     _fields(plan_doc, {"schema_version", "dataset_id", "fixtures", "tasks"}, "Portable policy plan")
@@ -579,13 +658,34 @@ def _load(path):
         bundle["dataset"]
     ) != json_text(dataset.to_dict()):
         raise ValueError("Portable browser policy plan or dataset is not canonical")
-    return _verify(dataset, plan, bundle["evidence"])
+    report = bundle["evidence"]
+    visual = isinstance(report, dict) and "visual" in report
+    if visual != bool(image_fields):
+        raise ValueError("Portable policy screenshot inventory must match its visual configuration")
+    images = (
+        _PolicyImages.decode(BrowserPolicyViewport.from_dict(report["visual"]), bundle["images"])
+        if visual
+        else None
+    )
+    return _verify(dataset, plan, report, images=images)
+
+
+def _evidence_images(evidence):
+    images = None if evidence.viewport is None else _PolicyImages(evidence.viewport)
+    for call in evidence.calls:
+        image = call.request.image
+        if image is not None:
+            if images is None:
+                raise ValueError("Browser policy screenshot requires a declared capture viewport")
+            images.add(image)
+    return images
 
 
 def _save(evidence, path):
     dataset = BenchmarkDataset.from_dict(evidence.dataset.to_dict())
     plan = _validated_plan(dataset, evidence.plan)
-    verified = _verify(dataset, plan, evidence.to_dict())
+    images = _evidence_images(evidence)
+    verified = _verify(dataset, plan, evidence.to_dict(), images=images)
     bundle = {
         "dataset": verified.dataset.to_dict(),
         "plan": verified.plan.to_dict(),
@@ -595,6 +695,8 @@ def _save(evidence, path):
         },
         "evidence": verified.to_dict(),
     }
+    if images is not None:
+        bundle["images"] = images.encode()
     data = json_text(bundle).encode("ascii") + b"\n"
     if len(data) > _MAX_BUNDLE_BYTES:
         raise ValueError("Portable browser policy evidence exceeds its byte budget")
@@ -615,7 +717,8 @@ def replay_browser_policy(evidence: BrowserPolicyEvidence, *, rerun=False):
     """Verify recorded decisions and optionally reproduce them in a fresh Chromium run."""
     dataset = BenchmarkDataset.from_dict(evidence.dataset.to_dict())
     plan = _validated_plan(dataset, evidence.plan)
-    verified = _verify(dataset, plan, evidence.to_dict())
+    images = _evidence_images(evidence)
+    verified = _verify(dataset, plan, evidence.to_dict(), images=images)
     receipt = {
         "evidence_id": verified.id,
         "compiled_plan_id": verified.compiled_plan.id,
@@ -623,6 +726,8 @@ def replay_browser_policy(evidence: BrowserPolicyEvidence, *, rerun=False):
         "verified_calls": len(verified.calls),
         "rerun": None,
     }
+    if images is not None:
+        receipt["verified_images"] = len(images.images)
     if rerun:
         actual = run_browser_policy(
             dataset,
@@ -630,6 +735,7 @@ def replay_browser_policy(evidence: BrowserPolicyEvidence, *, rerun=False):
             verified.spec,
             verified.response_provider(),
             timeout_ms=verified.run.timeout_ms,
+            viewport=verified.viewport,
         )
         receipt["rerun"] = {
             "evidence_id": actual.id,

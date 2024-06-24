@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "plan_id": "b1120fac7d0b2fd112d8cdbf95b9e1a68fab84193d9a188e1f3bf74a4a580e82",
+  "max_calls": 2,
+  "cases": [
+    {
+      "case_id": "sample-a",
+      "max_calls": 1,
+      "actions": [
+        {
+          "id": "choose-blue",
+          "action": {
+            "type": "click",
+            "target": "select-blue"
+          }
+        },
+        {
+          "id": "choose-red",
+          "action": {
+            "type": "click",
+            "target": "select-red"
+          }
+        }
+      ]
+    },
+    {
+      "case_id": "sample-b",
+      "max_calls": 1,
+      "actions": [
+        {
+          "id": "choose-blue",
+          "action": {
+            "type": "click",
+            "target": "select-blue"
+          }
+        },
+        {
+          "id": "choose-red",
+          "action": {
+            "type": "click",
+            "target": "select-red"
+          }
+        }
+      ]
+    }
+  ]
+}

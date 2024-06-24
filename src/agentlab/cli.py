@@ -30,6 +30,7 @@ from .browser_policy_http import (
     DEFAULT_HTTP_POLICY_TIMEOUT_MS,
     HTTPBrowserPolicyProvider,
 )
+from .browser_policy_visual import BrowserPolicyViewport
 from .browser_report import compare_browser_runs
 from .browser_store import DEFAULT_LEASE_SECONDS, BrowserRunStore, _validate_shard
 from .browser_study import BrowserStudy, BrowserStudyStore
@@ -43,6 +44,7 @@ from .browser_study_archive import (
     merge_browser_study_archives,
     write_browser_study_archive,
 )
+from .browser_study_cases import browser_study_cases, verify_browser_study_cases
 from .browser_study_matrix import BrowserStudyMatrix
 from .browser_study_variants import compare_browser_variants, verify_browser_variants
 from .browser_visual import (
@@ -292,6 +294,7 @@ def _parser():
     policy_http.add_argument("--endpoint", required=True)
     policy_http.add_argument("--model", required=True)
     policy_http.add_argument("--api-key-env", metavar="NAME")
+    policy_http.add_argument("--visual-viewport", metavar="WIDTHxHEIGHT")
     policy_http.add_argument("--fixture-root", type=Path)
     policy_http.add_argument("--timeout-ms", type=_nonnegative, default=DEFAULT_TIMEOUT_MS)
     policy_http.add_argument(
@@ -365,7 +368,11 @@ def _parser():
     verify_variants = study_commands.add_parser(
         "verify-variants", help="verify a saved variant comparison"
     )
-    for command in (analysis, verify, variants, verify_variants):
+    cases = study_commands.add_parser("case-report", help="export verified study case results")
+    verify_cases = study_commands.add_parser(
+        "verify-case-report", help="verify a saved study case report"
+    )
+    for command in (analysis, verify, variants, verify_variants, cases, verify_cases):
         command.add_argument("source", type=Path, help="study directory or portable archive")
         command.add_argument("--archive", action="store_true", help="read a portable archive")
     analysis.add_argument("candidate")
@@ -380,6 +387,9 @@ def _parser():
     variants.add_argument("--confidence", type=float, default=0.95)
     variants.add_argument("--details", action="store_true")
     verify_variants.add_argument("report", type=Path)
+    cases.add_argument("--variant")
+    cases.add_argument("--seed", type=_nonnegative)
+    verify_cases.add_argument("report", type=Path)
     miniwob = benchmark_commands.add_parser(
         "miniwob", help="run pinned official local MiniWoB tasks"
     )
@@ -424,7 +434,14 @@ def _study(args):
                 args.sources, args.output, allow_partial=args.allow_partial
             )
         }
-    if command in ("analyze", "verify-analysis", "compare-variants", "verify-variants"):
+    if command in (
+        "analyze",
+        "verify-analysis",
+        "compare-variants",
+        "verify-variants",
+        "case-report",
+        "verify-case-report",
+    ):
         return _study_analysis(args)
     with BrowserStudyStore(
         args.directory, readonly=command in ("export", "report", "partitions")
@@ -452,6 +469,10 @@ def _study_analysis(args):
         else BrowserStudyStore(args.source, readonly=True)
     )
     with handle as source:
+        if args.study_command == "case-report":
+            return browser_study_cases(source, variant=args.variant, seed=args.seed)
+        if args.study_command == "verify-case-report":
+            return verify_browser_study_cases(source, load_browser_study_analysis(args.report))
         if args.study_command == "verify-analysis":
             return verify_browser_study_analysis(source, load_browser_study_analysis(args.report))
         if args.study_command == "verify-variants":
@@ -543,9 +564,17 @@ def _browser_policy(args):
     if args.benchmark_command == "browser-policy":
         inputs = (*inputs, args.responses)
     _require_visual_output(args.output, inputs, label="Browser policy")
+    viewport = None
     if args.benchmark_command == "browser-policy":
         provider = RecordedBrowserPolicyProvider.load(args.responses)
     else:
+        if args.visual_viewport is not None:
+            width, separator, height = args.visual_viewport.partition("x")
+            if not separator or not (
+                width.isascii() and width.isdecimal() and height.isascii() and height.isdecimal()
+            ):
+                raise ValueError("Policy visual viewport must use WIDTHxHEIGHT")
+            viewport = BrowserPolicyViewport(int(width), int(height))
         key = None
         if args.api_key_env is not None:
             key = os.environ.get(args.api_key_env)
@@ -564,6 +593,7 @@ def _browser_policy(args):
         BrowserPolicySpec.load(args.spec, plan=plan),
         provider,
         timeout_ms=args.timeout_ms,
+        viewport=viewport,
     )
     evidence.save(args.output)
     return evidence.to_dict()

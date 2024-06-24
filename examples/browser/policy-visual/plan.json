@@ -1,0 +1,106 @@
+{
+  "schema_version": 2,
+  "dataset_id": "174aba8d0aa3ecc2f66c906b7f6f1c73281846bc1eedbe990dc243f9336ac5a6",
+  "fixtures": [
+    {
+      "path": "fixture-a.html",
+      "sha256": "322c6b4ad4866fb34b02e766bee94ecb84b3c61aa057c53f29e4d8d7e488c02e"
+    },
+    {
+      "path": "fixture-b.html",
+      "sha256": "4a119066e5d721017492f2e71b3cd045dcfb2212182fc3fb9851be6bee1ac912"
+    },
+    {
+      "path": "palette.css",
+      "sha256": "a03f22378832392b73378e8cf5712de88996425479949dad08628d05313e185f"
+    },
+    {
+      "path": "palette.js",
+      "sha256": "930c0e4c1c6f386067743f24b73caa90fc559ac968ca5dbf58bdd0c6b1314bbf"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "sample-a",
+      "page": "fixture-a.html",
+      "max_steps": 1,
+      "observations": [
+        {
+          "name": "instruction",
+          "type": "text",
+          "target": "instructions"
+        },
+        {
+          "name": "result",
+          "type": "text",
+          "target": "result"
+        }
+      ],
+      "result": "result",
+      "success": [
+        {
+          "observation": "result",
+          "op": "eq",
+          "value": "matched"
+        }
+      ],
+      "failure": [
+        {
+          "observation": "result",
+          "op": "eq",
+          "value": "incorrect"
+        }
+      ],
+      "policy": {
+        "initial_state": "choose",
+        "states": [
+          {
+            "name": "choose",
+            "rules": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "sample-b",
+      "page": "fixture-b.html",
+      "max_steps": 1,
+      "observations": [
+        {
+          "name": "instruction",
+          "type": "text",
+          "target": "instructions"
+        },
+        {
+          "name": "result",
+          "type": "text",
+          "target": "result"
+        }
+      ],
+      "result": "result",
+      "success": [
+        {
+          "observation": "result",
+          "op": "eq",
+          "value": "matched"
+        }
+      ],
+      "failure": [
+        {
+          "observation": "result",
+          "op": "eq",
+          "value": "incorrect"
+        }
+      ],
+      "policy": {
+        "initial_state": "choose",
+        "states": [
+          {
+            "name": "choose",
+            "rules": []
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -3,7 +3,11 @@
 import re
 
 from ._miniwob_canvas import _polygon_sides
+from ._miniwob_directory import _read_directory, _read_directory_labels
 from ._miniwob_editor import _read_editor
+from ._miniwob_feed import _read_feed
+from ._miniwob_inbox import _read_inbox, _read_inbox_labels
+from ._miniwob_tickets import _read_tickets
 from .browser import _remaining, _TaskError
 
 
@@ -226,6 +230,18 @@ def _read_context(page, spec, deadline):
         return _day_context(controls, deadline)
     if spec.context_mode == "editor":
         return _read_editor(controls, deadline)
+    if spec.context_mode == "inbox":
+        return _read_inbox(controls, deadline)
+    if spec.context_mode in ("feed-menu", "feed-selection"):
+        return _read_feed(controls, deadline)
+    if spec.context_mode == "directory":
+        return _read_directory(controls, deadline)
+    if spec.context_mode == "agreement":
+        state = _scroll_state(controls, deadline)
+        enabled = page.locator("#name").is_enabled(timeout=_remaining(deadline))
+        return [",".join(map(str, state)), "enabled" if enabled else "disabled"]
+    if spec.context_mode == "ticket-list":
+        return _read_tickets(controls, deadline)
     if spec.context_mode == "search-results":
         return controls.evaluate(
             """area => [area.querySelector('#pagination .active a')?.textContent.trim() || '',
@@ -363,6 +379,12 @@ def _read_labels(page, spec, deadline):
                     : 'Page ' + node.textContent.trim());
             }"""
         )
+    if spec.label_mode == "inbox":
+        return _read_inbox_labels(controls, deadline)
+    if spec.label_mode == "directory":
+        return _read_directory_labels(controls, deadline)
+    if spec.label_mode == "ticket-list":
+        return [f"Ticket {index + 1}" for index in range(controls.count())]
     if spec.label_mode == "shades":
         return [f"Shade {index}" for index in range(1, controls.count() + 1)]
     if spec.label_mode == "tiles":

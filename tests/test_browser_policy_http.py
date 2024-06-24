@@ -95,7 +95,13 @@ def _server(respond, *, tls_context=None):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             exchanges.append((self.path, self.headers.get("Authorization"), body))
-            request = json.loads(body["messages"][1]["content"])
+            self.user_content = body["messages"][1]["content"]
+            typed_request = (
+                self.user_content
+                if isinstance(self.user_content, str)
+                else self.user_content[0]["text"]
+            )
+            request = json.loads(typed_request)
             respond(self, request)
 
         do_GET = do_POST
@@ -112,6 +118,44 @@ def _server(respond, *, tls_context=None):
         finally:
             server.shutdown()
             thread.join()
+
+
+def _test_tls_context(directory):
+    certificate, private_key, config = (
+        directory / name for name in ("cert.pem", "key.pem", "req.cnf")
+    )
+    config.write_text(
+        "[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=local\n"
+        "[dn]\nCN=Local fixture\n"
+        "[local]\nsubjectAltName=IP:127.0.0.1\n"
+        "basicConstraints=critical,CA:TRUE\n"
+        "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign\n",
+        encoding="ascii",
+    )
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-new",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-config",
+            str(config),
+            "-keyout",
+            str(private_key),
+            "-out",
+            str(certificate),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate, private_key)
+    return context, certificate
 
 
 class HTTPBrowserPolicyTests(unittest.TestCase):
@@ -178,40 +222,7 @@ class HTTPBrowserPolicyTests(unittest.TestCase):
             _reply(handler, body, length=len(body))
 
         with tempfile.TemporaryDirectory() as temp:
-            certificate, private_key, config = (
-                Path(temp) / name for name in ("cert.pem", "key.pem", "req.cnf")
-            )
-            config.write_text(
-                "[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=local\n"
-                "[dn]\nCN=Local fixture\n"
-                "[local]\nsubjectAltName=IP:127.0.0.1\n"
-                "basicConstraints=critical,CA:TRUE\n"
-                "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign\n",
-                encoding="ascii",
-            )
-            subprocess.run(
-                [
-                    "openssl",
-                    "req",
-                    "-new",
-                    "-x509",
-                    "-newkey",
-                    "rsa:2048",
-                    "-nodes",
-                    "-days",
-                    "1",
-                    "-config",
-                    str(config),
-                    "-keyout",
-                    str(private_key),
-                    "-out",
-                    str(certificate),
-                ],
-                check=True,
-                capture_output=True,
-            )
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.load_cert_chain(certificate, private_key)
+            context, certificate = _test_tls_context(Path(temp))
             with _server(respond, tls_context=context) as (host, exchanges):
                 provider = HTTPBrowserPolicyProvider(host, "test", api_key=_SECRET)
                 with self.assertRaisesRegex(BrowserPolicyHTTPError, "connection failed"):

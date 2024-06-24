@@ -72,6 +72,40 @@ SCENE_ASSETS = {
 }
 _JQUERY = "core/jquery-ui/external/jquery/jquery.js"
 _PINNED_JQUERY = {_JQUERY: WIDGET_ASSETS[_JQUERY]}
+_INBOX_ASSETS = {
+    **_PINNED_JQUERY,
+    "common/special/navigate-tree/jquery.treeview.min.js": TREE_ASSETS[
+        "common/special/navigate-tree/jquery.treeview.min.js"
+    ],
+    **{
+        f"common/special/email-inbox/{name}.png": digest
+        for name, digest in {
+            "delete": "8ad69e8d19c866e6dd5a6dfc33d7ffc2001dc2440b1168a69512cdbe89d62945",
+            "forward": "d617e91fd8b0bfb5540aaec5d62f3040bc13198cfd5cc30d041430e296d91985",
+            "left-arrow-white": "c02c687b2aabe57ab3c1359d5b96cd72bbb9905dc17a71bec6e7fb67b61428e3",
+            "left-arrow": "38c89acb2dcc7e03c439e024520ca3e6c1a4352b46d82badbfbc22db2a6f248f",
+            "reply": "e16ebf20e8cd8869c9ed6ac62049c6a4463950f2f3dfd8cc34a4f2ab01e25441",
+            "search": "4a555920ee4706a0cc8d049af8c89fcb4bf810e20cf592f68adcd8b830e199c8",
+            "send": "93b59a3c739f01b53a24ccedcc121c2d2cfac355b91b254a126ec35771c1075f",
+            "star-clicked": "923d28e1b4dcbe0bbcb14185ce1638ae81993beea1ba731936ea593727d76241",
+            "star": "bdc602208c586f8ad33206870f47b76675d0b5ce7ff01abeb324e795ed865fb8",
+        }.items()
+    },
+}
+_FEED_ASSETS = {
+    **_PINNED_JQUERY,
+    **{
+        f"common/special/social-media/{name}.png": digest
+        for name, digest in {
+            "like": "081ca9be70ab63ed5dab9d85ba237618347ec14862de1263dd5bda4e405be6e1",
+            "like-hover": "9004c4a73690125bef7bf5e776f7b83fe1ea0483e84a3e7d3ea420f48d81a8c8",
+            "reply": "638475aea2f7892e2f17268c9f0d5d726f8f447d616cbd3722945b80e528a276",
+            "reply-hover": "306dd3f637969aa1484ee54cac8d25f4c1a3077a22981d085d3a3722a6680817",
+            "retweet": "221131c2bf5f301b4050e403573504e7c8b484cf5a14f9e81ff7d52c4b80df1d",
+            "retweet-hover": "680e7260366605c4c1a5c40ee974d6d7eda0a1f9a003a5755265ac085757d8db",
+        }.items()
+    },
+}
 SCENE_ASSETS.update(
     {
         "jquery": _PINNED_JQUERY,
@@ -88,6 +122,21 @@ SCENE_ASSETS.update(
             **_PINNED_JQUERY,
             "common/special/text-editor/quill.snow.css": "f30ae6c12c7dbf1bbcad25904abfef7dc56340f482ed4ba71cd5d05bffefcbbb",
             "common/special/text-editor/quill.min.js": "86c95c548361e9963f42564fb712f5d76d562b2cca1299e22f885b937da9d90d",
+        },
+        "inbox": _INBOX_ASSETS,
+        "inbox-language": {
+            **_INBOX_ASSETS,
+            "common/special/email-inbox-nl/templates.js": "7f310ee07564a625ab48d8e12eb98cfcdc760e6c864339bb11ac9516855242e7",
+        },
+        "feed-menu": {
+            **_FEED_ASSETS,
+            "common/special/social-media/more.png": "042ccf7b9d9fd3ee4947dd8b5b00016b21e331df78292680c57af2893ffe8c04",
+            "common/special/social-media/more-hover.png": "de705992298ad7e37f23da48e6f54f199f4c96222d88fab7afbf696cc81504ff",
+        },
+        "feed-selection": {
+            **_FEED_ASSETS,
+            "common/special/social-media/share.png": "596fcc3e8289818de8c67643e55d6cdcee41cd6c6054c526d1b4140fe0b1839c",
+            "common/special/social-media/share-hover.png": "8520b8ff076a130679f5cd2d57c2d76d3af83fc45e49118d7fcb5714ae7867f3",
         },
         "checkbox-digits": {
             f"common/special/checkbox-numbers/ch_{digit}.png": digest
@@ -121,6 +170,13 @@ MOVIE_SUBMIT = "#area > button, #area .submit-row > button, #area div.final, #ar
 SEARCH_CONTROLS = (
     "#search, #page-content .search-title, " "#pagination li:not(.first, .last, .prev, .next) > a"
 )
+INBOX_CONTROLS = (
+    "#main:not(.hide) .email-thread, "
+    "#email:not(.hide) :is(#close-email, .email-actions .trash, .email-actions .star, "
+    ".email-reply, .email-forward), #reply:not(.hide) #close-reply, "
+    "#forward:not(.hide) #close-forward"
+)
+DIRECTORY_CONTROLS = "#contact .property a, #pagination li:not(.first, .last, .disabled) > a"
 
 
 @dataclass(frozen=True)
@@ -154,6 +210,23 @@ class _TaskSpec:
     wait_accordion: bool = False
     optional_field: bool = False
     empty_fragment: bool = False
+
+
+def _inbox_task(class_name, digest, scene_assets="inbox"):
+    return _TaskSpec(
+        class_name,
+        digest,
+        ("click", "fill", "submit"),
+        labels=INBOX_CONTROLS,
+        label_mode="inbox",
+        field="#reply:not(.hide) #reply-text, #forward:not(.hide) .forward-sender",
+        optional_field=True,
+        context="#area",
+        context_mode="inbox",
+        context_size=(2, 13),
+        submit="#reply:not(.hide) #send-reply, #forward:not(.hide) #send-forward",
+        scene_assets=scene_assets,
+    )
 
 
 TASKS = {
@@ -1095,5 +1168,105 @@ TASKS = {
         context_mode="editor",
         context_size=(1, 32),
         scene_assets="editor",
+    ),
+    "email-inbox": _inbox_task(
+        "EmailInboxTask", "36f541a8e31a4f1203d3cb4eb49c1a0e5b2e490d9168189afab9641c0bc758f7"
+    ),
+    "email-inbox-delete": _inbox_task(
+        "EmailInboxDeleteTask", "1b025017f9660b370534487e0284d5eb3646a0c0a28b242c7a1b53bc7b468ee4"
+    ),
+    "email-inbox-forward": _inbox_task(
+        "EmailInboxForwardTask", "6dc1a9ae04f523ac0ab58d111be6917fdd3d9bcad782eec998d9c08f2dcf1952"
+    ),
+    "email-inbox-forward-nl": _inbox_task(
+        "EmailInboxForwardNlTask",
+        "8cb335cb0ecd4f09d2a871c1a6854f96c21f14b69b70c66e2e674f3f56debe2a",
+    ),
+    "email-inbox-forward-nl-turk": _inbox_task(
+        "EmailInboxForwardNlTurkTask",
+        "8421aa0a0bf67cbff225276db7426caf61b54b316a033287f4864d53850f856f",
+        "inbox-language",
+    ),
+    "email-inbox-important": _inbox_task(
+        "EmailInboxImportantTask",
+        "a83cfb9dd26d2e050f4ebae79c1f74dbd9221bf6f17fb15c735b1bb3a336beff",
+    ),
+    "email-inbox-nl-turk": _inbox_task(
+        "EmailInboxNlTurkTask",
+        "7716b92d4aa5e6aef8eefd4601d0a5c9c4933173e366eda5cf0afb928680b463",
+        "inbox-language",
+    ),
+    "email-inbox-noscroll": _inbox_task(
+        "EmailInboxNoscrollTask", "b9618f2fc9e7123ba39937a24ce8fbe90efb68b3f0eed4dc39ab1effb2afd3bd"
+    ),
+    "email-inbox-reply": _inbox_task(
+        "EmailInboxReplyTask", "7e10647e3301522ad35bbb92500089e58f45ad6a8db22f7b86887c25dbedbf4f"
+    ),
+    "email-inbox-star-reply": _inbox_task(
+        "EmailInboxStarReplyTask",
+        "a0b1c657ba8c180157ef46127fea323057b8cbbe2db64fc44e62ace6f66d4c67",
+    ),
+    "social-media": _TaskSpec(
+        "SocialMediaTask",
+        "b954f8e8fd1db62a404feb80e29808e1a6bcd55192ae652c2f520e4ec6705647",
+        ("post-control",),
+        context="#area > .media",
+        context_mode="feed-menu",
+        context_size=(5, 9),
+        scene_assets="feed-menu",
+    ),
+    "social-media-all": _TaskSpec(
+        "SocialMediaAllTask",
+        "5ba403cf66abd1a1d78122d134de9ce22b4d9ed22d071699291bf1f3195126fc",
+        ("post-control", "submit"),
+        context="#area > .media",
+        context_mode="feed-selection",
+        context_size=(5, 12),
+        submit="#submitRow button",
+        scene_assets="feed-selection",
+    ),
+    "social-media-some": _TaskSpec(
+        "SocialMediaSomeTask",
+        "da734f669863dc2684ca6cabe049a8ebb673d68970ac19cf7acc7769b9890234",
+        ("post-control", "submit"),
+        context="#area > .media",
+        context_mode="feed-selection",
+        context_size=(5, 12),
+        submit="#submitRow button",
+        scene_assets="feed-selection",
+    ),
+    "phone-book": _TaskSpec(
+        "PhoneBookTask",
+        "2b77ae66bba7f0db4b69f6c668a752f42ef45b166e18ab6f2c149476535c5974",
+        ("click",),
+        labels=DIRECTORY_CONTROLS,
+        label_mode="directory",
+        context="#area",
+        context_mode="directory",
+        context_size=2,
+        scene_assets="pagination",
+    ),
+    "sign-agreement": _TaskSpec(
+        "SignAgreementTask",
+        "8524ee1fafeb6f4a76dd3cf0304da0ae2748d17b912eddf675f9b2d599764958",
+        ("click", "fill", "scroll-edge"),
+        labels="#area button",
+        field="#name",
+        context="#text-area",
+        context_mode="agreement",
+        context_size=2,
+        pointer="#text-area",
+        scene_assets="jquery",
+    ),
+    "buy-ticket": _TaskSpec(
+        "BuyTicketTask",
+        "fbb1bfcc569c6b9c1ce7b2fdbf46f7e4a3abddbc14b7cee1134cf6cfd6601bf3",
+        ("click",),
+        labels="#area .buy-ticket",
+        label_mode="ticket-list",
+        context="#area .flight",
+        context_mode="ticket-list",
+        context_size=4,
+        widget_assets=True,
     ),
 }

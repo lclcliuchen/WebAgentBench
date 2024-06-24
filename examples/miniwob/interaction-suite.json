@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "name": "official-miniwob-local-interactions",
+  "cases": [
+    {"id": "inbox", "task": "email-inbox", "seed": 42, "max_actions": 4, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "inbox-delete", "task": "email-inbox-delete", "seed": 73, "max_actions": 2, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "inbox-forward", "task": "email-inbox-forward", "seed": 42, "max_actions": 4, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "inbox-forward-language", "task": "email-inbox-forward-nl", "seed": 73, "max_actions": 4, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "inbox-forward-paraphrase", "task": "email-inbox-forward-nl-turk", "seed": 4, "max_actions": 4, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "inbox-important", "task": "email-inbox-important", "seed": 42, "max_actions": 2, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "inbox-language", "task": "email-inbox-nl-turk", "seed": 73, "max_actions": 2, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "inbox-short", "task": "email-inbox-noscroll", "seed": 73, "max_actions": 4, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "inbox-reply", "task": "email-inbox-reply", "seed": 42, "max_actions": 4, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "inbox-star-or-reply", "task": "email-inbox-star-reply", "seed": 73, "max_actions": 4, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "inbox-budget", "task": "email-inbox-forward", "seed": 42, "max_actions": 2, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {
+      "id": "inbox-wrong-text", "task": "email-inbox-reply", "seed": 42, "max_actions": 4, "timeout_ms": 6500,
+      "policy": {"type": "script", "actions": [{"type": "click", "label": "Message 3"}, {"type": "click", "label": "Reply"}, {"type": "fill", "text": "Different local draft."}, {"type": "submit"}]}
+    },
+    {"id": "feed-menu", "task": "social-media", "seed": 42, "max_actions": 2, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "feed-all", "task": "social-media-all", "seed": 42, "max_actions": 12, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "feed-some", "task": "social-media-some", "seed": 73, "max_actions": 12, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {
+      "id": "feed-wrong-control", "task": "social-media-all", "seed": 42, "max_actions": 2, "timeout_ms": 6500,
+      "policy": {"type": "script", "actions": [{"type": "post-control", "post": 5, "label": "Like"}, {"type": "submit"}]}
+    },
+    {"id": "directory", "task": "phone-book", "seed": 73, "max_actions": 5, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {
+      "id": "directory-partial", "task": "phone-book", "seed": 42, "max_actions": 1, "timeout_ms": 6500,
+      "policy": {"type": "script", "actions": [{"type": "click", "label": "Email"}]}
+    },
+    {"id": "agreement", "task": "sign-agreement", "seed": 1, "max_actions": 3, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "agreement-cancel", "task": "sign-agreement", "seed": 42, "max_actions": 1, "timeout_ms": 6500, "policy": {"type": "reference"}},
+    {"id": "ticket", "task": "buy-ticket", "seed": 73, "max_actions": 1, "timeout_ms": 6500, "policy": {"type": "reference"}}
+  ]
+}

@@ -482,7 +482,7 @@ def _run_episode(
                 decision, reason, result = task._evaluate(state, frame, completed)
             else:
                 decision, reason, result = episode_policy(
-                    task, current, state, frame, completed, deadline=deadline
+                    task, current, state, frame, completed, deadline=deadline, browser_page=page
                 )
             step = EpisodeStep(current, state, frame, decision)
             trace_bytes += len(json_text(step.to_dict()))

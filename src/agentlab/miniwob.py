@@ -11,6 +11,12 @@ from operator import add, mul, sub
 from pathlib import Path, PurePosixPath
 from time import monotonic
 
+from ._miniwob_directory import (
+    _agreement_reference,
+    _directory_reference,
+    _validate_directory_frame,
+    _verify_directory_transition,
+)
 from ._miniwob_editor import (
     _FORMATS,
     _apply_format,
@@ -20,12 +26,26 @@ from ._miniwob_editor import (
     _verify_editor_transition,
 )
 from ._miniwob_exploration import EXPLORATION_REFERENCES
+from ._miniwob_feed import (
+    _POST_CONTROLS,
+    _feed_control,
+    _feed_controls,
+    _feed_position,
+    _feed_reference,
+    _validate_feed_frame,
+    _verify_feed_transition,
+)
 from ._miniwob_forms import (
     FORM_REFERENCES,
     _validate_form_frame,
     _verify_form_transition,
 )
 from ._miniwob_gestures import _perform_gesture, _place_shape, _pointer_drag
+from ._miniwob_inbox import (
+    _inbox_reference,
+    _validate_inbox_frame,
+    _verify_inbox_transition,
+)
 from ._miniwob_pointer import (
     _HEAT_LIMITS,
     POINTER_REFERENCES,
@@ -57,6 +77,11 @@ from ._miniwob_tasks import (
     TASKS,
     WIDGET_ASSETS,
     WIDGET_HACKS,
+)
+from ._miniwob_tickets import (
+    _ticket_reference,
+    _validate_ticket_frame,
+    _verify_ticket_transition,
 )
 from ._miniwob_views import _read_context, _read_labels, _read_tiles
 from ._miniwob_widgets import WIDGET_REFERENCES
@@ -229,6 +254,12 @@ class MiniWoBAction:
             if type(face) is not int or not 1 <= face <= 6:
                 raise ValueError("MiniWoB cube face must be an integer from 1 to 6")
             return cls(kind, number=face)
+        if kind == "post-control":
+            _fields(data, {"type", "post", "label"}, "MiniWoB feed control")
+            post, label = data["post"], data["label"]
+            if type(post) is not int or not 0 <= post < 12 or label not in _POST_CONTROLS:
+                raise ValueError("Invalid MiniWoB post position or control")
+            return cls(kind, label, number=post)
         if kind in tuple(_DIRECTIONS):
             _fields(
                 data,
@@ -264,6 +295,8 @@ class MiniWoBAction:
             result["start"], result["end"] = self.order
         if self.kind == "orient":
             result["face"] = self.number
+        if self.kind == "post-control":
+            result["post"], result["label"] = self.number, self.value
         if self.kind == "stroke":
             result["points"] = [list(point) for point in self.stroke]
         if self.kind in _DIRECTIONS:
@@ -288,6 +321,8 @@ def _case_action(data, task):
         raise ValueError(f"MiniWoB check applies to a different control in {task!r}")
     if action.kind == "fill-field" and spec.field_labels and action.value not in spec.field_labels:
         raise ValueError(f"MiniWoB fill applies to a different control in {task!r}")
+    if action.kind == "post-control" and action.value not in _feed_controls(spec.context_mode):
+        raise ValueError(f"MiniWoB feed control is unavailable to {task!r}")
     if (
         action.kind == "fill"
         and spec.scene_assets == "color-picker"
@@ -644,6 +679,17 @@ class _Frame:
             _validate_pointer_frame(spec.context_mode, context)
             if spec.context_mode == "editor":
                 _editor_runs(context)
+            if spec.context_mode in ("feed-menu", "feed-selection"):
+                _validate_feed_frame(spec.context_mode, context)
+            if spec.context_mode == "inbox":
+                _validate_inbox_frame(context, labels, value)
+            if spec.context_mode == "ticket-list":
+                _validate_ticket_frame(context, labels)
+            if spec.context_mode == "agreement":
+                position, maximum = _numbers(context[0], 2)
+                if not 0 <= position <= maximum:
+                    raise ValueError("MiniWoB agreement scroll position is outside the text")
+            _validate_directory_frame(spec.context_mode, context, labels)
         _validate_form_frame(spec, context, labels)
         _validate_selection_frame(spec.label_mode, spec.context_mode, context, labels)
         if spec.label_mode == "grid-list" and (len(labels) != 9 or len(set(labels)) != 9):
@@ -1055,6 +1101,13 @@ def _label_index(frame, action):
 
 
 def _action_positions(frame, action, spec=None):
+    if action.kind == "post-control":
+        return _feed_position(spec.context_mode, frame.context, action)
+    if spec is not None and spec.context_mode == "inbox" and action.kind in ("fill", "submit"):
+        return () if frame.context[0] in ("Reply draft", "Forward draft") else None
+    if spec is not None and spec.context_mode == "agreement" and frame.context[1] == "disabled":
+        if action.kind == "fill" or (action.kind == "click" and action.value == "Agree"):
+            return None
     if action.kind == "format-text":
         return () if _editor_span(frame.context[0], action.field_text) is not None else None
     if spec is not None and spec.context_mode == "day-planner":
@@ -1187,7 +1240,7 @@ def _wait_for_accordion(page, deadline):
 def _act(page, instance, spec, action, frame, deadline, timeout_error):
     _fixture_location(page, instance, spec)
     if (
-        spec.context_mode in ("editor", "day-planner")
+        spec.context_mode in ("editor", "day-planner", "inbox", "agreement")
         and _action_positions(frame, action, spec) is None
     ):
         raise _TaskError("invalid_target")
@@ -1211,8 +1264,12 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
             _wait_for_accordion(page, deadline)
     elif action.kind in _GESTURE_ACTIONS:
         _perform_gesture(page, spec, action, deadline)
+        if spec.context_mode == "agreement" and action.value == "bottom":
+            page.locator("#name:enabled").wait_for(state="visible", timeout=_remaining(deadline))
     elif action.kind == "format-text":
         _apply_format(page, spec, frame, action, deadline)
+    elif action.kind == "post-control":
+        _click_visible(_feed_control(page, spec, frame, action, deadline), deadline, timeout_error)
     else:
         if tuple(_read_labels(page, spec, deadline)) != frame.labels:
             raise _TaskError("changed_controls")
@@ -1292,6 +1349,19 @@ def _choose_action(case, goal, frame, steps, initial=None):
         return next((rule.action for rule in case.rules if rule.matches(frame, len(steps))), None)
     if case.actions is not None:
         return case.actions[len(steps)] if len(steps) < len(case.actions) else None
+    if case.task.startswith("email-inbox"):
+        action = _inbox_reference(case.task, goal, frame, initial or frame)
+        return _case_action(action, case.task) if action is not None else None
+    if case.task.startswith("social-media"):
+        action = _feed_reference(case.task, goal, frame)
+        return _case_action(action, case.task) if action is not None else None
+    if case.task in ("phone-book", "sign-agreement"):
+        reference = _directory_reference if case.task == "phone-book" else _agreement_reference
+        action = reference(goal, frame)
+        return _case_action(action, case.task) if action is not None else None
+    if case.task == "buy-ticket":
+        action = _ticket_reference(goal, frame)
+        return _case_action(action, case.task) if action is not None else None
     if case.task == "text-editor":
         return _case_action(_editor_reference(goal, frame), case.task)
     if case.task in POINTER_REFERENCES:
@@ -1541,7 +1611,7 @@ def _reveals_controls(task, spec, frame, action, observed):
             return True
         matching_expander = f"Open {action.value.removeprefix('Choose ')}"
         return matching_expander in frame.labels or matching_expander in observed.labels
-    if spec.label_mode in ("dropdown", "pie", "search-results"):
+    if spec.label_mode in ("dropdown", "pie", "search-results", "inbox", "directory"):
         return True
     return action.value in spec.navigation_labels or (
         task == "click-tab-2-hard" and action.value.isdecimal()
@@ -1648,6 +1718,16 @@ def _verify_transition(task, spec, frame, action, observed, positions):
         _verify_spatial_transition(spec.context_mode, frame, action, observed)
         or _verify_pointer_transition(spec.context_mode, frame, action, observed)
         or _verify_form_transition(spec.context_mode, frame, action, observed)
+        or _verify_directory_transition(spec.context_mode, frame, action, observed)
+        or (spec.context_mode == "inbox" and _verify_inbox_transition(frame, action, observed))
+        or (
+            spec.context_mode == "ticket-list"
+            and _verify_ticket_transition(frame, action, observed)
+        )
+        or (
+            spec.context_mode in ("feed-menu", "feed-selection")
+            and _verify_feed_transition(spec.context_mode, frame, action, observed)
+        )
         or (spec.context_mode == "editor" and _verify_editor_transition(frame, action, observed))
         or _verify_selection_transition(
             spec.label_mode, spec.context_mode, frame, action, observed, positions

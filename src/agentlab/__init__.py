@@ -20,6 +20,7 @@ from .browser_policy import (
     run_browser_policy,
 )
 from .browser_policy_http import BrowserPolicyHTTPError, HTTPBrowserPolicyProvider
+from .browser_policy_visual import BrowserPolicyImage, BrowserPolicyViewport
 from .browser_report import compare_browser_runs
 from .browser_store import BrowserRunStore
 from .browser_study import BrowserStudy, BrowserStudyRun, BrowserStudyStore
@@ -33,6 +34,7 @@ from .browser_study_archive import (
     merge_browser_study_archives,
     write_browser_study_archive,
 )
+from .browser_study_cases import browser_study_cases, verify_browser_study_cases
 from .browser_study_graph import BrowserStudyDependency
 from .browser_study_matrix import BrowserStudyMatrix
 from .browser_study_variants import compare_browser_variants, verify_browser_variants
@@ -59,9 +61,11 @@ __all__ = [
     "BrowserPlan",
     "BrowserPolicyEvidence",
     "BrowserPolicyHTTPError",
+    "BrowserPolicyImage",
     "BrowserPolicyProvider",
     "BrowserPolicyRequest",
     "BrowserPolicySpec",
+    "BrowserPolicyViewport",
     "BrowserRun",
     "BrowserRunStore",
     "BrowserStudy",
@@ -88,6 +92,7 @@ __all__ = [
     "Trial",
     "VisualTargetGeometry",
     "analyze_browser_study",
+    "browser_study_cases",
     "capture_browser_visual",
     "compare_browser_runs",
     "compare_browser_variants",
@@ -105,6 +110,7 @@ __all__ = [
     "run_browser_policy",
     "run_miniwob",
     "verify_browser_study_analysis",
+    "verify_browser_study_cases",
     "verify_browser_variants",
     "write_browser_report",
     "write_browser_study_archive",
