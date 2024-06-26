@@ -49,8 +49,15 @@ from .browser_visual import (
     replay_browser_visual,
 )
 from .browser_visual_report import write_browser_visual_report
+from .browsergym import (
+    BrowserGymSuite,
+    BrowserGymTrace,
+    replay_browsergym_trace,
+    run_browsergym_suite,
+)
 from .comparison import compare_experiments
 from .miniwob import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
+from .miniwob_registry import audit_miniwob_registry
 from .model import Plan, Sample, Trial
 from .store import ExperimentStore
 
@@ -77,6 +84,8 @@ __all__ = [
     "BrowserVisualEvidence",
     "BrowserVisualFrame",
     "BrowserVisualSpec",
+    "BrowserGymSuite",
+    "BrowserGymTrace",
     "ExperimentStore",
     "EpisodePolicy",
     "EpisodeStep",
@@ -92,6 +101,7 @@ __all__ = [
     "Trial",
     "VisualTargetGeometry",
     "analyze_browser_study",
+    "audit_miniwob_registry",
     "browser_study_cases",
     "capture_browser_visual",
     "compare_browser_runs",
@@ -105,9 +115,11 @@ __all__ = [
     "replay_browser_trace",
     "replay_browser_policy",
     "replay_browser_visual",
+    "replay_browsergym_trace",
     "replay_miniwob",
     "run_browser_benchmark",
     "run_browser_policy",
+    "run_browsergym_suite",
     "run_miniwob",
     "verify_browser_study_analysis",
     "verify_browser_study_cases",

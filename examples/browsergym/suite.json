@@ -1,0 +1,188 @@
+{
+  "schema_version": 1,
+  "plan_id": "a964bc1eaa5093b182132768281c8e14e44a53a17f9af48e32cb8c1ed3b6e48e",
+  "cases": [
+    {
+      "id": "stock-success",
+      "task_id": "stock",
+      "registration": "browsergym/agentlab-stock-v0",
+      "seed": 42,
+      "max_steps": 4,
+      "timeout_ms": 15000,
+      "goal": "Add exactly the requested number of stock units, then record the count.",
+      "actions": [
+        {
+          "id": "add",
+          "action": {
+            "type": "click",
+            "target": "add"
+          }
+        },
+        {
+          "id": "record",
+          "action": {
+            "type": "click",
+            "target": "record"
+          }
+        }
+      ],
+      "script": [
+        "add",
+        "add",
+        "record"
+      ]
+    },
+    {
+      "id": "stock-limit-success",
+      "task_id": "stock",
+      "registration": "browsergym/agentlab-stock-v0",
+      "seed": 43,
+      "max_steps": 4,
+      "timeout_ms": 15000,
+      "goal": "Add exactly the requested number of stock units, then record the count.",
+      "actions": [
+        {
+          "id": "add",
+          "action": {
+            "type": "click",
+            "target": "add"
+          }
+        },
+        {
+          "id": "record",
+          "action": {
+            "type": "click",
+            "target": "record"
+          }
+        }
+      ],
+      "script": [
+        "add",
+        "add",
+        "add",
+        "record"
+      ]
+    },
+    {
+      "id": "stock-cutoff",
+      "task_id": "stock",
+      "registration": "browsergym/agentlab-stock-v0",
+      "seed": 43,
+      "max_steps": 2,
+      "timeout_ms": 15000,
+      "goal": "Add exactly the requested number of stock units, then record the count.",
+      "actions": [
+        {
+          "id": "add",
+          "action": {
+            "type": "click",
+            "target": "add"
+          }
+        },
+        {
+          "id": "record",
+          "action": {
+            "type": "click",
+            "target": "record"
+          }
+        }
+      ],
+      "script": [
+        "add",
+        "add"
+      ]
+    },
+    {
+      "id": "routing-success",
+      "task_id": "routing",
+      "registration": "browsergym/agentlab-routing-v0",
+      "seed": 90,
+      "max_steps": 4,
+      "timeout_ms": 15000,
+      "goal": "Select the requested depot, confirm the parcel, and send it.",
+      "actions": [
+        {
+          "id": "confirm",
+          "action": {
+            "type": "check",
+            "target": "checked"
+          }
+        },
+        {
+          "id": "select-east",
+          "action": {
+            "type": "select",
+            "target": "route",
+            "value": "east"
+          }
+        },
+        {
+          "id": "select-west",
+          "action": {
+            "type": "select",
+            "target": "route",
+            "value": "west"
+          }
+        },
+        {
+          "id": "send",
+          "action": {
+            "type": "click",
+            "target": "send"
+          }
+        }
+      ],
+      "script": [
+        "select-west",
+        "confirm",
+        "send"
+      ]
+    },
+    {
+      "id": "routing-wrong",
+      "task_id": "routing",
+      "registration": "browsergym/agentlab-routing-v0",
+      "seed": 90,
+      "max_steps": 4,
+      "timeout_ms": 15000,
+      "goal": "Select the requested depot, confirm the parcel, and send it.",
+      "actions": [
+        {
+          "id": "confirm",
+          "action": {
+            "type": "check",
+            "target": "checked"
+          }
+        },
+        {
+          "id": "select-east",
+          "action": {
+            "type": "select",
+            "target": "route",
+            "value": "east"
+          }
+        },
+        {
+          "id": "select-west",
+          "action": {
+            "type": "select",
+            "target": "route",
+            "value": "west"
+          }
+        },
+        {
+          "id": "send",
+          "action": {
+            "type": "click",
+            "target": "send"
+          }
+        }
+      ],
+      "script": [
+        "select-east",
+        "confirm",
+        "send"
+      ]
+    }
+  ]
+}

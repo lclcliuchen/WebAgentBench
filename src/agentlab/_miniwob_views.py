@@ -3,10 +3,14 @@
 import re
 
 from ._miniwob_canvas import _polygon_sides
+from ._miniwob_credentials import _credential_context, _credential_labels
 from ._miniwob_directory import _read_directory, _read_directory_labels
 from ._miniwob_editor import _read_editor
 from ._miniwob_feed import _read_feed
+from ._miniwob_flights import _flight_context, _flight_labels
+from ._miniwob_food import _food_context, _food_labels
 from ._miniwob_inbox import _read_inbox, _read_inbox_labels
+from ._miniwob_terminal import _terminal_context
 from ._miniwob_tickets import _read_tickets
 from .browser import _remaining, _TaskError
 
@@ -212,6 +216,19 @@ def _day_context(controls, deadline):
 
 def _read_context(page, spec, deadline):
     controls = page.locator(spec.context)
+    if spec.context_mode == "credential-form":
+        return _credential_context(controls, deadline)
+    if spec.context_mode == "flight-menu":
+        return _flight_context(controls, deadline)
+    if spec.context_mode == "food-menu":
+        return _food_context(controls, deadline)
+    if spec.context_mode == "mock-terminal":
+        return _terminal_context(controls, deadline)
+    if spec.context_mode == "transformed-text":
+        _remaining(deadline)
+        return ["".join(controls.all_inner_texts())]
+    if spec.context_mode == "market-quote":
+        return [controls.inner_text(timeout=_remaining(deadline)).strip()]
     if spec.context_mode == "value":
         return [controls.input_value(timeout=_remaining(deadline))]
     if spec.context_mode == "shapes":
@@ -324,6 +341,12 @@ def _read_labels(page, spec, deadline):
     if spec.labels is None:
         return []
     controls = page.locator(spec.labels)
+    if spec.label_mode == "credential-form":
+        return _credential_labels(controls, deadline)
+    if spec.label_mode == "flight-menu":
+        return _flight_labels(controls, deadline)
+    if spec.label_mode == "food-menu":
+        return _food_labels(controls, deadline)
     if spec.fixed_labels:
         count = controls.count()
         if count != len(spec.fixed_labels) and (count or not spec.label_can_disappear):

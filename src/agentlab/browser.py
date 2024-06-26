@@ -338,7 +338,7 @@ class _TaskError(ValueError):
     pass
 
 
-def _local_routes(context, fixtures):
+def _local_routes(context, fixtures, *, route_websockets=True):
     def serve(route):
         request = route.request
         fixture = fixtures.get(request.url)
@@ -357,7 +357,8 @@ def _local_routes(context, fixtures):
             )
 
     context.route("**/*", serve)
-    context.route_web_socket("**/*", lambda route: route.close())
+    if route_websockets:
+        context.route_web_socket("**/*", lambda route: route.close())
 
 
 def _remaining(deadline):

@@ -58,7 +58,14 @@ from .browser_visual_report import (
     DEFAULT_VISUAL_REPORT_BYTES,
     write_browser_visual_report,
 )
+from .browsergym import (
+    BrowserGymSuite,
+    BrowserGymTrace,
+    replay_browsergym_trace,
+    run_browsergym_suite,
+)
 from .miniwob import MiniWoBSuite, load_miniwob_trace, replay_miniwob, run_miniwob
+from .miniwob_registry import audit_miniwob_registry
 from .model import Plan, json_text, load_json
 from .store import STATES, ExperimentStore
 
@@ -308,6 +315,17 @@ def _parser():
     )
     policy_replay.add_argument("archive", type=Path)
     policy_replay.add_argument("--rerun", action="store_true")
+    browsergym = benchmark_commands.add_parser(
+        "browsergym", help="run typed actions against sealed local BrowserGym registrations"
+    )
+    for name in ("dataset", "plan", "suite", "output"):
+        browsergym.add_argument(name, type=Path)
+    browsergym.add_argument("--fixture-root", type=Path)
+    browsergym_replay = benchmark_commands.add_parser(
+        "browsergym-replay", help="verify and optionally rerun a portable BrowserGym trace"
+    )
+    browsergym_replay.add_argument("archive", type=Path)
+    browsergym_replay.add_argument("--rerun", action="store_true")
     study = benchmark_commands.add_parser("study", help="run a local browser study")
     study_commands = study.add_subparsers(dest="study_command", required=True)
     study_init = study_commands.add_parser("init", help="snapshot the study manifest and fixtures")
@@ -406,6 +424,10 @@ def _parser():
     miniwob_replay.add_argument(
         "--rerun", action="store_true", help="repeat the recorded cases in Chromium"
     )
+    miniwob_audit = benchmark_commands.add_parser(
+        "miniwob-audit", help="verify pinned task registrations and local fixture files"
+    )
+    miniwob_audit.add_argument("--assets", type=Path, help="validate a local MiniWoB HTML root")
     return parser
 
 
@@ -664,8 +686,27 @@ def _benchmark(args):
         return _browser_policy(args)
     if command == "browser-replay-policy":
         return replay_browser_policy(BrowserPolicyEvidence.load(args.archive), rerun=args.rerun)
+    if command == "browsergym":
+        plan = BrowserPlan.load(args.plan, fixture_root=args.fixture_root)
+        root = args.fixture_root if args.fixture_root is not None else args.plan.parent
+        inputs = (
+            args.dataset,
+            args.plan,
+            args.suite,
+            *(root / fixture.path for fixture in plan.fixtures),
+        )
+        _require_visual_output(args.output, inputs, label="BrowserGym")
+        trace = run_browsergym_suite(
+            BenchmarkDataset.load(args.dataset), plan, BrowserGymSuite.load(args.suite)
+        )
+        trace.save(args.output)
+        return trace.to_dict()
+    if command == "browsergym-replay":
+        return replay_browsergym_trace(BrowserGymTrace.load(args.archive), rerun=args.rerun)
     if command == "miniwob":
         return run_miniwob(MiniWoBSuite.load(args.suite), args.assets)
+    if command == "miniwob-audit":
+        return audit_miniwob_registry(args.assets)
     if command == "miniwob-replay":
         return replay_miniwob(
             MiniWoBSuite.load(args.suite),

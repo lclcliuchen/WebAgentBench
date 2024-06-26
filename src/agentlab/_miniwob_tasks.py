@@ -2,6 +2,10 @@
 
 from dataclasses import dataclass
 
+from ._miniwob_credentials import _LOGIN_LABELS, _PASSWORD_LABELS
+from ._miniwob_flights import FLIGHT_CONTROLS
+from ._miniwob_food import FOOD_CONTROLS
+
 MINIWOB_REVISION = "7fd85d71a4b60325c6585396ec4f48377d049838"
 BROWSERGYM_VERSION = "0.14.2"
 PLAYWRIGHT_VERSION = "1.44.0"
@@ -109,6 +113,23 @@ _FEED_ASSETS = {
 SCENE_ASSETS.update(
     {
         "jquery": _PINNED_JQUERY,
+        "flights": {
+            **WIDGET_ICONS,
+            "common/special/book-flight/domestic.js": "493982bee63ce225d2f380f6ced3d38e16abe65d0ac261b4c2286042f79c583f",
+        },
+        "food": {
+            **_PINNED_JQUERY,
+            **{
+                f"common/special/order-food/{name}.png": digest
+                for name, digest in {
+                    "dairy": "17d40744e3988e48f0adc85da6bced4c7e32c9b60248bae1a86c0e7f5198d755",
+                    "gluten-free": "c7d06d3cf1a290d0cdeaf0c4a1ce097547f17b28e9b240a5f6e81920ee46269a",
+                    "meat": "7b850a80cd44a91ffd1996ce3387b60d421e9f472ce40120723bdcb4b7515ea6",
+                    "peanuts": "bca724e5bd40e781e1ef216c2f2968914ac33bb68aa4b1a854e565577521e324",
+                    "vegan": "6939b7172f01b44c663cca852d6095c6f062fc26cd587681da883b08c544c975",
+                }.items()
+            },
+        },
         "cube": {
             "common/special/drag-cube/cube.css": "69497b56a0a62fd15f268e2b8d2469b2d44b1a74071be337d99f240ecb7f09c2",
             "common/special/drag-cube/cube.js": "1918a3d201bab64bcd070f8e4565162077a012ff5fead5c60f55bf886303c5f1",
@@ -229,7 +250,97 @@ def _inbox_task(class_name, digest, scene_assets="inbox"):
     )
 
 
+def _credential_task(class_name, digest, field_labels, popup=False):
+    return _TaskSpec(
+        class_name,
+        digest,
+        ("fill-field", "submit", "focus", "click") if popup else ("fill-field", "submit"),
+        labels="#form input, #popup button" if popup else "#form input",
+        label_mode="credential-form",
+        context="#area",
+        context_mode="credential-form",
+        context_size=2,
+        fields="#form input",
+        field_labels=field_labels,
+    )
+
+
+def _flight_task(class_name, digest):
+    return _TaskSpec(
+        class_name,
+        digest,
+        ("flight-query", "click"),
+        labels=FLIGHT_CONTROLS,
+        label_mode="flight-menu",
+        context="#area",
+        context_mode="flight-menu",
+        context_size=(5, 8),
+        widget_assets=True,
+        scene_assets="flights",
+    )
+
+
 TASKS = {
+    "book-flight": _flight_task(
+        "BookFlightTask", "4f1111aa722cb39e064d4628efde66bda872cf0aace1dd7156f0622de3e1a5d6"
+    ),
+    "book-flight-nodelay": _flight_task(
+        "BookFlightNodelayTask", "2385f31793c9ae4bb63b44ad376b39da49187fe152161bee3a8b5a2701c2ec54"
+    ),
+    "enter-password": _credential_task(
+        "EnterPasswordTask",
+        "fb9dc861a5bacbeaf60da75736b83ba98f4681f06d1bb6fc09b05f4bd7092f6e",
+        _PASSWORD_LABELS,
+    ),
+    "login-user": _credential_task(
+        "LoginUserTask",
+        "378df4b6bf6f9100319eff052fdcd25d718916f4812b28a4d5581370ff08b692",
+        _LOGIN_LABELS,
+    ),
+    "login-user-popup": _credential_task(
+        "LoginUserPopupTask",
+        "fee60f75e96b5bc7e697ad04418fe9e3ea3ef57e224250fbbd20d024323c4900",
+        _LOGIN_LABELS,
+        popup=True,
+    ),
+    "order-food": _TaskSpec(
+        "OrderFoodTask",
+        "7bb53c663b13fad34c154d31032baba300bd2d51337e77f2936ee9c845aa6703",
+        ("click",),
+        labels=FOOD_CONTROLS,
+        label_mode="food-menu",
+        context="#area .food-item",
+        context_mode="food-menu",
+        context_size=12,
+        scene_assets="food",
+    ),
+    "stock-market": _TaskSpec(
+        "StockMarketTask",
+        "c4ab52236a8bc890f14af19dfac8264334d9583b8eb3c12d77aec67570fc6ae2",
+        ("buy-below",),
+        context="#stock-symbol",
+        context_mode="market-quote",
+        context_size=1,
+        scene_assets="shapes",
+    ),
+    "terminal": _TaskSpec(
+        "TerminalTask",
+        "693d6df21b79ce13bb8480deded301893862acb26f642e09181cbea77fe42d29",
+        ("list-mock-files", "remove-mock-file"),
+        context="#terminal-contents",
+        context_mode="mock-terminal",
+        context_size=(1, 7),
+        scene_assets="jquery",
+    ),
+    "text-transform": _TaskSpec(
+        "TextTransformTask",
+        "1f13ffbf1aebdce6e99bee1e06e368c4c7382b712fe47ce8ab80febc7562f44f",
+        ("fill", "submit"),
+        field="#tt",
+        context="#area #captcha > span:visible",
+        context_mode="transformed-text",
+        context_size=1,
+    ),
     "choose-list": _TaskSpec(
         "ChooseListTask",
         "ecf216009d4a0dda4d8beab574d03c2919ee6d44f7b9c6e850e26f3d8abe9586",

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Parcel dispatch</title>
+  <link rel="stylesheet" href="counter.css">
+  <script src="routing.js" defer></script>
+</head>
+<body>
+  <h1>Parcel dispatch</h1>
+  <p>Requested route: <span data-testid="requested">pending</span></p>
+  <label for="route">Choose a depot</label>
+  <select id="route" data-testid="route">
+    <option value="">Select a route</option>
+    <option value="west">West depot</option>
+    <option value="east">East depot</option>
+  </select>
+  <label><input type="checkbox" data-testid="checked"> Confirm parcel</label>
+  <button type="button" data-testid="send">Send parcel</button>
+  <p data-testid="state">working</p>
+  <p data-testid="receipt">pending</p>
+</body>
+</html>

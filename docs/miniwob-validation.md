@@ -1,0 +1,152 @@
+# Validate pinned MiniWoB fixtures
+
+The MiniWoB adapter executes local, seeded cases against the installed
+BrowserGym task classes and their original validators. A coverage check uses
+the installed registry, the fixture digests in AgentLab, and actual episode
+results. Use the asset audit to find configuration problems before spending
+time on browser runs.
+
+## Prepare the runtime and fixture directory
+
+Install the MiniWoB extra in a dedicated Python environment. The extra pins
+the compatible BrowserGym, Gymnasium, and Playwright versions. Install
+Chromium for that Playwright environment.
+
+```sh
+python -m pip install '.[miniwob]'
+python -m playwright install chromium
+```
+
+Keep the pinned MiniWoB HTML and shared assets under one local directory. Its
+`miniwob` subdirectory holds the task pages. Its `common` subdirectory holds
+the supporting scripts, styles, and images. `miniwob-audit` reports the exact
+revision expected by the runner and the expected SHA-256 for each file. Use
+the asset bytes from that revision.
+
+```sh
+export MINIWOB_HTML=/path/to/miniwob/html
+mkdir -p scratch
+agentlab benchmark miniwob-audit --assets "$MINIWOB_HTML" > scratch/miniwob-preflight.json
+```
+
+For a catalog-only check, run `miniwob-audit` with the MiniWoB Python extra
+installed. Include `--assets` when verifying which registered classes can
+open their pinned files on this machine. The preflight reads each distinct
+file once and uses its recorded digest across all the tasks that require it.
+
+## Read the audit
+
+`registry_classes` counts the installed official BrowserGym registrations.
+`supported_classes` counts official classes with matching AgentLab adapters.
+`ready_classes` counts supported tasks with all expected files present and
+verified. It contains a count when the user supplies an asset directory.
+
+| File status | Meaning |
+| --- | --- |
+| `verified` | The bytes match the expected digest |
+| `missing` | The task needs a path absent from the supplied root |
+| `digest_mismatch` | The file exists, and its bytes differ from the pinned revision |
+| `unreadable` | The path fails the local fixture file and size checks |
+
+Each task lists the names of its fixture issues. Several tasks can point to
+the same shared asset. Verify that asset once, rerun the audit, and inspect
+the resulting ready-class count. Keep the report with the environment details
+when moving a benchmark to a different machine.
+
+```python
+import json
+from pathlib import Path
+
+from agentlab import audit_miniwob_registry
+
+catalog = audit_miniwob_registry()
+print(catalog["registry_classes"], catalog["supported_classes"])
+saved = json.loads(Path("scratch/miniwob-preflight.json").read_text(encoding="utf-8"))
+for name, task in saved["tasks"].items():
+    if task["fixture_issues"]:
+        print(name, task["fixture_issues"])
+```
+
+`registry_report_id` identifies the canonical report, including the recorded
+runtime and fixture readiness. An audit proves the declared registrations
+and fixture identities at the time of inspection. Open the runtime to
+measure episode outcomes.
+
+## Run success and failure controls
+
+The [starter suite](../examples/miniwob/suite.json) includes ordinary successful
+cases and a deliberately short action budget for the two-button sequence.
+That budget case exercises a separate terminal path in replay. For a positive
+two-button check, allow both actions in the manifest. Keep the original
+short-budget case when checking how the runner records interrupted work.
+
+```sh
+agentlab benchmark miniwob examples/miniwob/suite.json \
+  --assets "$MINIWOB_HTML" > scratch/miniwob-run.json
+agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/miniwob-run.json
+```
+
+An episode's `raw_reward` comes from the task's validator. `reward` is the
+runner's binary success value. `reason`, `terminated`, and `truncated` capture
+the outcome alongside the reward. A terminal task failure and an exhausted
+action budget can have identical numeric scores and different terminal
+records. Evaluate both when tracking regression coverage.
+
+```python
+import json
+from pathlib import Path
+
+from agentlab import MiniWoBSuite, replay_miniwob
+
+manifest = MiniWoBSuite.load(Path("examples/miniwob/suite.json"))
+trace = json.loads(Path("scratch/miniwob-run.json").read_text(encoding="utf-8"))
+receipt = replay_miniwob(manifest, trace)
+assert receipt["episodes"] == len(manifest.cases)
+for episode in trace["episodes"]:
+    print(episode["id"], episode["seed"], episode["reason"], episode["raw_reward"])
+```
+
+For a live replay, supply the same assets and request `--rerun`. This check
+uses the recorded runtime versions and compares the complete trace identity.
+The stable identity includes observations, actions, case outcomes, and asset
+digests. The runtime records Chromium separately from the Python packages.
+
+```sh
+agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/miniwob-run.json \
+  --assets "$MINIWOB_HTML" --rerun
+```
+
+## Create a representative corpus
+
+Start with the official registry. Assign a manifest case to each supported
+class and keep the source of every case declaration. Previously verified
+positive cases make useful regression controls. For a first evaluation of a
+class, freeze its seed, policy, action budget, and timeout before running it.
+Retain failures and terminal reasons in the result record.
+
+Record the manifest and audit with the trace. Use these files when reproducing
+a previous run, comparing runtime versions, or testing an adapter update.
+Keep repeated outcomes and trace identities when reporting deterministic
+behavior. For timing-sensitive fixtures, report any changes in observed
+frames or action counts as well as the task's final reward.
+
+When reporting family coverage, give the number of official registrations,
+the number of supported classes, and the number of classes exercised. A corpus
+with one seed per class demonstrates positive coverage for that fixed corpus.
+Evaluate additional seeds and explicit negative cases for a broader reliability
+statement. Use independently driven BrowserGym interactions when checking
+whether a new adapter's observations and actions reproduce official behavior.
+
+## Update the fixture pin deliberately
+
+Treat task HTML, common scripts, and supporting assets as one snapshot. Before
+adopting a newer snapshot, update the declared checksums and run the asset
+audit. If a task changes its controls or grading semantics, update the typed
+adapter and run matched cases against both fixture versions. Publish the
+manifest identities with the results so readers can locate the matching data.
+
+The runner serves fixture resources from an isolated local context. Task
+controls use the rendered fixture's document. Each case starts in its own
+browser context. Synthetic task credentials and keyboard interactions belong
+to that fixture context. Use the same pinned offline files for reference-driver
+checks and installed-wheel verification.

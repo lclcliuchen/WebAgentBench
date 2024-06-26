@@ -11,6 +11,13 @@ from operator import add, mul, sub
 from pathlib import Path, PurePosixPath
 from time import monotonic
 
+from ._miniwob_credentials import (
+    _credential_input,
+    _credential_position,
+    _credential_reference,
+    _validate_credential_frame,
+    _verify_credential_transition,
+)
 from ._miniwob_directory import (
     _agreement_reference,
     _directory_reference,
@@ -35,6 +42,20 @@ from ._miniwob_feed import (
     _validate_feed_frame,
     _verify_feed_transition,
 )
+from ._miniwob_flights import (
+    _apply_flight_query,
+    _choose_flight_suggestion,
+    _flight_query,
+    _flight_reference,
+    _validate_flight_frame,
+    _verify_flight_transition,
+    _wait_flight_click,
+)
+from ._miniwob_food import (
+    _food_reference,
+    _validate_food_frame,
+    _verify_food_transition,
+)
 from ._miniwob_forms import (
     FORM_REFERENCES,
     _validate_form_frame,
@@ -45,6 +66,12 @@ from ._miniwob_inbox import (
     _inbox_reference,
     _validate_inbox_frame,
     _verify_inbox_transition,
+)
+from ._miniwob_market import (
+    _buy_below,
+    _market_cents,
+    _market_reference,
+    _verify_market_transition,
 )
 from ._miniwob_pointer import (
     _HEAT_LIMITS,
@@ -77,6 +104,14 @@ from ._miniwob_tasks import (
     TASKS,
     WIDGET_ASSETS,
     WIDGET_HACKS,
+)
+from ._miniwob_terminal import (
+    _apply_terminal_input,
+    _terminal_position,
+    _terminal_reference,
+    _validate_mock_file,
+    _validate_terminal_frame,
+    _verify_terminal_transition,
 )
 from ._miniwob_tickets import (
     _ticket_reference,
@@ -117,7 +152,14 @@ _HEADERS = {
     "Referrer-Policy": "no-referrer",
 }
 _TARGET_ACTIONS = ("click", "check", "uncheck", "select", "focus", "hover", "highlight")
-_LABELED_ACTIONS = (*_TARGET_ACTIONS, "adjust", "fill-field", "place", "format-text")
+_LABELED_ACTIONS = (
+    *_TARGET_ACTIONS,
+    "adjust",
+    "fill-field",
+    "place",
+    "format-text",
+    "flight-query",
+)
 _GESTURE_ACTIONS = (
     "mark",
     "drag",
@@ -193,6 +235,19 @@ class MiniWoBAction:
                 _text(data["label"], "MiniWoB field label"),
                 field_text=_text(data["text"], "MiniWoB field input", empty=True),
             )
+        if kind == "flight-query":
+            _fields(data, {"type", "label", "text"}, "MiniWoB airport query")
+            label = _text(data["label"], "MiniWoB airport field")
+            return cls(kind, label, field_text=_flight_query(label, data["text"]))
+        if kind == "buy-below":
+            _fields(data, {"type", "cents"}, "MiniWoB simulated quote limit")
+            return cls(kind, number=_market_cents(data["cents"]))
+        if kind == "list-mock-files":
+            _fields(data, {"type"}, "MiniWoB simulated file listing")
+            return cls(kind)
+        if kind == "remove-mock-file":
+            _fields(data, {"type", "name"}, "MiniWoB simulated file removal")
+            return cls(kind, _validate_mock_file(data["name"]))
         if kind == "format-text":
             _fields(data, {"type", "label", "text"}, "MiniWoB editor formatting")
             if data["label"] not in _FORMATS:
@@ -281,8 +336,12 @@ class MiniWoBAction:
             result["label"] = self.value
         if self.kind == "fill":
             result["text"] = self.value
-        if self.kind in ("fill-field", "format-text"):
+        if self.kind in ("fill-field", "format-text", "flight-query"):
             result["text"] = self.field_text
+        if self.kind == "buy-below":
+            result["cents"] = self.number
+        if self.kind == "remove-mock-file":
+            result["name"] = self.value
         if self.kind == "select-many":
             result["labels"] = list(self.selection)
         if self.kind == "reorder":
@@ -321,6 +380,9 @@ def _case_action(data, task):
         raise ValueError(f"MiniWoB check applies to a different control in {task!r}")
     if action.kind == "fill-field" and spec.field_labels and action.value not in spec.field_labels:
         raise ValueError(f"MiniWoB fill applies to a different control in {task!r}")
+    if spec.context_mode == "credential-form" and action.kind == "fill-field":
+        if not _credential_input(action.value, action.field_text):
+            raise ValueError("Input is outside the pinned MiniWoB credential fixture alphabet")
     if action.kind == "post-control" and action.value not in _feed_controls(spec.context_mode):
         raise ValueError(f"MiniWoB feed control is unavailable to {task!r}")
     if (
@@ -566,7 +628,7 @@ class _Frame:
             "MiniWoB frame",
         )
         labels, checked, value = data["labels"], data["checked"], data["value"]
-        label_limit = 34 if spec.label_mode == "calendar-pages" else _MAX_CONTROLS
+        label_limit = {"calendar-pages": 34, "flight-menu": 37}.get(spec.label_mode, _MAX_CONTROLS)
         if (
             not isinstance(labels, list)
             or len(labels) > label_limit
@@ -685,6 +747,22 @@ class _Frame:
                 _validate_inbox_frame(context, labels, value)
             if spec.context_mode == "ticket-list":
                 _validate_ticket_frame(context, labels)
+            if spec.context_mode == "flight-menu":
+                _validate_flight_frame(context, labels)
+            if spec.context_mode == "food-menu":
+                _validate_food_frame(context, labels)
+            if spec.context_mode == "mock-terminal":
+                _validate_terminal_frame(context)
+            if (
+                spec.context_mode == "market-quote"
+                and re.fullmatch(r"[A-Z]{3}", context[0]) is None
+            ):
+                raise ValueError("Invalid MiniWoB simulated market symbol")
+            if (
+                spec.context_mode == "transformed-text"
+                and re.fullmatch(r"[A-Za-z0-9]{3,5}", context[0]) is None
+            ):
+                raise ValueError("Invalid displayed MiniWoB transformed text")
             if spec.context_mode == "agreement":
                 position, maximum = _numbers(context[0], 2)
                 if not 0 <= position <= maximum:
@@ -704,6 +782,8 @@ class _Frame:
                 for label, value in zip(labels, fields, strict=True)
             ):
                 raise ValueError("MiniWoB observation populated a control outside its input group")
+        if spec.context_mode == "credential-form":
+            _validate_credential_frame(spec, context, labels, fields)
         return cls(labels, tuple(checked), value, float(reward), float(raw), done, context, fields)
 
     def to_dict(self):
@@ -1103,6 +1183,10 @@ def _label_index(frame, action):
 def _action_positions(frame, action, spec=None):
     if action.kind == "post-control":
         return _feed_position(spec.context_mode, frame.context, action)
+    if spec is not None and spec.context_mode == "credential-form":
+        return _credential_position(frame, action)
+    if spec is not None and spec.context_mode == "mock-terminal":
+        return _terminal_position(frame, action)
     if spec is not None and spec.context_mode == "inbox" and action.kind in ("fill", "submit"):
         return () if frame.context[0] in ("Reply draft", "Forward draft") else None
     if spec is not None and spec.context_mode == "agreement" and frame.context[1] == "disabled":
@@ -1240,7 +1324,8 @@ def _wait_for_accordion(page, deadline):
 def _act(page, instance, spec, action, frame, deadline, timeout_error):
     _fixture_location(page, instance, spec)
     if (
-        spec.context_mode in ("editor", "day-planner", "inbox", "agreement")
+        spec.context_mode
+        in ("editor", "day-planner", "inbox", "agreement", "credential-form", "flight-menu")
         and _action_positions(frame, action, spec) is None
     ):
         raise _TaskError("invalid_target")
@@ -1270,6 +1355,14 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
         _apply_format(page, spec, frame, action, deadline)
     elif action.kind == "post-control":
         _click_visible(_feed_control(page, spec, frame, action, deadline), deadline, timeout_error)
+    elif action.kind in ("list-mock-files", "remove-mock-file"):
+        _apply_terminal_input(page, action, frame, deadline)
+    elif action.kind == "buy-below":
+        _buy_below(page, action, deadline)
+    elif action.kind == "flight-query":
+        if tuple(_read_labels(page, spec, deadline)) != frame.labels:
+            raise _TaskError("changed_controls")
+        _apply_flight_query(page, action, deadline, timeout_error)
     else:
         if tuple(_read_labels(page, spec, deadline)) != frame.labels:
             raise _TaskError("changed_controls")
@@ -1325,7 +1418,12 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
             for _ in range(abs(distance)):
                 target.press(key, timeout=_remaining(deadline))
         elif action.kind == "click":
-            _click_visible(target, deadline, timeout_error)
+            if spec.label_mode == "flight-menu" and action.value.startswith("Suggestion "):
+                _choose_flight_suggestion(page, target, deadline)
+            else:
+                _click_visible(target, deadline, timeout_error)
+            if spec.label_mode == "flight-menu":
+                _wait_flight_click(page, action.value, deadline)
             calendar = spec.label_mode in ("calendar", "calendar-pages")
             if calendar and action.value == "Date picker":
                 page.locator(spec.labels).nth(1).wait_for(
@@ -1349,6 +1447,22 @@ def _choose_action(case, goal, frame, steps, initial=None):
         return next((rule.action for rule in case.rules if rule.matches(frame, len(steps))), None)
     if case.actions is not None:
         return case.actions[len(steps)] if len(steps) < len(case.actions) else None
+    mode = TASKS[case.task].context_mode
+    if mode == "credential-form":
+        action = _credential_reference(case.task, goal, frame)
+        return _case_action(action, case.task) if action is not None else None
+    reference = {
+        "flight-menu": _flight_reference,
+        "food-menu": _food_reference,
+        "market-quote": _market_reference,
+        "mock-terminal": _terminal_reference,
+    }.get(mode)
+    if reference is not None:
+        action = reference(goal, frame)
+        return _case_action(action, case.task) if action is not None else None
+    if mode == "transformed-text":
+        text = frame.context[0]
+        return MiniWoBAction("submit") if text == frame.value else MiniWoBAction("fill", text)
     if case.task.startswith("email-inbox"):
         action = _inbox_reference(case.task, goal, frame, initial or frame)
         return _case_action(action, case.task) if action is not None else None
@@ -1589,6 +1703,10 @@ def run_miniwob(suite: MiniWoBSuite, assets: Path):
 
 
 def _reveals_controls(task, spec, frame, action, observed):
+    if spec.label_mode == "credential-form" and action.kind in ("focus", "click"):
+        return True
+    if spec.label_mode == "flight-menu" and action.kind in ("click", "flight-query"):
+        return True
     if task in ("use-autocomplete", "use-autocomplete-nodelay") and action.kind in (
         "fill",
         "click",
@@ -1719,6 +1837,20 @@ def _verify_transition(task, spec, frame, action, observed, positions):
         or _verify_pointer_transition(spec.context_mode, frame, action, observed)
         or _verify_form_transition(spec.context_mode, frame, action, observed)
         or _verify_directory_transition(spec.context_mode, frame, action, observed)
+        or (
+            spec.context_mode == "credential-form"
+            and _verify_credential_transition(frame, action, observed)
+        )
+        or (
+            spec.context_mode == "flight-menu"
+            and _verify_flight_transition(frame, action, observed)
+        )
+        or (spec.context_mode == "food-menu" and _verify_food_transition(frame, action, observed))
+        or (spec.context_mode == "market-quote" and _verify_market_transition(frame, observed))
+        or (
+            spec.context_mode == "mock-terminal"
+            and _verify_terminal_transition(frame, action, observed)
+        )
         or (spec.context_mode == "inbox" and _verify_inbox_transition(frame, action, observed))
         or (
             spec.context_mode == "ticket-list"
@@ -1781,7 +1913,7 @@ def _verify_transition(task, spec, frame, action, observed, positions):
         expected[positions[0]] = action.field_text
         if observed.fields != tuple(expected):
             raise ValueError("MiniWoB trace did not record the requested labeled field")
-    elif observed.fields != frame.fields:
+    elif observed.fields != frame.fields and spec.context_mode != "credential-form":
         raise ValueError("MiniWoB labeled fields changed without a typed fill")
     if action.kind in ("check", "uncheck") and observed.checked[positions[0]] != (
         action.kind == "check"

@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "name": "seeded-local-browsergym",
+  "cases": [
+    {"id": "stock", "group": "inventory", "expected": "stock-recorded"},
+    {"id": "routing", "group": "dispatch", "expected": "route-recorded"}
+  ]
+}

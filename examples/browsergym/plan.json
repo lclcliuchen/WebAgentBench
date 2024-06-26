@@ -1,0 +1,135 @@
+{
+  "schema_version": 2,
+  "dataset_id": "95ef574fc21225752e2dc9287facd625bc884bcedc880746869e8c3a42608a9c",
+  "fixtures": [
+    {
+      "path": "counter.css",
+      "sha256": "19a882707a3fe74dfdc6449280d57f54181c797987f7528ba23a9c2759e8e380"
+    },
+    {
+      "path": "routing.html",
+      "sha256": "02ef6ecc9a0319f5f3ecdf2ff01d0218dd2d9420423dba68ed15135a7771242a"
+    },
+    {
+      "path": "routing.js",
+      "sha256": "95287ae98bf1cb9e23ea1a0c51dfc0afa1b9ba4862d29cd4f2f8a7a195f69218"
+    },
+    {
+      "path": "stock.html",
+      "sha256": "f8f3310d9cf231d93393d72fa394f0272f7d1e3b7f3d2194054c56b1472895e2"
+    },
+    {
+      "path": "stock.js",
+      "sha256": "ef8c215c7a3d873995034a3a1a6ed97cc992920f445970aab9fcea4e18638b33"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "routing",
+      "page": "routing.html",
+      "max_steps": 4,
+      "observations": [
+        {
+          "name": "requested",
+          "type": "text",
+          "target": "requested"
+        },
+        {
+          "name": "route",
+          "type": "value",
+          "target": "route"
+        },
+        {
+          "name": "checked",
+          "type": "checked",
+          "target": "checked"
+        },
+        {
+          "name": "state",
+          "type": "text",
+          "target": "state"
+        },
+        {
+          "name": "receipt",
+          "type": "text",
+          "target": "receipt"
+        }
+      ],
+      "result": "receipt",
+      "success": [
+        {
+          "observation": "state",
+          "op": "eq",
+          "value": "accepted"
+        }
+      ],
+      "failure": [
+        {
+          "observation": "state",
+          "op": "eq",
+          "value": "wrong"
+        }
+      ],
+      "policy": {
+        "initial_state": "wait",
+        "states": [
+          {
+            "name": "wait",
+            "rules": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "stock",
+      "page": "stock.html",
+      "max_steps": 4,
+      "observations": [
+        {
+          "name": "requested",
+          "type": "number",
+          "target": "requested"
+        },
+        {
+          "name": "count",
+          "type": "number",
+          "target": "count"
+        },
+        {
+          "name": "state",
+          "type": "text",
+          "target": "state"
+        },
+        {
+          "name": "receipt",
+          "type": "text",
+          "target": "receipt"
+        }
+      ],
+      "result": "receipt",
+      "success": [
+        {
+          "observation": "state",
+          "op": "eq",
+          "value": "accepted"
+        }
+      ],
+      "failure": [
+        {
+          "observation": "state",
+          "op": "eq",
+          "value": "wrong"
+        }
+      ],
+      "policy": {
+        "initial_state": "wait",
+        "states": [
+          {
+            "name": "wait",
+            "rules": []
+          }
+        ]
+      }
+    }
+  ]
+}
