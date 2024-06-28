@@ -299,6 +299,40 @@ viewport observation, and the exact runtime. The replay command verifies the
 archive without launching Chromium. Use `--rerun` to repeat the sealed tasks
 and compare complete trace identities.
 
+#### Choose BrowserGym actions from observed state
+
+A case declares either `script` or a versioned `policy` with ordered `rules`.
+Each rule names an allowed action ID. Its `when` conditions must all
+match the current observation, and the first matching rule wins. An empty
+`when` can serve as the final fallback. If no rule matches, the case stops
+with `policy_no_match`.
+
+DOM predicates use the typed values declared in the fixture plan. For example,
+`{"source":"dom","observation":"count","op":"lt","value_from":"requested"}`
+compares two numeric observations from the same frame. A `value` operand
+compares against a literal. Accessibility predicates use `present` or
+`missing` with an exact role and accessible name, such as
+`{"source":"accessibility","role":"button","name":"Record count","op":"present"}`.
+Policies use the captured DOM values and accessible names. PNGs remain part of
+the verified observation record.
+
+```sh
+agentlab benchmark browsergym examples/browsergym/dataset.json \
+  examples/browsergym/plan.json examples/browsergym/policy-suite.json policy-trace.json
+agentlab benchmark browsergym-replay policy-trace.json --rerun
+```
+
+The [matched policy suite](examples/browsergym/policy-suite.json) runs stock
+and routing cases on held-out seeds using both the fixed script and the
+observation policy. The trace binds each decision to the policy, matching rule,
+and checksum of the preceding observation. Offline verification recomputes each
+decision before accepting the recorded action.
+
+Compare two portable archives with `agentlab benchmark browsergym-compare`.
+The report pairs identical seeded resets and records native environment success,
+dataset grading, and action counts. See the [paired comparison guide](docs/browsergym-comparison.md)
+for a patched routing example and offline verification commands.
+
 ### Compare variants across a browser study
 
 Use a study manifest to assign local datasets and browser plans to named variants and seeds. Each entry records a seed label for matching related runs. The plan defines the browser actions and fixture inputs. An optional baseline names the variant to pair with the others.
@@ -537,7 +571,7 @@ The widget suite includes multi-step date selection, visible autocomplete sugges
 
 The exploration suite includes animated disclosures, nested menus, calendar paging, compound forms, and canvas polygon outlines. The number board records its initial visible values and uses rendered positions to identify the blank tiles that remain after the first move. [Exploration suite](examples/miniwob/exploration-suite.json)
 
-The spatial suite covers native drawing strokes, two-dimensional sorting, SVG shape transfers, radial menus, a compound dropdown, color swatches, and a seeded tic-tac-toe board. It records the rendered SVG path and shape bounds, and retains fractional geometric scores and the board's raw draw reward. It also includes a rejected stroke and an incomplete calendar episode. [Spatial and selection suite](examples/miniwob/spatial-suite.json)
+The spatial suite covers native drawing strokes, two-dimensional sorting, SVG shape transfers, radial menus, a compound dropdown, color swatches, and a seeded tic-tac-toe board. It records the rendered SVG path and shape bounds, and retains fractional geometric scores and the board's raw draw reward. Angle marks stay clear of the submit button. Radial menu selections deliver the fixture widget's mouse-up event to the visible slice. The suite also includes a rejected stroke and an incomplete calendar episode. [Spatial and selection suite](examples/miniwob/spatial-suite.json)
 
 The workflow suite draws a digit from its rendered reference, pages through synthetic search results, selects a free calendar range, and formats text with the editor toolbar. The copy tasks transfer the visible fixture text within Chromium while leaving the system clipboard available to other applications. The cube and heat puzzle policies use the visible face and temperature feedback to choose their next actions. [Local workflow suite](examples/miniwob/workflow-suite.json)
 

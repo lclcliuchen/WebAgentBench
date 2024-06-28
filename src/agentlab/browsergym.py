@@ -19,8 +19,8 @@ from .browser import (
 from .browser_episode import _list
 from .browser_report import _validated_plan
 from .browser_visual import _png_payload
+from .browsergym_policy import _AX_ROLES
 from .browsergym_runtime import (
-    _AX_ROLES,
     _HEIGHT,
     _MAX_AX_ROWS,
     _OBSERVATION_PACKAGES,
@@ -59,21 +59,24 @@ class _Images:
         self.total += len(data)
 
 
-def _end(steps):
-    if steps[-1]["terminated"]:
+def _end(steps, *, policy=False):
+    if steps and steps[-1]["terminated"]:
         return "terminated"
-    if steps[-1]["truncated"]:
+    if steps and steps[-1]["truncated"]:
         return "time_limit"
-    return "script_exhausted"
+    return "policy_no_match" if policy else "script_exhausted"
 
 
 def _binding(case):
-    return {
+    binding = {
         "id": case.case_id,
         "registration": case.registration,
         "seed": case.seed,
         "step_budget": case.max_steps,
     }
+    if case.policy is not None:
+        binding["policy_id"] = case.policy_id
+    return binding
 
 
 def _identity(dataset, plan, suite, runtime, cases):
@@ -156,19 +159,37 @@ def _verify_trace(dataset, plan, suite, report, images):
                 "BrowserGym trace case identity, registration, budget, or seed differs"
             )
         task = tasks[case.task_id]
-        _verify_observation(task, documents, evidence["reset"], images, referenced)
-        if evidence["reset"]["page"] != task.page:
+        previous = evidence["reset"]
+        _verify_observation(task, documents, previous, images, referenced)
+        if previous["page"] != task.page:
             raise ValueError("BrowserGym reset observation does not use the task's declared page")
-        steps = _list(evidence["steps"], 1, len(case.script), "BrowserGym recorded steps")
+        policy = case.policy.bind(task) if case.policy is not None else None
+        if policy is None:
+            steps = _list(evidence["steps"], 1, len(case.script), "BrowserGym recorded steps")
+            decision_fields = set()
+        else:
+            steps = _list(evidence["steps"], 0, case.max_steps, "BrowserGym recorded steps")
+            decision_fields = {"decision"}
         for index, step in enumerate(steps):
             _fields(
                 step,
-                {"action", "observation", "reward", "terminated", "truncated"},
+                {"action", "observation", "reward", "terminated", "truncated", *decision_fields},
                 "BrowserGym step",
             )
-            if case.script[index] != step["action"]:
+            if policy is not None:
+                decision = policy.choose(previous)
+                if (
+                    decision is None
+                    or decision.action != step["action"]
+                    or json_text(decision.record()) != json_text(step["decision"])
+                ):
+                    raise ValueError(
+                        "BrowserGym policy decision disagrees with the preceding observed state"
+                    )
+            elif case.script[index] != step["action"]:
                 raise ValueError("BrowserGym step action differs from the declared typed script")
-            status = _verify_observation(task, documents, step["observation"], images, referenced)
+            previous = step["observation"]
+            status = _verify_observation(task, documents, previous, images, referenced)
             reward = float(status == "success")
             terminated = status != "in_progress"
             truncated = index + 1 == case.max_steps
@@ -183,9 +204,13 @@ def _verify_trace(dataset, plan, suite, report, images):
                 )
             if (terminated or truncated) and index + 1 != len(steps):
                 raise ValueError("BrowserGym trace continues after the environment ended")
-        end = _end(steps)
+        end = _end(steps, policy=policy is not None)
         if end != evidence["end"] or (end == "script_exhausted" and len(steps) != len(case.script)):
             raise ValueError("BrowserGym trace ends before an environment or script boundary")
+        if policy is not None and end == "policy_no_match" and policy.choose(previous) is not None:
+            raise ValueError(
+                "BrowserGym trace ends while an observation policy action is available"
+            )
     if referenced != images.pngs.keys():
         raise ValueError("BrowserGym archive contains unreferenced screenshots")
     verified = _identity(dataset, plan, suite, runtime, cases)
@@ -235,15 +260,15 @@ def run_browsergym_suite(
     dataset: BenchmarkDataset, plan: BrowserPlan, suite: BrowserGymSuite
 ) -> BrowserGymTrace:
     """Run the declared seeds and actions through sealed local BrowserGym environments."""
-    versions = _check_dependencies()
     dataset = BenchmarkDataset.from_dict(dataset.to_dict())
     plan = _validated_plan(dataset, plan)
     suite = BrowserGymSuite.from_dict(suite.to_dict())
     suite.require_plan(plan)
+    versions = _check_dependencies()
     images = _Images()
     chromium, outcomes = _run_browsergym(plan, suite, images.add)
     cases = [
-        {**row, **_binding(case), "end": _end(row["steps"])}
+        {**row, **_binding(case), "end": _end(row["steps"], policy=case.policy is not None)}
         for case, row in zip(suite.cases, outcomes, strict=True)
     ]
     report = _identity(dataset, plan, suite, {"packages": versions, "chromium": chromium}, cases)

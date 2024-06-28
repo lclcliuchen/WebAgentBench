@@ -133,7 +133,8 @@ def _lattice_point(origin, directions):
     for dx, dy in directions:
         for distance in range(8, 180):
             x, y = round(origin[0] + dx * distance), round(origin[1] + dy * distance)
-            if not 2 <= x <= 149 or not 2 <= y <= 129:
+            # The submit button overlaps the bottom of both pinned angle plots.
+            if not 2 <= x <= 149 or not 2 <= y <= 127:
                 continue
             vx, vy = x - origin[0], y - origin[1]
             alignment = (vx * dx + vy * dy) / hypot(vx, vy)

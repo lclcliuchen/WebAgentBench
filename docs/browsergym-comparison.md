@@ -1,0 +1,82 @@
+# Compare seeded BrowserGym runs
+
+Use two trace archives from the same local fixture plan to measure how changed
+actions or rules affect the task outcome. A suite can keep a fixed script as
+the reference and use a different script or an observation policy for its
+candidate. The runner records the native Gymnasium termination flags alongside
+typed DOM observations, accessibility entries, and the PNG for each step.
+
+## Run a paired comparison
+
+Install the BrowserGym extra and Chromium as shown in the [setup guide](../README.md#run-sealed-local-browsergym-registrations).
+From the repository root, save the supplied example as the reference run.
+
+```sh
+fixtures=examples/browsergym
+work=$(mktemp -d)
+agentlab benchmark browsergym "$fixtures/dataset.json" "$fixtures/plan.json" \
+  "$fixtures/suite.json" "$work/baseline.json" > /dev/null
+```
+
+This candidate records an incorrect stock total sooner and corrects the
+dispatch action in the intentionally wrong routing case. Preserve both case
+IDs and their task parameters so the outcomes can be paired.
+
+```sh
+python - "$fixtures/suite.json" "$work/candidate-suite.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+suite = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+cases = {case["id"]: case for case in suite["cases"]}
+cases["stock-success"]["script"] = ["record"]
+cases["routing-wrong"]["script"] = cases["routing-success"]["script"]
+Path(sys.argv[2]).write_text(json.dumps(suite), encoding="utf-8")
+PY
+agentlab benchmark browsergym "$fixtures/dataset.json" "$fixtures/plan.json" \
+  "$work/candidate-suite.json" "$work/candidate.json" > /dev/null
+agentlab benchmark browsergym-compare "$work/baseline.json" "$work/candidate.json" \
+  --details > "$work/comparison.json"
+agentlab benchmark browsergym-verify-comparison "$work/baseline.json" \
+  "$work/candidate.json" "$work/comparison.json"
+```
+
+All five cases pair successfully. Three pass in each run, so the case-weighted
+pass delta is zero. Stock seed `42` loses its only success. Routing seed `90`
+gains one pass across two cases, and both outcomes for seed `43` hold steady.
+Giving each seed an equal vote in the mean yields a net change of `-1/6`.
+The candidate uses two fewer actions overall because one run fails earlier.
+For cases that pass in both runs, the action count stays the same.
+
+## Read and reproduce the evidence
+
+The verifier requires a shared dataset, fixture plan, viewport, and runtime.
+Cases on both sides must agree on task registration, task ID, seed, goal,
+allowed action IDs and their meanings, step budget, and timeout. The reset
+must also agree on typed values, accessible names, and screenshot checksum.
+A case missing from either suite has an explicit coverage reason. A changed
+case contract or reset is listed in the report and omitted from paired counts.
+Use `--details` to include both per-case outcomes and the exclusion reason.
+
+`transitions` counts native BrowserGym success, which requires reward `1.0`
+and a terminated environment. A successful case at the final permitted action
+can also be truncated. `dataset_transitions` scores the captured answer
+against the benchmark dataset. A missing answer counts as a non-pass, and a
+fixture can return a successful environment reward while its answer fails the
+dataset check.
+
+The seed-weighted mean gives the same weight to each distinct numeric seed
+after computing that seed's mean pass delta. The exact sign test and
+`--confidence` interval use only non-tied seed directions. Treat the interval
+as inferential evidence when the seeds are independent units that represent
+the population of interest. Keep the matched pair count and exclusions with
+any reported effect. Repeated cases under one seed contribute a single
+direction and a shared seed weight.
+
+The Python API exposes `compare_browsergym_traces` and
+`verify_browsergym_comparison`. Both commands check fixture and observation
+evidence in the archives without launching a browser. The comparison ID is a
+content checksum and verification independently recomputes the saved report
+with its original options. Use `browsergym-replay --rerun` when you need to
+repeat Chromium execution against the sealed fixture bytes.

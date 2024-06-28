@@ -1,4 +1,4 @@
-"""Sealed, declarative registrations and action scripts for BrowserGym Core."""
+"""Sealed registrations, scripts, and observation policies for BrowserGym Core."""
 
 import re
 from dataclasses import dataclass
@@ -7,6 +7,7 @@ from pathlib import Path
 from .browser import _MAX_FILE_BYTES, BrowserPlan, _bounded_read, _digest
 from .browser_episode import EPISODE_SCHEMA_VERSION, _list, _name
 from .browser_types import _Action
+from .browsergym_policy import BrowserGymPolicy
 from .model import _fields, _label, fingerprint, load_json
 
 _REGISTRATION = re.compile(r"browsergym/agentlab-[a-z][a-z0-9-]{0,63}-v0")
@@ -40,9 +41,15 @@ class _GymCase:
     goal: str
     actions: tuple[tuple[str, _Action], ...]
     script: tuple[str, ...]
+    policy: BrowserGymPolicy | None = None
 
     @classmethod
     def from_dict(cls, data):
+        modes = {"script", "policy"} & data.keys() if isinstance(data, dict) else set()
+        if len(modes) != 1:
+            raise ValueError(
+                "Each BrowserGym case requires exactly one script or observation policy"
+            )
         _fields(
             data,
             {
@@ -54,7 +61,7 @@ class _GymCase:
                 "timeout_ms",
                 "goal",
                 "actions",
-                "script",
+                *modes,
             },
             "BrowserGym case",
         )
@@ -80,12 +87,17 @@ class _GymCase:
             if name in actions:
                 raise ValueError(f"Duplicate BrowserGym action ID {name!r}")
             actions[name] = _Action.from_dict(option["action"])
-        script = tuple(
-            _name(name, "BrowserGym script action")
-            for name in _list(data["script"], 1, max_steps, "BrowserGym script")
-        )
-        if any(name not in actions for name in script):
-            raise ValueError("BrowserGym script contains an undeclared action ID")
+        policy, script = None, ()
+        if "policy" in modes:
+            policy = BrowserGymPolicy.from_dict(data["policy"])
+            policy.require_actions(actions)
+        else:
+            script = tuple(
+                _name(name, "BrowserGym script action")
+                for name in _list(data["script"], 1, max_steps, "BrowserGym script")
+            )
+            if any(name not in actions for name in script):
+                raise ValueError("BrowserGym script contains an undeclared action ID")
         return cls(
             case_id,
             task_id,
@@ -96,10 +108,11 @@ class _GymCase:
             goal,
             tuple(sorted(actions.items())),
             script,
+            policy,
         )
 
     def to_dict(self):
-        return {
+        result = {
             "id": self.case_id,
             "task_id": self.task_id,
             "registration": self.registration,
@@ -108,8 +121,21 @@ class _GymCase:
             "timeout_ms": self.timeout_ms,
             "goal": self.goal,
             "actions": [{"id": name, "action": action.to_dict()} for name, action in self.actions],
-            "script": list(self.script),
         }
+        if self.policy is None:
+            result["script"] = list(self.script)
+        else:
+            result["policy"] = self.policy.to_dict()
+        return result
+
+    @property
+    def policy_id(self):
+        if self.policy is None:
+            return None
+        case = self.to_dict()
+        return fingerprint(
+            {name: case[name] for name in ("task_id", "registration", "actions", "policy")}
+        )
 
 
 @dataclass(frozen=True)
@@ -155,6 +181,8 @@ class BrowserGymSuite:
                 )
             if registrations.setdefault(case.registration, case.task_id) != case.task_id:
                 raise ValueError("A BrowserGym registration cannot bind multiple fixture tasks")
+            if case.policy is not None:
+                case.policy.bind(task)
 
     @property
     def id(self):

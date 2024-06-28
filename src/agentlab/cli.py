@@ -64,6 +64,10 @@ from .browsergym import (
     replay_browsergym_trace,
     run_browsergym_suite,
 )
+from .browsergym_comparison import (
+    compare_browsergym_traces,
+    verify_browsergym_comparison,
+)
 from .miniwob import MiniWoBSuite, load_miniwob_trace, replay_miniwob, run_miniwob
 from .miniwob_registry import audit_miniwob_registry
 from .model import Plan, json_text, load_json
@@ -326,6 +330,18 @@ def _parser():
     )
     browsergym_replay.add_argument("archive", type=Path)
     browsergym_replay.add_argument("--rerun", action="store_true")
+    browsergym_compare = benchmark_commands.add_parser(
+        "browsergym-compare", help="compare verified BrowserGym traces on matched resets"
+    )
+    browsergym_verify_comparison = benchmark_commands.add_parser(
+        "browsergym-verify-comparison", help="recompute a saved BrowserGym comparison"
+    )
+    for comparison in (browsergym_compare, browsergym_verify_comparison):
+        comparison.add_argument("baseline", type=Path)
+        comparison.add_argument("candidate", type=Path)
+    browsergym_compare.add_argument("--confidence", type=float, default=0.95)
+    browsergym_compare.add_argument("--details", action="store_true")
+    browsergym_verify_comparison.add_argument("report", type=Path)
     study = benchmark_commands.add_parser("study", help="run a local browser study")
     study_commands = study.add_subparsers(dest="study_command", required=True)
     study_init = study_commands.add_parser("init", help="snapshot the study manifest and fixtures")
@@ -703,6 +719,16 @@ def _benchmark(args):
         return trace.to_dict()
     if command == "browsergym-replay":
         return replay_browsergym_trace(BrowserGymTrace.load(args.archive), rerun=args.rerun)
+    if command in ("browsergym-compare", "browsergym-verify-comparison"):
+        baseline = BrowserGymTrace.load(args.baseline)
+        candidate = BrowserGymTrace.load(args.candidate)
+        if command == "browsergym-verify-comparison":
+            return verify_browsergym_comparison(
+                baseline, candidate, load_browser_study_analysis(args.report)
+            )
+        return compare_browsergym_traces(
+            baseline, candidate, confidence=args.confidence, details=args.details
+        )
     if command == "miniwob":
         return run_miniwob(MiniWoBSuite.load(args.suite), args.assets)
     if command == "miniwob-audit":

@@ -1,0 +1,323 @@
+{
+  "schema_version": 1,
+  "plan_id": "a964bc1eaa5093b182132768281c8e14e44a53a17f9af48e32cb8c1ed3b6e48e",
+  "cases": [
+    {
+      "id": "heldout-stock-script",
+      "task_id": "stock",
+      "registration": "browsergym/agentlab-stock-v0",
+      "seed": 73,
+      "max_steps": 4,
+      "timeout_ms": 15000,
+      "goal": "Add exactly the requested number of stock units, then record the count.",
+      "actions": [
+        {
+          "id": "add",
+          "action": {
+            "type": "click",
+            "target": "add"
+          }
+        },
+        {
+          "id": "record",
+          "action": {
+            "type": "click",
+            "target": "record"
+          }
+        }
+      ],
+      "script": [
+        "add",
+        "add",
+        "record"
+      ]
+    },
+    {
+      "id": "heldout-stock-policy",
+      "task_id": "stock",
+      "registration": "browsergym/agentlab-stock-v0",
+      "seed": 73,
+      "max_steps": 4,
+      "timeout_ms": 15000,
+      "goal": "Add exactly the requested number of stock units, then record the count.",
+      "actions": [
+        {
+          "id": "add",
+          "action": {
+            "type": "click",
+            "target": "add"
+          }
+        },
+        {
+          "id": "record",
+          "action": {
+            "type": "click",
+            "target": "record"
+          }
+        }
+      ],
+      "policy": {
+        "schema_version": 1,
+        "rules": [
+          {
+            "when": [
+              {
+                "source": "dom",
+                "observation": "count",
+                "op": "lt",
+                "value_from": "requested"
+              }
+            ],
+            "action": "add"
+          },
+          {
+            "when": [
+              {
+                "source": "dom",
+                "observation": "count",
+                "op": "eq",
+                "value_from": "requested"
+              },
+              {
+                "source": "accessibility",
+                "role": "button",
+                "name": "Record count",
+                "op": "present"
+              }
+            ],
+            "action": "record"
+          }
+        ]
+      }
+    },
+    {
+      "id": "heldout-routing-script",
+      "task_id": "routing",
+      "registration": "browsergym/agentlab-routing-v0",
+      "seed": 117,
+      "max_steps": 4,
+      "timeout_ms": 15000,
+      "goal": "Select the requested depot, confirm the parcel, and send it.",
+      "actions": [
+        {
+          "id": "confirm",
+          "action": {
+            "type": "check",
+            "target": "checked"
+          }
+        },
+        {
+          "id": "select-east",
+          "action": {
+            "type": "select",
+            "target": "route",
+            "value": "east"
+          }
+        },
+        {
+          "id": "select-west",
+          "action": {
+            "type": "select",
+            "target": "route",
+            "value": "west"
+          }
+        },
+        {
+          "id": "send",
+          "action": {
+            "type": "click",
+            "target": "send"
+          }
+        }
+      ],
+      "script": [
+        "select-west",
+        "confirm",
+        "send"
+      ]
+    },
+    {
+      "id": "heldout-routing-policy",
+      "task_id": "routing",
+      "registration": "browsergym/agentlab-routing-v0",
+      "seed": 117,
+      "max_steps": 4,
+      "timeout_ms": 15000,
+      "goal": "Select the requested depot, confirm the parcel, and send it.",
+      "actions": [
+        {
+          "id": "confirm",
+          "action": {
+            "type": "check",
+            "target": "checked"
+          }
+        },
+        {
+          "id": "select-east",
+          "action": {
+            "type": "select",
+            "target": "route",
+            "value": "east"
+          }
+        },
+        {
+          "id": "select-west",
+          "action": {
+            "type": "select",
+            "target": "route",
+            "value": "west"
+          }
+        },
+        {
+          "id": "send",
+          "action": {
+            "type": "click",
+            "target": "send"
+          }
+        }
+      ],
+      "policy": {
+        "schema_version": 1,
+        "rules": [
+          {
+            "when": [
+              {
+                "source": "dom",
+                "observation": "requested",
+                "op": "eq",
+                "value": "east"
+              },
+              {
+                "source": "dom",
+                "observation": "route",
+                "op": "ne",
+                "value_from": "requested"
+              }
+            ],
+            "action": "select-east"
+          },
+          {
+            "when": [
+              {
+                "source": "dom",
+                "observation": "requested",
+                "op": "eq",
+                "value": "west"
+              },
+              {
+                "source": "dom",
+                "observation": "route",
+                "op": "ne",
+                "value_from": "requested"
+              }
+            ],
+            "action": "select-west"
+          },
+          {
+            "when": [
+              {
+                "source": "dom",
+                "observation": "route",
+                "op": "eq",
+                "value_from": "requested"
+              },
+              {
+                "source": "dom",
+                "observation": "checked",
+                "op": "eq",
+                "value": 0
+              },
+              {
+                "source": "accessibility",
+                "role": "checkbox",
+                "name": "Confirm parcel",
+                "op": "present"
+              }
+            ],
+            "action": "confirm"
+          },
+          {
+            "when": [
+              {
+                "source": "dom",
+                "observation": "route",
+                "op": "eq",
+                "value_from": "requested"
+              },
+              {
+                "source": "dom",
+                "observation": "checked",
+                "op": "eq",
+                "value": 1
+              },
+              {
+                "source": "accessibility",
+                "role": "button",
+                "name": "Send parcel",
+                "op": "present"
+              }
+            ],
+            "action": "send"
+          }
+        ]
+      }
+    },
+    {
+      "id": "unavailable-policy-control",
+      "task_id": "routing",
+      "registration": "browsergym/agentlab-routing-v0",
+      "seed": 117,
+      "max_steps": 4,
+      "timeout_ms": 15000,
+      "goal": "Select the requested depot, confirm the parcel, and send it.",
+      "actions": [
+        {
+          "id": "confirm",
+          "action": {
+            "type": "check",
+            "target": "checked"
+          }
+        },
+        {
+          "id": "select-east",
+          "action": {
+            "type": "select",
+            "target": "route",
+            "value": "east"
+          }
+        },
+        {
+          "id": "select-west",
+          "action": {
+            "type": "select",
+            "target": "route",
+            "value": "west"
+          }
+        },
+        {
+          "id": "send",
+          "action": {
+            "type": "click",
+            "target": "send"
+          }
+        }
+      ],
+      "policy": {
+        "schema_version": 1,
+        "rules": [
+          {
+            "when": [
+              {
+                "source": "accessibility",
+                "role": "button",
+                "name": "Unavailable destination",
+                "op": "present"
+              }
+            ],
+            "action": "send"
+          }
+        ]
+      }
+    }
+  ]
+}

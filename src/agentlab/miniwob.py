@@ -1283,9 +1283,9 @@ def _reorder_grid(page, controls, positions, deadline):
         page.mouse.up()
 
 
-def _click_pie(page, position, deadline, timeout_error):
+def _click_pie(page, label, deadline, timeout_error):
     spreader = page.locator("#wheelnav-divWheel-spreadertitle")
-    if position == 0:
+    if label == "Pie menu":
         expanded = spreader.text_content(timeout=_remaining(deadline)) == "-"
         _click_visible(spreader, deadline, timeout_error)
         while not spreader.evaluate(
@@ -1303,12 +1303,36 @@ def _click_pie(page, position, deadline, timeout_error):
         ):
             page.wait_for_timeout(min(15, _remaining(deadline)))
     else:
-        titles = page.locator("#divWheel text[id^='wheelnav-divWheel-title-']")
-        identity = titles.nth(position - 1).get_attribute("id", timeout=_remaining(deadline))
+        title = page.locator("#divWheel text[id^='wheelnav-divWheel-title-']").filter(
+            has_text=re.compile(f"^{re.escape(label)}$")
+        )
+        identity = title.get_attribute("id", timeout=_remaining(deadline))
         if identity is None or re.fullmatch(r"wheelnav-divWheel-title-[0-7]", identity) is None:
             raise _TaskError("changed_controls")
-        # Wheelnav moves the hovered SVG node in the DOM, so hold its identity across input.
-        _click_visible(page.locator(f"#{identity}"), deadline, timeout_error)
+        sector = page.locator(f"#{identity.replace('-title-', '-slice-')}")
+        point = sector.evaluate(
+            """sector => {
+                const bounds = sector.getBoundingClientRect();
+                const left = Math.max(0, bounds.left), right = Math.min(innerWidth, bounds.right);
+                const top = Math.max(0, bounds.top), bottom = Math.min(innerHeight, bounds.bottom);
+                const fractions = [.5, .35, .65, .2, .8, .05, .95];
+                for (const x of fractions) for (const y of fractions) {
+                    const px = Math.round(left + (right - left) * x);
+                    const py = Math.round(top + (bottom - top) * y);
+                    if (document.elementFromPoint(px, py) === sector) return [px, py];
+                }
+                return null;
+            }""",
+            timeout=_remaining(deadline),
+        )
+        if point is None:
+            raise _TaskError("changed_controls")
+        # Wheelnav handles mouseup. Hover can replace the wedge during pointer movement.
+        sector.dispatch_event(
+            "mouseup",
+            {"button": 0, "clientX": point[0], "clientY": point[1], "bubbles": True},
+            timeout=_remaining(deadline),
+        )
         spreader.wait_for(state="detached", timeout=_remaining(deadline))
 
 
@@ -1373,7 +1397,7 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
         control_labels = spec.check_labels if checks and spec.check_labels else frame.labels
         controls = page.locator(spec.checks if checks else spec.labels)
         if spec.label_mode == "pie":
-            _click_pie(page, positions[0], deadline, timeout_error)
+            _click_pie(page, action.value, deadline, timeout_error)
             return
         if controls.count() != len(control_labels):
             raise _TaskError("changed_controls")

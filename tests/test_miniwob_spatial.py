@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from agentlab import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
+from agentlab._miniwob_spatial import _angle_reference
 from agentlab.miniwob import (
     _FIXED_DEPENDENCIES,
     TASKS,
@@ -47,6 +48,51 @@ def _reseal(trace):
 
 
 class SpatialMiniWoBTests(unittest.TestCase):
+    def test_angle_reference_stays_above_the_overlapping_submit_button(self):
+        task = "bisect-angle"
+        observation = _Frame.from_dict(_frame(context=["132,39", "36,56", "121,105"]), TASKS[task])
+        action = _angle_reference(task, "Bisect the displayed angle.", observation)
+        self.assertEqual(action["type"], "mark")
+        self.assertLess(action["y"], 128)
+
+    @unittest.skipUnless(
+        os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"
+    )
+    def test_occluded_angle_and_radial_targets_keep_official_outcomes(self):
+        cases = []
+        for task, seed, wrong in (
+            ("bisect-angle", 81173, [{"type": "mark", "x": 145, "y": 5}, {"type": "submit"}]),
+            (
+                "click-pie",
+                1729,
+                [{"type": "click", "label": "Pie menu"}, {"type": "click", "label": "K"}],
+            ),
+            (
+                "click-pie-nodelay",
+                1729,
+                [{"type": "click", "label": "Pie menu"}, {"type": "click", "label": "K"}],
+            ),
+        ):
+            case = {"task": task, "seed": seed, "max_actions": 2, "timeout_ms": 12000}
+            cases.extend(
+                (
+                    {**case, "id": task, "policy": {"type": "reference"}},
+                    {**case, "id": f"{task}-wrong", "policy": {"type": "script", "actions": wrong}},
+                )
+            )
+        suite = MiniWoBSuite.from_dict(
+            {"schema_version": 1, "name": "visible targets", "cases": cases}
+        )
+        trace = run_miniwob(suite, Path(os.environ["AGENTLAB_MINIWOB_ASSETS"]))
+        for episode in trace["episodes"]:
+            with self.subTest(case=episode["id"]):
+                self.assertEqual(episode["reason"], "terminated")
+                if episode["id"].endswith("-wrong"):
+                    self.assertEqual(episode["raw_reward"], -1)
+                else:
+                    self.assertGreater(episode["raw_reward"], 0.99)
+        self.assertEqual(replay_miniwob(suite, trace)["successes"], 3)
+
     def test_pointer_actions_are_bounded_and_task_specific(self):
         place = {"type": "place", "label": "Shape 1", "x": 44, "y": 100}
         stroke = {"type": "stroke", "points": [[2, 2], [148, 108]]}

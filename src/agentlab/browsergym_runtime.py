@@ -18,6 +18,7 @@ from .browser import (
     _remaining,
     _TaskError,
 )
+from .browsergym_policy import _AX_ROLES
 from .browsergym_suite import _grade
 
 _VERSIONS = {"browsergym-core": "0.14.2", "gymnasium": "1.2.0", "playwright": "1.44.0"}
@@ -25,20 +26,6 @@ _OBSERVATION_PACKAGES = ("numpy", "pillow")
 _WIDTH, _HEIGHT = 320, 200
 _MAX_DOM_ELEMENTS = 2_048
 _MAX_AX_ROWS = 64
-_AX_ROLES = frozenset(
-    {
-        "button",
-        "checkbox",
-        "combobox",
-        "heading",
-        "link",
-        "listbox",
-        "option",
-        "radio",
-        "status",
-        "textbox",
-    }
-)
 _REGISTRY_LOCK = Lock()
 _BLOCK_PEER_TRANSPORT = """
 for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "WebTransport"]) {
@@ -283,21 +270,34 @@ def _run_case(case, fixture, fixtures, browser, add_image):
         add_image(initial["image_id"], data)
         transitions = []
         indices = {name: index for index, (name, _) in enumerate(case.actions)}
-        for name in case.script:
+        policy = case.policy.bind(fixture) if case.policy is not None else None
+        current = initial
+        for index in range(case.max_steps):
+            decision = None
+            if policy is not None:
+                decision = policy.choose(current)
+                if decision is None:
+                    break
+                name = decision.action
+            elif index < len(case.script):
+                name = case.script[index]
+            else:
+                break
             raw, reward, terminated, truncated, info = env.step(indices[name])
             current, data = env.unwrapped.observation(raw)
             add_image(current["image_id"], data)
             if info["task_info"] != {key: current[key] for key in ("status", "answer")}:
                 raise ValueError("BrowserGym reward validation and observed task state diverged")
-            transitions.append(
-                {
-                    "action": name,
-                    "observation": current,
-                    "reward": reward,
-                    "terminated": terminated,
-                    "truncated": truncated,
-                }
-            )
+            step = {
+                "action": name,
+                "observation": current,
+                "reward": reward,
+                "terminated": terminated,
+                "truncated": truncated,
+            }
+            if decision is not None:
+                step["decision"] = decision.record()
+            transitions.append(step)
             if terminated or truncated:
                 break
         return {"id": case.case_id, "reset": initial, "steps": transitions}

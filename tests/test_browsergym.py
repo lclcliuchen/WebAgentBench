@@ -268,14 +268,45 @@ fetch({json.dumps(endpoint)}).then(
                 (root / "plan.json").write_text(json.dumps(manifest), encoding="ascii")
                 plan = BrowserPlan.load(root / "plan.json")
                 source = BrowserGymSuite.load(root / "suite.json").to_dict()
-                suite = BrowserGymSuite.from_dict(
-                    {**source, "plan_id": plan.id, "cases": source["cases"][:1]}
-                )
+                case = source["cases"][0]
+                case.pop("script")
+                blocked = {"source": "dom", "observation": "probe", "op": "eq", "value": "blocked"}
+                case["policy"] = {
+                    "schema_version": 1,
+                    "rules": [
+                        {
+                            "when": [
+                                blocked,
+                                {
+                                    "source": "dom",
+                                    "observation": "count",
+                                    "op": "lt",
+                                    "value_from": "requested",
+                                },
+                            ],
+                            "action": "add",
+                        },
+                        {
+                            "when": [
+                                blocked,
+                                {
+                                    "source": "dom",
+                                    "observation": "count",
+                                    "op": "eq",
+                                    "value_from": "requested",
+                                },
+                            ],
+                            "action": "record",
+                        },
+                    ],
+                }
+                suite = BrowserGymSuite.from_dict({**source, "plan_id": plan.id, "cases": [case]})
                 run = run_browsergym_suite(
                     BenchmarkDataset.load(root / "dataset.json"), plan, suite
                 )
                 case = run.to_dict()["cases"][0]
                 self.assertEqual(case["reset"]["values"]["probe"], "blocked")
+                self.assertEqual([step["decision"]["rule"] for step in case["steps"]], [0, 0, 1])
                 self.assertEqual(case["steps"][-1]["reward"], 1.0)
                 self.assertEqual(visits, [])
             finally:
