@@ -37,6 +37,7 @@ from .browser_study_graph import (
     _seed,
     _variant,
 )
+from .browser_worker import _validate_worker_timeout
 from .model import _fields, _label, fingerprint, json_text, load_json
 from .store import _LeasedStore
 
@@ -702,7 +703,15 @@ class BrowserStudyStore(_LeasedStore):
             "unprepared": len(study.runs) - prepared,
         }
 
-    def run(self, *, limit=None, lease_seconds=DEFAULT_LEASE_SECONDS, workers=1, shard=(0, 1)):
+    def run(
+        self,
+        *,
+        limit=None,
+        lease_seconds=DEFAULT_LEASE_SECONDS,
+        workers=1,
+        shard=(0, 1),
+        worker_timeout=None,
+    ):
         """Execute at most the requested number of browser case claims."""
         self._require_writable()
         limit = _limit(limit)
@@ -711,31 +720,33 @@ class BrowserStudyStore(_LeasedStore):
             raise ValueError("Lease duration must be an integer from 1 to 86400 seconds")
         if type(workers) is not int or not 1 <= workers <= MAX_STUDY_WORKERS:
             raise ValueError(f"Study workers must be an integer from 1 to {MAX_STUDY_WORKERS}")
+        _validate_worker_timeout(worker_timeout)
+        worker_options = {"lease_seconds": lease_seconds, "worker_timeout": worker_timeout}
         with self._transaction(write=True):
             study = self._load()
             selected = _selected_members(study, shard)
             if not study.has_dependencies:
                 if workers == 1:
-                    return self._run_linear(study, limit, lease_seconds, selected)
+                    return self._run_linear(study, limit, worker_options, selected)
                 captured = {member.id: self._capture_member(member) for member in study.runs}
                 return self._run_concurrent(
-                    study, captured, {}, limit, lease_seconds, workers, selected
+                    study, captured, {}, limit, worker_options, workers, selected
                 )
-        return self._run_graph(study, limit, lease_seconds, workers, selected)
+        return self._run_graph(study, limit, worker_options, workers, selected)
 
-    def _run_member(self, member, path, snapshot, version, remaining, lease_seconds, stop=None):
+    def _run_member(self, member, path, snapshot, version, remaining, options, stop=None):
         if stop is not None and stop.is_set():
             return dict.fromkeys(_WORK_COUNTS, 0), version
         with BrowserRunStore(path) as store:
             if version is not None and (snapshot.browser_version is None or stop is not None):
                 store._bind_browser(snapshot.configuration_id, version)
-            result = store.run(limit=remaining, lease_seconds=lease_seconds, _stop=stop)
+            result = store.run(limit=remaining, _stop=stop, **options)
             if version is None:
                 with store._transaction():
                     version = _member_snapshot(store, member).browser_version
         return result, version
 
-    def _run_linear(self, study, limit, lease_seconds, selected):
+    def _run_linear(self, study, limit, options, selected):
         counts = dict.fromkeys(_WORK_COUNTS, 0)
         prepared = []
         for member in study.runs:
@@ -750,9 +761,7 @@ class BrowserStudyStore(_LeasedStore):
             remaining = None if limit is None else limit - counts["claimed"]
             if remaining == 0:
                 break
-            result, version = self._run_member(
-                member, path, previous, version, remaining, lease_seconds
-            )
+            result, version = self._run_member(member, path, previous, version, remaining, options)
             for name in _WORK_COUNTS:
                 counts[name] += result[name]
         return {"study_id": study.id, **counts}
@@ -771,7 +780,7 @@ class BrowserStudyStore(_LeasedStore):
                 )
             gates.update(fresh)
 
-    def _run_graph(self, study, limit, lease_seconds, workers, selected):
+    def _run_graph(self, study, limit, options, workers, selected):
         counts = dict.fromkeys(_WORK_COUNTS, 0)
         study_id = study.id
         if limit == 0:
@@ -786,7 +795,7 @@ class BrowserStudyStore(_LeasedStore):
                 captured = {member.id: self._capture_member(member) for member in study.runs}
             if workers > 1:
                 return self._run_concurrent(
-                    study, captured, gates, limit, lease_seconds, workers, selected
+                    study, captured, gates, limit, options, workers, selected
                 )
             self._graph_status(study, captured, gates)
             version = _shared_browser(
@@ -808,7 +817,7 @@ class BrowserStudyStore(_LeasedStore):
                         snapshot,
                         version,
                         remaining,
-                        lease_seconds,
+                        options,
                     )
                     for name in _WORK_COUNTS:
                         counts[name] += result[name]
@@ -824,7 +833,7 @@ class BrowserStudyStore(_LeasedStore):
                 settled[member.key] = member, facts, schedule
         return {"study_id": study_id, **counts}
 
-    def _run_concurrent(self, study, captured, gates, limit, lease_seconds, workers, selected):
+    def _run_concurrent(self, study, captured, gates, limit, options, workers, selected):
         study_id = study.id
         counts = dict.fromkeys(_WORK_COUNTS, 0)
         members = {member.id: member for member in study.execution_order()}
@@ -847,7 +856,7 @@ class BrowserStudyStore(_LeasedStore):
                     snapshot,
                     expected_version,
                     quota,
-                    lease_seconds,
+                    options,
                     stop,
                 )
             except BaseException:

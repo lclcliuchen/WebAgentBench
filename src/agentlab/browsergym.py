@@ -260,13 +260,17 @@ def run_browsergym_suite(
     dataset: BenchmarkDataset, plan: BrowserPlan, suite: BrowserGymSuite
 ) -> BrowserGymTrace:
     """Run the declared seeds and actions through sealed local BrowserGym environments."""
+    return _run_bound_suite(dataset, plan, suite)
+
+
+def _run_bound_suite(dataset, plan, suite, *, before_action=None):
     dataset = BenchmarkDataset.from_dict(dataset.to_dict())
     plan = _validated_plan(dataset, plan)
     suite = BrowserGymSuite.from_dict(suite.to_dict())
     suite.require_plan(plan)
     versions = _check_dependencies()
     images = _Images()
-    chromium, outcomes = _run_browsergym(plan, suite, images.add)
+    chromium, outcomes = _run_browsergym(plan, suite, images.add, before_action=before_action)
     cases = [
         {**row, **_binding(case), "end": _end(row["steps"], policy=case.policy is not None)}
         for case, row in zip(suite.cases, outcomes, strict=True)
@@ -302,7 +306,10 @@ def _encoded(items):
 
 
 def _load(path):
-    bundle = _read_json(path, _MAX_ARCHIVE_BYTES)
+    return _restore_bundle(_read_json(path, _MAX_ARCHIVE_BYTES))
+
+
+def _restore_bundle(bundle):
     _fields(
         bundle,
         {"dataset", "plan", "suite", "fixtures", "images", "trace"},
@@ -361,23 +368,28 @@ def _validated_evidence(evidence):
 
 def _save(trace, path):
     verified = _validated_evidence(trace)
-    data = (
-        json_text(
-            {
-                "dataset": verified.dataset.to_dict(),
-                "plan": verified.plan.to_dict(),
-                "suite": verified.suite.to_dict(),
-                "fixtures": _encoded(
-                    (fixture.digest, fixture.body) for fixture in verified.plan.fixtures
-                ),
-                "images": _encoded(verified._images),
-                "trace": verified.to_dict(),
-            }
-        ).encode("ascii")
-        + b"\n"
-    )
-    if len(data) > _MAX_ARCHIVE_BYTES:
-        raise ValueError("BrowserGym archive exceeds its byte budget")
+    _write_archive(path, _archive_document(verified), _MAX_ARCHIVE_BYTES, "BrowserGym archive")
+
+
+def _archive_document(verified):
+    return {
+        "dataset": verified.dataset.to_dict(),
+        "plan": verified.plan.to_dict(),
+        "suite": verified.suite.to_dict(),
+        "fixtures": _encoded((fixture.digest, fixture.body) for fixture in verified.plan.fixtures),
+        "images": _encoded(verified._images),
+        "trace": verified.to_dict(),
+    }
+
+
+def _write_archive(path, payload, max_bytes, context):
+    data = json_text(payload).encode("ascii") + b"\n"
+    _write_archive_bytes(path, data, max_bytes, context)
+
+
+def _write_archive_bytes(path, data, max_bytes, context):
+    if len(data) > max_bytes:
+        raise ValueError(f"{context} exceeds its byte budget")
     temporary = None
     try:
         with NamedTemporaryFile(

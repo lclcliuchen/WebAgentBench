@@ -68,6 +68,14 @@ from .browsergym_comparison import (
     compare_browsergym_traces,
     verify_browsergym_comparison,
 )
+from .browsergym_feedback import (
+    BrowserGymFeedback,
+    BrowserGymFeedbackRun,
+    browsergym_review,
+    replay_browsergym_feedback,
+    run_browsergym_feedback,
+    save_browsergym_review_png,
+)
 from .miniwob import MiniWoBSuite, load_miniwob_trace, replay_miniwob, run_miniwob
 from .miniwob_registry import audit_miniwob_registry
 from .model import Plan, json_text, load_json
@@ -212,6 +220,9 @@ def _parser():
     browser_work.add_argument("--limit", type=_nonnegative, help="maximum number of case claims")
     browser_work.add_argument("--shard", type=_shard, default=(0, 1), metavar="INDEX/COUNT")
     browser_work.add_argument("--lease-seconds", type=_nonnegative, default=DEFAULT_LEASE_SECONDS)
+    browser_work.add_argument(
+        "--worker-timeout", type=int, metavar="SECONDS", help="supervise Chromium on POSIX"
+    )
     browser_work.add_argument("--retry-failed", action="store_true")
     browser_status = benchmark_commands.add_parser(
         "browser-status", help="inspect a browser store's progress"
@@ -330,6 +341,25 @@ def _parser():
     )
     browsergym_replay.add_argument("archive", type=Path)
     browsergym_replay.add_argument("--rerun", action="store_true")
+    browsergym_review_args = benchmark_commands.add_parser(
+        "browsergym-review", help="inspect verified BrowserGym observations and label templates"
+    )
+    browsergym_review_args.add_argument("source", type=Path)
+    browsergym_review_args.add_argument("--case", dest="case_id")
+    browsergym_review_args.add_argument("--step", type=_nonnegative)
+    browsergym_review_args.add_argument("--png", type=Path)
+    browsergym_feedback_args = benchmark_commands.add_parser(
+        "browsergym-feedback", help="run manually reviewed alternatives in sealed BrowserGym cases"
+    )
+    browsergym_feedback_args.add_argument("source", type=Path)
+    browsergym_feedback_args.add_argument("labels", type=Path)
+    browsergym_feedback_args.add_argument("output", type=Path)
+    browsergym_feedback_replay = benchmark_commands.add_parser(
+        "browsergym-feedback-replay", help="verify or rerun a trace-bound BrowserGym correction"
+    )
+    browsergym_feedback_replay.add_argument("source", type=Path)
+    browsergym_feedback_replay.add_argument("archive", type=Path)
+    browsergym_feedback_replay.add_argument("--rerun", action="store_true")
     browsergym_compare = benchmark_commands.add_parser(
         "browsergym-compare", help="compare verified BrowserGym traces on matched resets"
     )
@@ -362,6 +392,12 @@ def _parser():
     study_run.add_argument("--limit", type=_nonnegative, help="total case claims across the study")
     study_run.add_argument("--lease-seconds", type=_nonnegative, default=DEFAULT_LEASE_SECONDS)
     study_run.add_argument("--workers", type=int, choices=range(1, 9), default=1)
+    study_run.add_argument(
+        "--worker-timeout",
+        type=int,
+        metavar="SECONDS",
+        help="supervise each Chromium worker on POSIX",
+    )
     for command in (study_prepare, study_run):
         command.add_argument("--shard", type=_shard, default=(0, 1), metavar="INDEX/COUNT")
     layout = study_commands.add_parser("partitions", help="show independent worker partitions")
@@ -492,6 +528,7 @@ def _study(args):
                 lease_seconds=args.lease_seconds,
                 workers=args.workers,
                 shard=args.shard,
+                worker_timeout=args.worker_timeout,
             )
         if command == "partitions":
             return store.partition_report(args.count)
@@ -719,6 +756,25 @@ def _benchmark(args):
         return trace.to_dict()
     if command == "browsergym-replay":
         return replay_browsergym_trace(BrowserGymTrace.load(args.archive), rerun=args.rerun)
+    if command == "browsergym-review":
+        source = BrowserGymTrace.load(args.source)
+        if args.png is not None:
+            if args.case_id is None or args.step is None:
+                raise ValueError("BrowserGym review PNG requires both --case and --step")
+            _require_visual_output(args.png, (args.source,), label="BrowserGym review PNG")
+            save_browsergym_review_png(source, args.png, case_id=args.case_id, step=args.step)
+        return browsergym_review(source, case_id=args.case_id, step=args.step)
+    if command == "browsergym-feedback":
+        _require_visual_output(args.output, (args.source, args.labels), label="BrowserGym feedback")
+        result = run_browsergym_feedback(
+            BrowserGymTrace.load(args.source), BrowserGymFeedback.load(args.labels)
+        )
+        result.save(args.output)
+        return result.to_dict()
+    if command == "browsergym-feedback-replay":
+        source = BrowserGymTrace.load(args.source)
+        result = BrowserGymFeedbackRun.load(args.archive, source=source)
+        return replay_browsergym_feedback(source, result, rerun=args.rerun)
     if command in ("browsergym-compare", "browsergym-verify-comparison"):
         baseline = BrowserGymTrace.load(args.baseline)
         candidate = BrowserGymTrace.load(args.candidate)
@@ -785,6 +841,7 @@ def _benchmark(args):
                 shard=args.shard,
                 retry_failed=args.retry_failed,
                 lease_seconds=args.lease_seconds,
+                worker_timeout=args.worker_timeout,
             )
         if command == "browser-status":
             return store.status()

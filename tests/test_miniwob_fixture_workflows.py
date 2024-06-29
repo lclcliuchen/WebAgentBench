@@ -2,9 +2,11 @@ import json
 import os
 import unittest
 from pathlib import Path
+from time import monotonic
+from unittest.mock import Mock
 
 from agentlab import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
-from agentlab._miniwob_flights import _flight_reference
+from agentlab._miniwob_flights import _apply_flight_query, _flight_reference
 from agentlab._miniwob_market import _market_reference
 from agentlab._miniwob_terminal import _terminal_reference
 from agentlab.miniwob import TASKS, _action_positions, _Frame, _verify_transition
@@ -29,6 +31,21 @@ def _frame(task, context, labels=(), *, raw=0, done=False, **fields):
 
 
 class MiniWoBFixtureWorkflowTests(unittest.TestCase):
+    def test_airport_query_replaces_the_previous_menu_and_types_one_complete_value(self):
+        page = Mock()
+        field, suggestions = Mock(), Mock()
+        page.locator.side_effect = [field, suggestions]
+        suggestions.first.is_visible.return_value = True
+        action = MiniWoBAction("flight-query", "To", field_text="Huntington, WV/Ashland, KY")
+        _apply_flight_query(page, action, monotonic() + 3, TimeoutError)
+        self.assertEqual([call.args[0] for call in field.press.call_args_list], ["Escape"])
+        self.assertEqual([call.args[0] for call in field.fill.call_args_list], [action.field_text])
+        field.press_sequentially.assert_not_called()
+        self.assertEqual(
+            [call.kwargs["state"] for call in suggestions.first.wait_for.call_args_list],
+            ["hidden", "visible"],
+        )
+
     def test_typed_fixture_actions_roundtrip_and_reject_extra_input(self):
         supported = (
             {"type": "flight-query", "label": "From", "text": "Eureka/Arcata, CA"},
@@ -157,6 +174,42 @@ class MiniWoBFixtureWorkflowTests(unittest.TestCase):
         _verify_transition(task, TASKS[task], frame, action, terminal, ())
         with self.assertRaisesRegex(ValueError, "terminal result"):
             _verify_transition(task, TASKS[task], frame, action, frame, ())
+
+    @unittest.skipUnless(
+        os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"
+    )
+    def test_nodelay_flight_query_replaces_visible_prefix_suggestions(self):
+        target = "Suggestion Huntington, WV/Ashland, KY (HTS)"
+        actions = [
+            {"type": "flight-query", "label": "To", "text": "Hun"},
+            {"type": "flight-query", "label": "To", "text": "Huntington, WV/Ashland, KY"},
+            {"type": "click", "label": target},
+        ]
+        suite = MiniWoBSuite.from_dict(
+            {
+                "schema_version": 1,
+                "name": "airport query menu replacement",
+                "cases": [
+                    {
+                        "id": "complete-airport-name",
+                        "task": "book-flight-nodelay",
+                        "seed": 23719,
+                        "max_actions": 3,
+                        "timeout_ms": 6000,
+                        "policy": {"type": "script", "actions": actions},
+                    }
+                ],
+            }
+        )
+        trace = run_miniwob(suite, Path(os.environ["AGENTLAB_MINIWOB_ASSETS"]))
+        episode = trace["episodes"][0]
+        self.assertEqual(episode["reason"], "step_limit")
+        self.assertGreater(len(episode["steps"][0]["after"]["labels"]), 5)
+        self.assertEqual(episode["steps"][1]["after"]["labels"][4:], [target])
+        self.assertEqual(
+            episode["steps"][2]["after"]["context"][2], target.removeprefix("Suggestion ")
+        )
+        self.assertEqual(replay_miniwob(suite, trace)["episodes"], 1)
 
     @unittest.skipUnless(
         os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"

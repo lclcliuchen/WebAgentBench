@@ -166,6 +166,10 @@ Workers can share the whole queue or claim disjoint shards. For two fixed shards
 
 A worker stops when its shard has no claimable work or when it reaches `--limit`. A graceful interruption releases the current claim. If a worker exits abruptly, another worker can reclaim its task after the lease expires. The default lease is 90 seconds and `--lease-seconds` changes it. Once a task has been reclaimed, any result from the older claim is discarded. Use `browser-work --retry-failed` to requeue saved failures in the selected shard. Retry attempts retain their original counts.
 
+Pass `--worker-timeout SECONDS` on POSIX to supervise Chromium startup and
+each claimed case in a separate process group. A stalled worker leaves its
+current case pending. See [recovering a stalled worker](docs/browser-workers.md).
+
 `browser-verify` checks the SQLite file, snapshot, task identities, and outcome hashes. Export and scoring verify the saved results and ordinarily require all planned cases to finish. Pass `--allow-partial` to include the results currently committed. Pending cases are missing and failed cases are abstentions when scored. `browser-export --trace` writes the same trace schema as a direct browser run.
 
 ### Inspect a saved trace in HTML
@@ -333,6 +337,36 @@ The report pairs identical seeded resets and records native environment success,
 dataset grading, and action counts. See the [paired comparison guide](docs/browsergym-comparison.md)
 for a patched routing example and offline verification commands.
 
+#### Review and correct a BrowserGym decision locally
+
+Review an existing trace to see the preceding typed DOM values, accessibility
+names, allowed actions, and optional PNG for a decision. Use a zero-based step
+index. A policy that stopped without an action can also offer a review point
+when the fixture remains in progress and its original budget allows a step.
+
+```sh
+agentlab benchmark browsergym-review policy-trace.json \
+  --case heldout-routing-script --step 1 --png before.png > review.json
+```
+
+Create a feedback JSON object with `schema_version` set to `1`, the
+`source_trace_id` and `source_suite_id` from the review, and a `labels` array.
+Copy each selected decision's `label_template` into the array. For the routing
+example, set `alternative_action` to `select-east`, give a short `rationale`,
+and set `continuation` to `["confirm","send"]`. An empty continuation ends the
+script after the replacement. Each label creates an independent corrected case
+with the original seed, fixture and action budget.
+
+```sh
+agentlab benchmark browsergym-feedback policy-trace.json feedback.json corrected.json
+agentlab benchmark browsergym-feedback-replay policy-trace.json corrected.json --rerun
+```
+
+The runner checks the original prefix and exact preceding observation before
+executing the replacement. Keep the source archive with the corrected result
+to verify lineage, rationale, and outcome offline. The feedback record stores
+declared action IDs and the reviewer’s rationale as data.
+
 ### Compare variants across a browser study
 
 Use a study manifest to assign local datasets and browser plans to named variants and seeds. Each entry records a seed label for matching related runs. The plan defines the browser actions and fixture inputs. An optional baseline names the variant to pair with the others.
@@ -394,6 +428,9 @@ processes. The default is one. Each worker uses the captured Chromium identity.
 The coordinator applies `--limit` to the total number of claimed cases and
 releases dependents only after verifying their prerequisites. If a worker stops,
 committed outcomes remain available for the next run.
+
+`study run` also accepts `--worker-timeout SECONDS`. Every supervised member
+uses the same sealed fixtures and Chromium checks as a normal run.
 
 #### Save and verify a portable study
 
@@ -569,7 +606,7 @@ The scene suite includes SVG shape attributes, newly visible tree and tab contro
 
 The widget suite includes multi-step date selection, visible autocomplete suggestions, card and number puzzles, and geometric pointer actions. The records include visible feedback and the geometric coordinates observed before and after movement. [Widget suite](examples/miniwob/widget-suite.json)
 
-The exploration suite includes animated disclosures, nested menus, calendar paging, compound forms, and canvas polygon outlines. The number board records its initial visible values and uses rendered positions to identify the blank tiles that remain after the first move. [Exploration suite](examples/miniwob/exploration-suite.json)
+The exploration suite includes animated disclosures, nested menus, calendar paging, compound forms, and canvas polygon outlines. Polygon side counts come from the rotational symmetry of the visible raster outline. The number board records its initial visible values and uses rendered positions to identify the blank tiles that remain after the first move. [Exploration suite](examples/miniwob/exploration-suite.json)
 
 The spatial suite covers native drawing strokes, two-dimensional sorting, SVG shape transfers, radial menus, a compound dropdown, color swatches, and a seeded tic-tac-toe board. It records the rendered SVG path and shape bounds, and retains fractional geometric scores and the board's raw draw reward. Angle marks stay clear of the submit button. Radial menu selections deliver the fixture widget's mouse-up event to the visible slice. The suite also includes a rejected stroke and an incomplete calendar episode. [Spatial and selection suite](examples/miniwob/spatial-suite.json)
 

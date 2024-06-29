@@ -1,6 +1,8 @@
 """Durable Chromium benchmark snapshots, worker claims, and verified exports."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
 from .benchmark import BenchmarkDataset, evaluate_predictions
 from .browser import (
@@ -16,6 +18,7 @@ from .browser import (
     _validate_timeout,
     _verify_outcome,
 )
+from .browser_worker import _BrowserWorker, _validate_worker_timeout, _WorkerStopped
 from .model import fingerprint, json_text, load_json
 from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms, _outcome_hash
 
@@ -124,6 +127,10 @@ class _Claim:
 
 class BrowserRunStore(_LeasedStore):
     """A local SQLite queue whose workers share one verified browser run."""
+
+    def __init__(self, path: Path, *, readonly=False, create=False):
+        self._path = Path(path).resolve()
+        super().__init__(self._path, readonly=readonly, create=create)
 
     def initialize(
         self,
@@ -304,6 +311,31 @@ class BrowserRunStore(_LeasedStore):
                 == 1
             )
 
+    @contextmanager
+    def _execution(self, snapshot, worker_timeout, stop):
+        if worker_timeout is None:
+            with _open_chromium(snapshot.plan) as (version, execute):
+                yield version, lambda claim: execute(
+                    snapshot.plan.tasks[claim.position], snapshot.timeout_ms
+                )
+            return
+
+        documents = {
+            fixture.path for fixture in snapshot.plan.fixtures if fixture.resource[1] == "document"
+        }
+        with _BrowserWorker(self._path, snapshot.configuration_id, worker_timeout, stop) as worker:
+
+            def execute_isolated(claim):
+                task = snapshot.plan.tasks[claim.position]
+                try:
+                    outcome = worker.execute(claim.position, claim.job_id)
+                    _verify_outcome(task, outcome, documents)
+                    return outcome
+                except ValueError as error:
+                    raise ValueError(f"Supervised case {task.case_id!r} failed. {error}") from error
+
+            yield worker.version, execute_isolated
+
     def run(
         self,
         *,
@@ -311,14 +343,16 @@ class BrowserRunStore(_LeasedStore):
         shard=(0, 1),
         retry_failed=False,
         lease_seconds=DEFAULT_LEASE_SECONDS,
+        worker_timeout=None,
         _stop=None,
     ):
-        """Claim pending tasks in one shard and execute them with one browser."""
+        """Execute pending tasks, optionally bounding a supervised Chromium worker."""
         index, count = _validate_shard(shard)
         if limit is not None and (type(limit) is not int or limit < 0):
             raise ValueError("Run limit must be a nonnegative integer")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 86_400:
             raise ValueError("Lease duration must be an integer from 1 to 86400 seconds")
+        _validate_worker_timeout(worker_timeout)
         counts = {
             "claimed": 0,
             "completed": 0,
@@ -345,31 +379,32 @@ class BrowserRunStore(_LeasedStore):
         if ready is None and not retryable:
             return counts
 
-        with _open_chromium(snapshot.plan) as (version, execute):
-            browser_id, counts["requeued"] = self._bind_browser(
-                snapshot.configuration_id,
-                version,
-                retry_shard=shard if retry_failed else None,
-            )
-            while limit is None or counts["claimed"] < limit:
-                if _stop is not None and _stop.is_set():
-                    break
-                claim = self._claim_next(snapshot, index, count, lease_seconds)
-                if claim is None:
-                    break
-                counts["claimed"] += 1
-                if _stop is not None and _stop.is_set():
-                    self._release_claim(claim.position, claim.token)
-                    counts["discarded"] += 1
-                    break
-                try:
-                    outcome = execute(snapshot.plan.tasks[claim.position], snapshot.timeout_ms)
-                    state = "failed" if outcome.error else "completed"
-                    committed = self._commit_claim(claim, browser_id, state, outcome.to_dict())
-                except BaseException:
-                    self._release_claim(claim.position, claim.token)
-                    raise
-                counts[state if committed else "discarded"] += 1
+        try:
+            with self._execution(snapshot, worker_timeout, _stop) as (version, execute):
+                browser_id, counts["requeued"] = self._bind_browser(
+                    snapshot.configuration_id,
+                    version,
+                    retry_shard=shard if retry_failed else None,
+                )
+                while limit is None or counts["claimed"] < limit:
+                    if _stop is not None and _stop.is_set():
+                        break
+                    claim = self._claim_next(snapshot, index, count, lease_seconds)
+                    if claim is None:
+                        break
+                    counts["claimed"] += 1
+                    try:
+                        if _stop is not None and _stop.is_set():
+                            raise _WorkerStopped
+                        outcome = execute(claim)
+                        state = "failed" if outcome.error else "completed"
+                        committed = self._commit_claim(claim, browser_id, state, outcome.to_dict())
+                    except BaseException:
+                        self._release_claim(claim.position, claim.token)
+                        raise
+                    counts[state if committed else "discarded"] += 1
+        except _WorkerStopped:
+            counts["discarded"] = counts["claimed"] - counts["completed"] - counts["failed"]
         return counts
 
     def _validated_outcomes(self, snapshot):

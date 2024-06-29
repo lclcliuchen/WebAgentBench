@@ -1,0 +1,158 @@
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from test_browser_store import EXAMPLE, FAKE_VERSION, _browser, _command
+
+from agentlab import (
+    BenchmarkDataset,
+    BrowserPlan,
+    BrowserRunStore,
+    BrowserStudy,
+    BrowserStudyStore,
+)
+from agentlab.browser_worker import _BrowserWorker
+
+_REAL_POPEN = subprocess.Popen
+_FIXTURE_WORKER = """
+import json, sys, time
+mode, configuration, version = sys.argv[1:]
+if mode == "oversized":
+    print("#" * (512 << 10), flush=True)
+    raise SystemExit(1)
+print(json.dumps({"kind": "ready", "configuration_id": configuration, "version": version}), flush=True)
+for line in sys.stdin:
+    request = json.loads(line)
+    position = request["position"]
+    if mode == "stall" and position == 1:
+        time.sleep(30)
+    if mode == "exit":
+        raise SystemExit(3)
+    job = request["job_id"] if mode != "wrong-job" else "replaced"
+    outcome = {"id": "calculated-total", "page": "pages/order.html", "completed_actions": 4,
+               "value": 38, "status": "recorded"}
+    print(json.dumps({"kind": "outcome", "position": position, "job_id": job,
+                      "outcome": outcome}), flush=True)
+"""
+
+
+def _replace_worker(mode, processes):
+    def launch(args, **kwargs):
+        worker = _REAL_POPEN(
+            [sys.executable, "-P", "-c", _FIXTURE_WORKER, mode, args[-1], FAKE_VERSION],
+            **kwargs,
+        )
+        processes.append(worker)
+        return worker
+
+    return patch("agentlab.browser_worker.subprocess.Popen", launch)
+
+
+@unittest.skipUnless(os.name == "posix", "worker deadlines use POSIX process groups")
+class BrowserWorkerDeadlineTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.database = self.root / "run.sqlite"
+        self.dataset = BenchmarkDataset.load(EXAMPLE / "dataset.json")
+        self.plan = BrowserPlan.load(EXAMPLE / "plan.json")
+        with BrowserRunStore(self.database, create=True) as store:
+            store.initialize(self.dataset, self.plan)
+
+    def test_rejects_exit_identity_and_oversize_errors_without_claim_or_outcome_leakage(self):
+        for mode, message in (
+            ("wrong-job", "outcome for a different case"),
+            ("exit", "exited without a response"),
+            ("oversized", "response exceeds the byte limit"),
+        ):
+            processes = []
+            with (
+                self.subTest(mode=mode),
+                _replace_worker(mode, processes),
+                BrowserRunStore(self.database) as store,
+            ):
+                with self.assertRaisesRegex(ValueError, message):
+                    store.run(worker_timeout=5)
+                self.assertEqual(store.status()["queued"], 4)
+                self.assertEqual(store.status()["attempts"], 0)
+                self.assertEqual(store.verify()["outcomes"], 0)
+                self.assertIsNotNone(processes[0].poll())
+
+    def test_expired_worker_keeps_committed_case_and_releases_only_the_current_claim(self):
+        processes = []
+        with BrowserRunStore(self.database) as store:
+            with _replace_worker("stall", processes):
+                with self.assertRaisesRegex(ValueError, "document-navigation.*1s deadline"):
+                    store.run(worker_timeout=1, lease_seconds=60)
+            status = store.status()
+            self.assertEqual((status["completed"], status["leased"], status["queued"]), (1, 0, 3))
+            self.assertEqual(status["attempts"], 1)
+            self.assertEqual(processes[0].poll(), -signal.SIGKILL)
+            self.assertEqual(store.verify()["outcomes"], 1)
+            with patch("agentlab.browser_store._open_chromium", _browser):
+                self.assertEqual(store.run()["completed"], 3)
+            self.assertEqual(store.score(require_complete=True)["metrics"]["passed"], 4)
+
+    def test_validates_timeout_for_both_entry_points_even_when_no_work_is_claimed(self):
+        with BrowserRunStore(self.database) as store:
+            for seconds in (0, -1, True, 1.5, 86401):
+                with self.subTest(seconds=seconds), self.assertRaisesRegex(ValueError, "timeout"):
+                    store.run(limit=0, worker_timeout=seconds)
+        study = self.root / "study"
+        with BrowserStudyStore(study, create=True) as store:
+            store.initialize(BrowserStudy.load(EXAMPLE / "study-dag.json"))
+            with self.assertRaisesRegex(ValueError, "timeout"):
+                store.run(limit=0, worker_timeout=0)
+        bad = _command("browser-work", self.database, "--worker-timeout", 0, check=False)
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("worker timeout", bad.stderr)
+
+    @unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSER") == "1", "requires local Chromium")
+    def test_real_worker_interruption_and_resume_match_a_complete_chromium_run(self):
+        run = _BrowserWorker.execute
+
+        def interrupt(worker, position, job_id):
+            if position == 1:
+                os.kill(worker._process.pid, signal.SIGSTOP)
+            return run(worker, position, job_id)
+
+        baseline = self.root / "baseline.sqlite"
+        with BrowserRunStore(baseline, create=True) as store:
+            store.initialize(self.dataset, self.plan)
+            self.assertEqual(store.run()["completed"], 4)
+            serial = store.export().to_dict()
+        with (
+            patch.object(_BrowserWorker, "execute", interrupt),
+            BrowserRunStore(self.database) as store,
+            self.assertRaisesRegex(ValueError, "document-navigation.*deadline"),
+        ):
+            store.run(worker_timeout=3)
+        status = json.loads(_command("browser-status", self.database).stdout)
+        self.assertEqual((status["completed"], status["pending"], status["leased"]), (1, 3, 0))
+        resume = _command("browser-work", self.database, "--worker-timeout", 10)
+        self.assertEqual(json.loads(resume.stdout)["completed"], 3)
+        self.assertEqual(
+            json.loads(_command("browser-export", self.database, "--trace").stdout), serial
+        )
+
+    @unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSER") == "1", "requires local Chromium")
+    def test_supervised_fork_join_preserves_verified_gate_and_member_traces(self):
+        study = BrowserStudy.load(EXAMPLE / "study-dag.json")
+
+        def capture(directory, timeout):
+            with BrowserStudyStore(directory, create=True) as store:
+                store.initialize(study)
+                store.prepare()
+                first = store.run(limit=6, worker_timeout=timeout)
+                second = store.run(worker_timeout=timeout)
+                self.assertEqual((first["completed"], second["completed"]), (6, 10))
+                return store.report(details=True), [
+                    store.export(run.variant, run.seed).to_dict() for run in study.runs
+                ]
+
+        self.assertEqual(capture(self.root / "normal", None), capture(self.root / "bounded", 10))

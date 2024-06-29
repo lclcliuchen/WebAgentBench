@@ -171,12 +171,14 @@ def _flight_reference(goal, frame):
 def _apply_flight_query(page, action, deadline, timeout_error):
     field = page.locator(_FIELDS[action.value])
     field.focus(timeout=_remaining(deadline))
-    field.fill("", timeout=_remaining(deadline))
-    field.press_sequentially(action.field_text, timeout=_remaining(deadline))
+    first_suggestion = page.locator(_SUGGESTIONS).first
+    if first_suggestion.is_visible():
+        field.press("Escape", timeout=_remaining(deadline))
+        first_suggestion.wait_for(state="hidden", timeout=_remaining(deadline))
+    # With no autocomplete delay, individual keystrokes can expose obsolete prefixes.
+    field.fill(action.field_text, timeout=_remaining(deadline))
     try:
-        page.locator(_SUGGESTIONS).first.wait_for(
-            state="visible", timeout=min(750, _remaining(deadline))
-        )
+        first_suggestion.wait_for(state="visible", timeout=min(750, _remaining(deadline)))
     except timeout_error:
         _remaining(deadline)
 

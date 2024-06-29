@@ -544,7 +544,9 @@ def _validate_timeout(timeout_ms):
 
 
 @contextmanager
-def _open_chromium(plan, *, viewport=None, episode_observer=None, episode_policy=None):
+def _open_chromium(
+    plan, *, viewport=None, episode_observer=None, episode_policy=None, single_renderer=False
+):
     try:
         from playwright.sync_api import Error, TimeoutError, sync_playwright
     except ImportError as error:
@@ -553,7 +555,7 @@ def _open_chromium(plan, *, viewport=None, episode_observer=None, episode_policy
     with sync_playwright() as playwright:
         try:
             options = {"headless": True, "timeout": 30_000}
-            if episode_observer is not None or episode_policy is not None:
+            if single_renderer or episode_observer is not None or episode_policy is not None:
                 options["args"] = ["--disable-gpu", "--renderer-process-limit=1"]
             browser = playwright.chromium.launch(**options)
         except Error as error:

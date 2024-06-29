@@ -1,6 +1,8 @@
-"""Count corners in the pinned MiniWoB canvas outline."""
+"""Count sides in the pinned MiniWoB regular-polygon canvas."""
 
-from math import hypot
+from math import cos, hypot, sin, tau
+
+_ANGLES = tuple(tau * index / 120 for index in range(120))
 
 
 def _cross(origin, a, b):
@@ -21,16 +23,20 @@ def _polygon_sides(rows):
     if len(points) < 3:
         raise ValueError("MiniWoB polygon canvas has no outline")
     hull = _half_hull(points)[:-1] + _half_hull(reversed(points))[:-1]
-    while len(hull) > 3:
-        distances = []
-        for i, point in enumerate(hull):
-            before, after = hull[i - 1], hull[(i + 1) % len(hull)]
-            span = hypot(after[0] - before[0], after[1] - before[1])
-            distances.append(abs(_cross(before, point, after)) / span)
-        least = min(range(len(hull)), key=distances.__getitem__)
-        if distances[least] >= 2.5:
-            break
-        hull.pop(least)
-    if not 3 <= len(hull) <= 7:
-        raise ValueError("MiniWoB polygon has an unexpected number of sides")
-    return len(hull)
+    if len(hull) < 3:
+        raise ValueError("MiniWoB polygon canvas has a degenerate outline")
+
+    # The support function of a regular n-gon repeats n times per turn.
+    # The harmonic magnitude preserves that signature when the image is rotated or shifted.
+    directions = [(cos(angle), sin(angle)) for angle in _ANGLES]
+    support = [max(x * dx + y * dy for x, y in hull) for dx, dy in directions]
+
+    def amplitude(sides):
+        projections = zip(support, _ANGLES, strict=True)
+        real = imaginary = 0.0
+        for distance, angle in projections:
+            real += distance * cos(sides * angle)
+            imaginary += distance * sin(sides * angle)
+        return hypot(real, imaginary)
+
+    return max(range(3, 8), key=amplitude)

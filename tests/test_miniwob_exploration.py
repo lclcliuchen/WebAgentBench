@@ -1,6 +1,7 @@
 import copy
 import os
 import unittest
+from math import ceil, cos, sin, tau
 from pathlib import Path
 from time import monotonic
 from types import SimpleNamespace
@@ -98,6 +99,41 @@ class ExplorationStateTests(unittest.TestCase):
         for rows in ([], [(y, 20, 20) for y in range(10)]):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
                 _polygon_sides(rows)
+
+    def test_regular_polygon_count_is_invariant_under_rasterized_rotation(self):
+        for sides in range(3, 8):
+            for degrees in range(0, 180, 11):
+                phase = degrees * tau / 360
+                angles = [phase + index * tau / sides for index in range(sides)]
+                corners = [(75.25 + 35 * cos(angle), 50.5 + 35 * sin(angle)) for angle in angles]
+                edges = list(zip(corners, corners[1:] + corners[:1], strict=True))
+                rows = []
+                for y in range(100):
+                    crossings = [
+                        x1 + (x2 - x1) * (y - y1) / (y2 - y1)
+                        for (x1, y1), (x2, y2) in edges
+                        if min(y1, y2) <= y < max(y1, y2)
+                    ]
+                    if crossings:
+                        rows.append((y, int(min(crossings)), ceil(max(crossings))))
+                with self.subTest(sides=sides, degrees=degrees):
+                    self.assertEqual(_polygon_sides(rows), sides)
+
+    @unittest.skipUnless(
+        os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"
+    )
+    def test_official_rotated_triangle_retains_correct_and_wrong_raw_rewards(self):
+        document = _single("count-sides").to_dict()
+        case = {**document["cases"][0], "seed": 92821}
+        wrong = {"type": "script", "actions": [{"type": "click", "label": "4"}]}
+        document["cases"] = [case, {**case, "id": "count-sides-wrong", "policy": wrong}]
+        suite = MiniWoBSuite.from_dict(document)
+        trace = run_miniwob(suite, Path(os.environ["AGENTLAB_MINIWOB_ASSETS"]))
+        correct, incorrect = trace["episodes"]
+        self.assertEqual(correct["initial"]["context"], ["3"])
+        self.assertEqual(correct["steps"][0]["action"], {"type": "click", "label": "3"})
+        self.assertEqual((correct["raw_reward"], incorrect["raw_reward"]), (1, -1))
+        self.assertEqual(replay_miniwob(suite, trace)["successes"], 1)
 
     def test_tile_replay_needs_the_clicked_position_to_be_removed(self):
         document = _single("ascending").to_dict()

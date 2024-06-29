@@ -260,7 +260,7 @@ def _registered_environment(case, fixture, fixtures, browser):
         )
 
 
-def _run_case(case, fixture, fixtures, browser, add_image):
+def _run_case(case, fixture, fixtures, browser, add_image, *, before_action=None):
     env = _registered_environment(case, fixture, fixtures, browser)
     try:
         raw, info = env.reset(seed=case.seed)
@@ -283,6 +283,8 @@ def _run_case(case, fixture, fixtures, browser, add_image):
                 name = case.script[index]
             else:
                 break
+            if before_action is not None:
+                before_action(case.case_id, index, current, name)
             raw, reward, terminated, truncated, info = env.step(indices[name])
             current, data = env.unwrapped.observation(raw)
             add_image(current["image_id"], data)
@@ -305,7 +307,7 @@ def _run_case(case, fixture, fixtures, browser, add_image):
         env.close()
 
 
-def _run_browsergym(plan, suite, add_image):
+def _run_browsergym(plan, suite, add_image, *, before_action=None):
     from playwright.sync_api import Error, sync_playwright
     from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
@@ -327,7 +329,14 @@ def _run_browsergym(plan, suite, add_image):
             )
             try:
                 outcomes = [
-                    _run_case(case, tasks[case.task_id], fixtures, browser, add_image)
+                    _run_case(
+                        case,
+                        tasks[case.task_id],
+                        fixtures,
+                        browser,
+                        add_image,
+                        before_action=before_action,
+                    )
                     for case in suite.cases
                 ]
                 return browser.version, outcomes
