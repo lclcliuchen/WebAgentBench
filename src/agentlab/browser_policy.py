@@ -32,6 +32,12 @@ from .browser_episode import (
     _Rule,
     _Transition,
 )
+from .browser_policy_usage import (
+    BrowserPolicyPrices,
+    _TokenUsage,
+    _UsageLedger,
+    _UsageRecord,
+)
 from .browser_policy_visual import (
     BrowserPolicyImage,
     BrowserPolicyViewport,
@@ -414,6 +420,7 @@ class BrowserPolicyEvidence:
     compiled_plan: BrowserPlan
     run: BrowserRun
     viewport: BrowserPolicyViewport | None = None
+    usage: _UsageLedger | None = None
 
     def _report(self):
         report = {
@@ -429,6 +436,8 @@ class BrowserPolicyEvidence:
         }
         if self.viewport is not None:
             report["visual"] = self.viewport.to_dict()
+        if self.usage is not None:
+            report["usage"] = self.usage.to_dict()
         return report
 
     @property
@@ -496,6 +505,8 @@ def run_browser_policy(
     *,
     timeout_ms=DEFAULT_TIMEOUT_MS,
     viewport: BrowserPolicyViewport | None = None,
+    record_usage: bool = False,
+    prices: BrowserPolicyPrices | None = None,
 ) -> BrowserPolicyEvidence:
     """Run bounded model decisions inside the existing local Chromium fixture sandbox."""
     _validate_timeout(timeout_ms)
@@ -504,15 +515,35 @@ def run_browser_policy(
     spec = BrowserPolicySpec.from_dict(spec.to_dict(), plan=plan)
     if viewport is not None and not isinstance(viewport, BrowserPolicyViewport):
         raise ValueError("Visual policies require a BrowserPolicyViewport")
+    if type(record_usage) is not bool:
+        raise ValueError("Model usage capture requires a boolean flag")
+    if prices is not None and not isinstance(prices, BrowserPolicyPrices):
+        raise ValueError("Model usage pricing requires a BrowserPolicyPrices rate card")
     if isinstance(provider, RecordedBrowserPolicyProvider):
         provider = RecordedBrowserPolicyProvider.from_dict(provider.to_dict())
     identity = _provider_labels(provider.provider_id, provider.model_id)
+    capture = record_usage or prices is not None
+    records = []
+    predict_before = getattr(provider, "predict_before", None)
+    if capture:
+        measured_predict = getattr(provider, "predict_with_usage_before", None)
+        if not callable(measured_predict):
+            raise ValueError("Model usage capture requires a usage-aware browser policy provider")
+
+        def predict_with_usage(request, deadline):
+            response, usage = measured_predict(request, deadline)
+            records.append(
+                _UsageRecord(request.id, fingerprint(response), _TokenUsage.from_dict(usage))
+            )
+            return response
+
+        predict_before = predict_with_usage
     working = _working_plan(plan, spec)
     controller = _Decisions(
         plan,
         spec,
         provider.predict,
-        predict_before=getattr(provider, "predict_before", None),
+        predict_before=predict_before,
         viewport=viewport,
     )
     options = {} if viewport is None else {"viewport": viewport.size}
@@ -525,16 +556,15 @@ def run_browser_policy(
     result = BrowserRun(
         dataset.id, compiled.id, chromium, timeout_ms, outcomes, compiled.schema_version
     )
-    return _verify(
-        dataset,
-        plan,
-        _evidence(dataset, plan, spec, identity, controller, compiled, result).to_dict(),
-        images=controller.images,
-    )
+    evidence = _evidence(dataset, plan, spec, identity, controller, compiled, result)
+    if capture:
+        evidence = replace(evidence, usage=_UsageLedger(tuple(records), prices))
+    return _verify(dataset, plan, evidence.to_dict(), images=controller.images)
 
 
 def _verify(dataset, plan, report, *, images=None):
     visual_fields = {"visual"} if isinstance(report, dict) and "visual" in report else set()
+    usage_fields = {"usage"} if isinstance(report, dict) and "usage" in report else set()
     _fields(
         report,
         {
@@ -549,6 +579,7 @@ def _verify(dataset, plan, report, *, images=None):
             "run",
             "evidence_id",
             *visual_fields,
+            *usage_fields,
         },
         "Browser policy evidence",
     )
@@ -611,6 +642,8 @@ def _verify(dataset, plan, report, *, images=None):
     compiled = _validated_plan(dataset, controller.compile(working))
     run, _, _ = _read_run(compiled, run_report, role="Model policy", allow_partial=False)
     result = _evidence(dataset, plan, spec, identity, controller, compiled, run)
+    if usage_fields:
+        result = replace(result, usage=_UsageLedger.from_dict(report["usage"], result.calls))
     if json_text(result.to_dict()) != json_text(report):
         raise ValueError("Browser policy evidence identity differs from its verified contents")
     return result
@@ -682,10 +715,8 @@ def _evidence_images(evidence):
 
 
 def _save(evidence, path):
-    dataset = BenchmarkDataset.from_dict(evidence.dataset.to_dict())
-    plan = _validated_plan(dataset, evidence.plan)
     images = _evidence_images(evidence)
-    verified = _verify(dataset, plan, evidence.to_dict(), images=images)
+    verified = _verified_evidence(evidence, images=images)
     bundle = {
         "dataset": verified.dataset.to_dict(),
         "plan": verified.plan.to_dict(),
@@ -713,12 +744,20 @@ def _save(evidence, path):
             temporary.unlink(missing_ok=True)
 
 
-def replay_browser_policy(evidence: BrowserPolicyEvidence, *, rerun=False):
-    """Verify recorded decisions and optionally reproduce them in a fresh Chromium run."""
+def _verified_evidence(evidence, *, images=None):
+    if not isinstance(evidence, BrowserPolicyEvidence):
+        raise ValueError("Browser policy verification requires BrowserPolicyEvidence")
     dataset = BenchmarkDataset.from_dict(evidence.dataset.to_dict())
     plan = _validated_plan(dataset, evidence.plan)
+    if images is None and evidence.viewport is not None:
+        images = _evidence_images(evidence)
+    return _verify(dataset, plan, evidence.to_dict(), images=images)
+
+
+def replay_browser_policy(evidence: BrowserPolicyEvidence, *, rerun=False):
+    """Verify recorded decisions and optionally reproduce them in a fresh Chromium run."""
     images = _evidence_images(evidence)
-    verified = _verify(dataset, plan, evidence.to_dict(), images=images)
+    verified = _verified_evidence(evidence, images=images)
     receipt = {
         "evidence_id": verified.id,
         "compiled_plan_id": verified.compiled_plan.id,
@@ -728,15 +767,19 @@ def replay_browser_policy(evidence: BrowserPolicyEvidence, *, rerun=False):
     }
     if images is not None:
         receipt["verified_images"] = len(images.images)
+    if verified.usage is not None:
+        receipt["verified_usage_records"] = len(verified.usage.records)
     if rerun:
         actual = run_browser_policy(
-            dataset,
-            plan,
+            verified.dataset,
+            verified.plan,
             verified.spec,
             verified.response_provider(),
             timeout_ms=verified.run.timeout_ms,
             viewport=verified.viewport,
         )
+        if verified.usage is not None and actual.calls == verified.calls:
+            actual = replace(actual, usage=verified.usage)
         receipt["rerun"] = {
             "evidence_id": actual.id,
             "run_id": actual.run.to_dict()["run_id"],

@@ -19,7 +19,12 @@ from .browser_policy import (
     replay_browser_policy,
     run_browser_policy,
 )
+from .browser_policy_comparison import (
+    compare_browser_policy_usage,
+    verify_browser_policy_usage_comparison,
+)
 from .browser_policy_http import BrowserPolicyHTTPError, HTTPBrowserPolicyProvider
+from .browser_policy_usage import BrowserPolicyPrices, summarize_browser_policy_usage
 from .browser_policy_visual import BrowserPolicyImage, BrowserPolicyViewport
 from .browser_report import compare_browser_runs
 from .browser_store import BrowserRunStore
@@ -68,8 +73,10 @@ from .browsergym_feedback import (
     save_browsergym_review_png,
 )
 from .browsergym_policy import BrowserGymPolicy
+from .browsergym_review_ui import write_browsergym_review_ui
 from .comparison import compare_experiments
 from .miniwob import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
+from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_registry import audit_miniwob_registry
 from .model import Plan, Sample, Trial
 from .store import ExperimentStore
@@ -81,6 +88,7 @@ __all__ = [
     "BrowserPlan",
     "BrowserPolicyEvidence",
     "BrowserPolicyHTTPError",
+    "BrowserPolicyPrices",
     "BrowserPolicyImage",
     "BrowserPolicyProvider",
     "BrowserPolicyRequest",
@@ -121,11 +129,13 @@ __all__ = [
     "browser_study_cases",
     "browsergym_review",
     "capture_browser_visual",
+    "compare_browser_policy_usage",
     "compare_browser_runs",
     "compare_browser_variants",
     "compare_browser_visual",
     "compare_browsergym_traces",
     "compare_experiments",
+    "compare_miniwob_runs",
     "decode_viewport_png",
     "evaluate_predictions",
     "load_browser_study_analysis",
@@ -138,6 +148,8 @@ __all__ = [
     "replay_miniwob",
     "run_browser_benchmark",
     "run_browser_policy",
+    "summarize_browser_policy_usage",
+    "verify_browser_policy_usage_comparison",
     "run_browsergym_suite",
     "run_browsergym_feedback",
     "run_miniwob",
@@ -146,7 +158,9 @@ __all__ = [
     "verify_browser_study_cases",
     "verify_browser_variants",
     "verify_browsergym_comparison",
+    "verify_miniwob_comparison",
     "write_browser_report",
+    "write_browsergym_review_ui",
     "write_browser_study_archive",
     "write_browser_visual_report",
 ]

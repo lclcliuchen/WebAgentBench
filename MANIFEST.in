@@ -1,3 +1,4 @@
 include Makefile
 recursive-include examples *.json
 recursive-include examples/browser *.html *.js
+recursive-include src/agentlab/_browsergym_review *.css *.js

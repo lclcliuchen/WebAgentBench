@@ -18,6 +18,7 @@ from .browser_policy import (
     _provider_labels,
     _version,
 )
+from .browser_policy_usage import _TokenUsage
 from .model import json_text, load_json
 
 DEFAULT_HTTP_POLICY_TIMEOUT_MS = 5_000
@@ -131,7 +132,7 @@ def _read_response(response, maximum):
     return data
 
 
-def _decision(data, request):
+def _decision(data, request, *, record_usage=False):
     try:
         envelope = load_json(data.decode("utf-8"))
         if not isinstance(envelope, dict) or envelope.get("error") is not None:
@@ -165,9 +166,15 @@ def _decision(data, request):
             not isinstance(selected, str) or selected not in {name for name, _ in request.actions}
         ):
             raise ValueError
-        return decision
     except (KeyError, TypeError, ValueError, RecursionError):
         raise BrowserPolicyHTTPError("Model endpoint returned an invalid typed decision") from None
+    if not record_usage:
+        return decision
+    try:
+        usage = _TokenUsage.from_provider(envelope.get("usage"))
+    except ValueError:
+        raise BrowserPolicyHTTPError("Model endpoint returned invalid token usage") from None
+    return decision, None if usage is None else usage.to_dict()
 
 
 class HTTPBrowserPolicyProvider:
@@ -273,6 +280,13 @@ class HTTPBrowserPolicyProvider:
 
     def predict_before(self, request: BrowserPolicyRequest, deadline: float) -> dict:
         """Honor the earlier of the episode deadline and the per-request timeout."""
+        return self._predict(request, deadline, record_usage=False)
+
+    def predict_with_usage_before(self, request: BrowserPolicyRequest, deadline: float):
+        """Return the accepted decision together with any reported token counts."""
+        return self._predict(request, deadline, record_usage=True)
+
+    def _predict(self, request, deadline, *, record_usage):
         deadline = min(deadline, monotonic() + self._timeout)
         typed_request = json_text(request.to_dict())
         if len(typed_request) > _MAX_REQUEST_BYTES:
@@ -305,7 +319,7 @@ class HTTPBrowserPolicyProvider:
             raise BrowserPolicyHTTPError("Model HTTP request exceeds its wire byte budget")
         try:
             _remaining(deadline)
-            decision = _decision(self._request(body, deadline), request)
+            decision = _decision(self._request(body, deadline), request, record_usage=record_usage)
             _remaining(deadline)
         except TimeoutError:
             raise BrowserPolicyHTTPError("Model request exceeded its deadline") from None

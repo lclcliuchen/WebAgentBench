@@ -273,6 +273,10 @@ bearer token stays in the HTTP transport.
 trace. Use `--rerun` to exercise the captured decisions in local Chromium
 offline and match the screenshot bytes for visual runs.
 
+Use `--record-usage` to save provider-reported token counts with each verified
+decision. [Model usage reports](docs/browser-policy-usage.md) show case outcomes,
+explicit price estimates, and usage differences on matched browser resets.
+
 ### Run sealed local BrowserGym registrations
 
 Install the `browsergym` extra in an environment for BrowserGym Core and
@@ -339,10 +343,21 @@ for a patched routing example and offline verification commands.
 
 #### Review and correct a BrowserGym decision locally
 
-Review an existing trace to see the preceding typed DOM values, accessibility
-names, allowed actions, and optional PNG for a decision. Use a zero-based step
-index. A policy that stopped without an action can also offer a review point
-when the fixture remains in progress and its original budget allows a step.
+Generate a standalone review page from a verified archive and open it locally
+in a browser. Choose a case and step to see the preceding screenshot, DOM
+values, accessibility names, and allowed actions. Select an alternative action,
+add any continuation steps in order, and enter a rationale. Save each label in
+the page, then download the label file for the feedback command. The page also
+accepts label files it exported for the same trace and selected review scope.
+
+```sh
+agentlab benchmark browsergym-review-ui policy-trace.json review.html
+```
+
+For a single decision, `--case` and `--step` narrow the page. The step index
+is zero-based. A trace that stops with unused steps can offer a review point
+when its fixture remains in progress. For JSON and an individual PNG, use
+`browsergym-review`:
 
 ```sh
 agentlab benchmark browsergym-review policy-trace.json \
@@ -617,6 +632,8 @@ The interaction suite uses generated messages, posts, and contact cards inside t
 The fixture workflow suite exercises airport suggestions, calendar selection, menu quantities, generated form values, and the terminal widget's generated file set. Its market cases record the stable symbol, action limit, and official reward while the fixture updates quotes on a timer. A flight's duration is displayed to the minute, so equally short displayed results are resolved in page order. The suite includes rejected form submissions, a declined simulated purchase, and episodes that stop at their action limit. [Fixture workflow suite](examples/miniwob/fixture-workflows-suite.json)
 
 The trace records the original goal, observations, completed actions, binary and raw task rewards, and whether BrowserGym ended the episode or the local budget or policy stopped it. Replay recomputes each action from the preceding observation and checks the trace and asset identities. Live replay repeats the cases and compares the full trace on the recorded runtime versions. In Python, use `run_miniwob(MiniWoBSuite.load(path), assets)` and `replay_miniwob(suite, trace)`.
+
+Use `miniwob-compare` to measure paired raw rewards and outcome transitions across verified runs. See how to [compare and verify matched runs](docs/miniwob-validation.md#compare-matched-runs).
 
 ## Development
 

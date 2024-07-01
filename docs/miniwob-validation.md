@@ -137,6 +137,40 @@ Evaluate additional seeds and explicit negative cases for a broader reliability
 statement. Use independently driven BrowserGym interactions when checking
 whether a new adapter's observations and actions reproduce official behavior.
 
+## Compare matched runs
+
+Compare two saved run records with their original suite manifests. Structural
+replay verifies each trace from disk before the comparison, so this command
+requires neither Chromium nor the fixture files.
+
+```sh
+agentlab benchmark miniwob-compare \
+  baseline-suite.json baseline-run.json candidate-suite.json candidate-run.json \
+  --details > scratch/miniwob-comparison.json
+agentlab benchmark miniwob-compare-verify \
+  baseline-suite.json baseline-run.json candidate-suite.json candidate-run.json \
+  scratch/miniwob-comparison.json
+```
+
+Pairs share the official task, seed, maximum action count, timeout, runtime,
+goal, and initial observation. Shared case IDs align repetitions of the same
+task contract. A single remaining case per arm can match under a different
+ID. The report lists ambiguous contracts, changed budgets, and unavailable or
+different resets as exclusions. Use `--details` to include the source case
+IDs and reset fingerprints for each match or exclusion.
+
+Whole-run and per-task totals include every source episode and distinguish
+missing raw rewards, negative terminal scores, partial positive scores, and
+truncation. Matched statistics show changes in raw reward and completed
+actions alongside binary success and terminal outcome transitions.
+
+All matched cases with the same seed belong to one cluster, including cases
+from different tasks. The report gives both the case-weighted mean reward
+change and the mean that weights measured seed clusters equally. The exact
+sign test and interval apply to independent, non-tied cluster directions.
+Use `--confidence` to change the interval level. Verification recomputes the
+report with its saved options and checks the comparison and source IDs.
+
 ## Update the fixture pin deliberately
 
 Treat task HTML, common scripts, and supporting assets as one snapshot. Before

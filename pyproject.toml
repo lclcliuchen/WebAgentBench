@@ -28,7 +28,10 @@ agentlab = "agentlab.cli:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
-packages = ["agentlab"]
+packages = ["agentlab", "agentlab._browsergym_review"]
+
+[tool.setuptools.package-data]
+"agentlab._browsergym_review" = ["*.css", "*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

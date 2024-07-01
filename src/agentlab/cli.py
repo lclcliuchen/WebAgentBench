@@ -25,11 +25,16 @@ from .browser_policy import (
     replay_browser_policy,
     run_browser_policy,
 )
+from .browser_policy_comparison import (
+    compare_browser_policy_usage,
+    verify_browser_policy_usage_comparison,
+)
 from .browser_policy_http import (
     DEFAULT_HTTP_POLICY_RESPONSE_BYTES,
     DEFAULT_HTTP_POLICY_TIMEOUT_MS,
     HTTPBrowserPolicyProvider,
 )
+from .browser_policy_usage import BrowserPolicyPrices, summarize_browser_policy_usage
 from .browser_policy_visual import BrowserPolicyViewport
 from .browser_report import compare_browser_runs
 from .browser_store import DEFAULT_LEASE_SECONDS, BrowserRunStore, _validate_shard
@@ -76,7 +81,12 @@ from .browsergym_feedback import (
     run_browsergym_feedback,
     save_browsergym_review_png,
 )
+from .browsergym_review_ui import (
+    DEFAULT_BROWSERGYM_REVIEW_UI_BYTES,
+    write_browsergym_review_ui,
+)
 from .miniwob import MiniWoBSuite, load_miniwob_trace, replay_miniwob, run_miniwob
+from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_registry import audit_miniwob_registry
 from .model import Plan, json_text, load_json
 from .store import STATES, ExperimentStore
@@ -317,6 +327,8 @@ def _parser():
     policy_http.add_argument("--model", required=True)
     policy_http.add_argument("--api-key-env", metavar="NAME")
     policy_http.add_argument("--visual-viewport", metavar="WIDTHxHEIGHT")
+    policy_http.add_argument("--record-usage", action="store_true")
+    policy_http.add_argument("--prices", type=Path, metavar="RATE_CARD_JSON")
     policy_http.add_argument("--fixture-root", type=Path)
     policy_http.add_argument("--timeout-ms", type=_nonnegative, default=DEFAULT_TIMEOUT_MS)
     policy_http.add_argument(
@@ -330,6 +342,23 @@ def _parser():
     )
     policy_replay.add_argument("archive", type=Path)
     policy_replay.add_argument("--rerun", action="store_true")
+    policy_usage = benchmark_commands.add_parser(
+        "browser-policy-usage", help="score archived browser decisions with reported token usage"
+    )
+    policy_usage.add_argument("archive", type=Path)
+    policy_usage.add_argument("--prices", type=Path, metavar="RATE_CARD_JSON")
+    policy_compare_usage = benchmark_commands.add_parser(
+        "browser-policy-compare-usage", help="compare model outcomes and usage on matched resets"
+    )
+    policy_check_usage = benchmark_commands.add_parser(
+        "browser-policy-verify-usage-comparison", help="recompute a saved policy usage comparison"
+    )
+    for command in (policy_compare_usage, policy_check_usage):
+        command.add_argument("baseline", type=Path)
+        command.add_argument("candidate", type=Path)
+    policy_compare_usage.add_argument("--baseline-prices", type=Path, metavar="RATE_CARD_JSON")
+    policy_compare_usage.add_argument("--candidate-prices", type=Path, metavar="RATE_CARD_JSON")
+    policy_check_usage.add_argument("report", type=Path)
     browsergym = benchmark_commands.add_parser(
         "browsergym", help="run typed actions against sealed local BrowserGym registrations"
     )
@@ -348,6 +377,16 @@ def _parser():
     browsergym_review_args.add_argument("--case", dest="case_id")
     browsergym_review_args.add_argument("--step", type=_nonnegative)
     browsergym_review_args.add_argument("--png", type=Path)
+    browsergym_review_ui = benchmark_commands.add_parser(
+        "browsergym-review-ui", help="write a standalone BrowserGym feedback authoring page"
+    )
+    browsergym_review_ui.add_argument("source", type=Path)
+    browsergym_review_ui.add_argument("output", type=Path)
+    browsergym_review_ui.add_argument("--case", dest="case_id")
+    browsergym_review_ui.add_argument("--step", type=_nonnegative)
+    browsergym_review_ui.add_argument(
+        "--max-bytes", type=_nonnegative, default=DEFAULT_BROWSERGYM_REVIEW_UI_BYTES
+    )
     browsergym_feedback_args = benchmark_commands.add_parser(
         "browsergym-feedback", help="run manually reviewed alternatives in sealed BrowserGym cases"
     )
@@ -480,6 +519,20 @@ def _parser():
         "miniwob-audit", help="verify pinned task registrations and local fixture files"
     )
     miniwob_audit.add_argument("--assets", type=Path, help="validate a local MiniWoB HTML root")
+    miniwob_compare = benchmark_commands.add_parser(
+        "miniwob-compare", help="compare verified MiniWoB runs on matched resets"
+    )
+    miniwob_compare_verify = benchmark_commands.add_parser(
+        "miniwob-compare-verify", help="recompute a saved MiniWoB comparison"
+    )
+    for comparison in (miniwob_compare, miniwob_compare_verify):
+        comparison.add_argument("baseline_suite", type=Path)
+        comparison.add_argument("baseline_trace", type=Path)
+        comparison.add_argument("candidate_suite", type=Path)
+        comparison.add_argument("candidate_trace", type=Path)
+    miniwob_compare.add_argument("--confidence", type=float, default=0.95)
+    miniwob_compare.add_argument("--details", action="store_true")
+    miniwob_compare_verify.add_argument("report", type=Path)
     return parser
 
 
@@ -638,11 +691,18 @@ def _browser_policy(args):
     )
     if args.benchmark_command == "browser-policy":
         inputs = (*inputs, args.responses)
+    elif args.prices is not None:
+        inputs = (*inputs, args.prices)
     _require_visual_output(args.output, inputs, label="Browser policy")
     viewport = None
+    prices = None
+    record_usage = False
     if args.benchmark_command == "browser-policy":
         provider = RecordedBrowserPolicyProvider.load(args.responses)
     else:
+        record_usage = args.record_usage
+        if args.prices is not None:
+            prices = BrowserPolicyPrices.load(args.prices)
         if args.visual_viewport is not None:
             width, separator, height = args.visual_viewport.partition("x")
             if not separator or not (
@@ -669,6 +729,8 @@ def _browser_policy(args):
         provider,
         timeout_ms=args.timeout_ms,
         viewport=viewport,
+        record_usage=record_usage,
+        prices=prices,
     )
     evidence.save(args.output)
     return evidence.to_dict()
@@ -739,6 +801,29 @@ def _benchmark(args):
         return _browser_policy(args)
     if command == "browser-replay-policy":
         return replay_browser_policy(BrowserPolicyEvidence.load(args.archive), rerun=args.rerun)
+    if command == "browser-policy-usage":
+        prices = None if args.prices is None else BrowserPolicyPrices.load(args.prices)
+        return summarize_browser_policy_usage(
+            BrowserPolicyEvidence.load(args.archive), prices=prices
+        )
+    if command in ("browser-policy-compare-usage", "browser-policy-verify-usage-comparison"):
+        baseline = BrowserPolicyEvidence.load(args.baseline)
+        candidate = BrowserPolicyEvidence.load(args.candidate)
+        if command == "browser-policy-verify-usage-comparison":
+            return verify_browser_policy_usage_comparison(
+                baseline, candidate, load_browser_study_analysis(args.report)
+            )
+        previous = (
+            None if args.baseline_prices is None else BrowserPolicyPrices.load(args.baseline_prices)
+        )
+        current = (
+            None
+            if args.candidate_prices is None
+            else BrowserPolicyPrices.load(args.candidate_prices)
+        )
+        return compare_browser_policy_usage(
+            baseline, candidate, baseline_prices=previous, candidate_prices=current
+        )
     if command == "browsergym":
         plan = BrowserPlan.load(args.plan, fixture_root=args.fixture_root)
         root = args.fixture_root if args.fixture_root is not None else args.plan.parent
@@ -764,6 +849,15 @@ def _benchmark(args):
             _require_visual_output(args.png, (args.source,), label="BrowserGym review PNG")
             save_browsergym_review_png(source, args.png, case_id=args.case_id, step=args.step)
         return browsergym_review(source, case_id=args.case_id, step=args.step)
+    if command == "browsergym-review-ui":
+        _require_visual_output(args.output, (args.source,), label="BrowserGym review page")
+        source = BrowserGymTrace.load(args.source)
+        return _publish_html(
+            args.output,
+            lambda stream: write_browsergym_review_ui(
+                source, stream, case_id=args.case_id, step=args.step, max_bytes=args.max_bytes
+            ),
+        )
     if command == "browsergym-feedback":
         _require_visual_output(args.output, (args.source, args.labels), label="BrowserGym feedback")
         result = run_browsergym_feedback(
@@ -796,6 +890,16 @@ def _benchmark(args):
             assets=args.assets,
             rerun=args.rerun,
         )
+    if command in ("miniwob-compare", "miniwob-compare-verify"):
+        evidence = (
+            MiniWoBSuite.load(args.baseline_suite),
+            load_miniwob_trace(args.baseline_trace),
+            MiniWoBSuite.load(args.candidate_suite),
+            load_miniwob_trace(args.candidate_trace),
+        )
+        if command == "miniwob-compare-verify":
+            return verify_miniwob_comparison(*evidence, load_browser_study_analysis(args.report))
+        return compare_miniwob_runs(*evidence, confidence=args.confidence, details=args.details)
     if command == "browser-compare":
         return compare_browser_runs(
             BenchmarkDataset.load(args.dataset),
