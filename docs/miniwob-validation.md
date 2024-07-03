@@ -137,6 +137,41 @@ Evaluate additional seeds and explicit negative cases for a broader reliability
 statement. Use independently driven BrowserGym interactions when checking
 whether a new adapter's observations and actions reproduce official behavior.
 
+## Resume a workload
+
+For a run that will span multiple work sessions, initialize a SQLite store
+with the suite and pinned assets. The store contains the original manifest,
+verified fixture bytes, and exact package versions. The first worker records
+its Chromium version. Future workers use that same runtime with the sealed
+fixtures in the database.
+
+```sh
+agentlab benchmark miniwob-init examples/miniwob/suite.json scratch/miniwob.sqlite \
+  --assets "$MINIWOB_HTML"
+agentlab benchmark miniwob-work scratch/miniwob.sqlite --limit 2
+agentlab benchmark miniwob-status scratch/miniwob.sqlite
+agentlab benchmark miniwob-work scratch/miniwob.sqlite
+agentlab benchmark miniwob-verify scratch/miniwob.sqlite
+agentlab benchmark miniwob-export scratch/miniwob.sqlite > scratch/resumed-run.json
+agentlab benchmark miniwob-export scratch/miniwob.sqlite --suite > scratch/sealed-suite.json
+agentlab benchmark miniwob-replay scratch/sealed-suite.json scratch/resumed-run.json
+```
+
+Each worker uses one Chromium browser with a fresh context for each case.
+`--limit` bounds the number of claimed cases. A completed episode is saved
+atomically with its official raw reward and termination reason. After an
+abrupt worker exit, its claim remains reserved until its lease expires.
+Run `miniwob-status` to see queued, leased, expired, and completed counts.
+The default lease lasts 180 seconds. `--lease-seconds` changes that duration
+for new claims. When a worker takes over an expired claim, its result is the
+only one authorized for that case.
+
+`miniwob-verify` checks the fixture digests, case order, and recorded episodes.
+Trace export requires a completed suite and emits its episodes in the original
+canonical order, ready for replay and comparison. In Python, open
+`MiniWoBRunStore(path)` and call `run(limit=...)`, `status()`, `verify()`, or
+`export()`.
+
 ## Compare matched runs
 
 Compare two saved run records with their original suite manifests. Structural

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Shipment desk</title>
+  <link rel="stylesheet" href="dispatch.css">
+  <script src="dispatch.js" defer></script>
+</head>
+<body>
+  <header><h1 id="shipment">Shipment desk</h1><span data-testid="requested">pending</span></header>
+  <main>
+    <label>Destination <select data-testid="route">
+      <option value="">Select a depot</option>
+      <option value="east">East depot</option>
+      <option value="west">West depot</option>
+    </select></label>
+    <label><input type="checkbox" data-testid="checked"> Confirm parcel</label>
+    <button type="button" data-testid="send">Send parcel</button>
+  </main>
+  <footer><p data-testid="state">working</p><p data-testid="receipt">pending</p></footer>
+</body>
+</html>

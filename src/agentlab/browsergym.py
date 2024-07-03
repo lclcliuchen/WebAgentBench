@@ -2,7 +2,7 @@
 
 from base64 import b64decode, b64encode
 from binascii import Error as Base64Error
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -165,7 +165,12 @@ def _verify_trace(dataset, plan, suite, report, images):
             raise ValueError("BrowserGym reset observation does not use the task's declared page")
         policy = case.policy.bind(task) if case.policy is not None else None
         if policy is None:
-            steps = _list(evidence["steps"], 1, len(case.script), "BrowserGym recorded steps")
+            steps = _list(
+                evidence["steps"],
+                int(bool(case.script)),
+                len(case.script),
+                "BrowserGym recorded steps",
+            )
             decision_fields = set()
         else:
             steps = _list(evidence["steps"], 0, case.max_steps, "BrowserGym recorded steps")
@@ -263,14 +268,28 @@ def run_browsergym_suite(
     return _run_bound_suite(dataset, plan, suite)
 
 
-def _run_bound_suite(dataset, plan, suite, *, before_action=None):
+def _scripted_suite(suite, outcomes):
+    return replace(
+        suite,
+        cases=tuple(
+            replace(case, policy=None, script=tuple(step["action"] for step in row["steps"]))
+            for case, row in zip(suite.cases, outcomes, strict=True)
+        ),
+    )
+
+
+def _run_bound_suite(dataset, plan, suite, *, before_action=None, choose_action=None):
     dataset = BenchmarkDataset.from_dict(dataset.to_dict())
     plan = _validated_plan(dataset, plan)
     suite = BrowserGymSuite.from_dict(suite.to_dict())
     suite.require_plan(plan)
     versions = _check_dependencies()
     images = _Images()
-    chromium, outcomes = _run_browsergym(plan, suite, images.add, before_action=before_action)
+    chromium, outcomes = _run_browsergym(
+        plan, suite, images.add, before_action=before_action, choose_action=choose_action
+    )
+    if choose_action is not None:
+        suite = _scripted_suite(suite, outcomes)
     cases = [
         {**row, **_binding(case), "end": _end(row["steps"], policy=case.policy is not None)}
         for case, row in zip(suite.cases, outcomes, strict=True)

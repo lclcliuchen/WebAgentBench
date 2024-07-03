@@ -94,7 +94,7 @@ class _GymCase:
         else:
             script = tuple(
                 _name(name, "BrowserGym script action")
-                for name in _list(data["script"], 1, max_steps, "BrowserGym script")
+                for name in _list(data["script"], 0, max_steps, "BrowserGym script")
             )
             if any(name not in actions for name in script):
                 raise ValueError("BrowserGym script contains an undeclared action ID")

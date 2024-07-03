@@ -1,0 +1,24 @@
+body {
+  margin: 10px;
+  color: #173c36;
+  background: #f2f7ee;
+  font: 13px system-ui, sans-serif;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 2px solid #367e6e;
+}
+
+h1 { font-size: 17px; }
+
+main {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin-top: 10px;
+}
+
+footer { display: flex; gap: 12px; }

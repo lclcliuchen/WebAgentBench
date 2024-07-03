@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "task_id": "routing",
+  "features": [
+    "requested"
+  ],
+  "min_seed_support": 2,
+  "guards": [
+    {
+      "source": "dom",
+      "observation": "route",
+      "op": "ne",
+      "value": ""
+    },
+    {
+      "source": "dom",
+      "observation": "route",
+      "op": "ne",
+      "value_from": "requested"
+    },
+    {
+      "source": "dom",
+      "observation": "checked",
+      "op": "eq",
+      "value": 0
+    }
+  ],
+  "base_policy": {
+    "schema_version": 1,
+    "rules": [
+      {
+        "when": [
+          {
+            "source": "dom",
+            "observation": "route",
+            "op": "eq",
+            "value": ""
+          }
+        ],
+        "action": "select-west"
+      },
+      {
+        "when": [
+          {
+            "source": "dom",
+            "observation": "checked",
+            "op": "eq",
+            "value": 0
+          }
+        ],
+        "action": "confirm"
+      },
+      {
+        "when": [
+          {
+            "source": "dom",
+            "observation": "checked",
+            "op": "eq",
+            "value": 1
+          }
+        ],
+        "action": "send"
+      }
+    ]
+  }
+}

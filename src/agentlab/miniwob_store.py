@@ -1,0 +1,361 @@
+"""Durable work queues and canonical exports for pinned MiniWoB fixtures."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from .browser import _MAX_FILE_BYTES, _MAX_TOTAL_BYTES
+from .miniwob import (
+    _ORIGIN,
+    _RUN_BYTES,
+    MINIWOB_REVISION,
+    MiniWoBSuite,
+    _fixture_routes,
+    _load_fixtures,
+    _open_miniwob,
+    _report,
+    _runtime_versions,
+    _validate_recorded_runtime,
+    _verify_episode,
+)
+from .model import _fields, fingerprint, json_text, load_json
+from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
+
+_APPLICATION_ID = 0x414C4D31  # ALM1
+_STORE_VERSION = 1
+DEFAULT_MINIWOB_LEASE_SECONDS = 180
+_SCHEMA = (
+    """CREATE TABLE workload (
+           id INTEGER PRIMARY KEY CHECK (id = 1),
+           definition TEXT NOT NULL,
+           workload_id TEXT NOT NULL,
+           chromium TEXT,
+           runtime_id TEXT,
+           CHECK ((chromium IS NULL) = (runtime_id IS NULL))
+       )""",
+    """CREATE TABLE fixtures (
+           path TEXT PRIMARY KEY,
+           content BLOB NOT NULL CHECK (typeof(content) = 'blob')
+       ) WITHOUT ROWID""",
+    """CREATE TABLE cases (
+           position INTEGER PRIMARY KEY CHECK (position >= 0),
+           case_id TEXT NOT NULL UNIQUE,
+           episode TEXT,
+           episode_id TEXT,
+           CHECK ((episode IS NULL) = (episode_id IS NULL))
+       )""",
+    _LEASE_SCHEMA,
+)
+_READY = (
+    "FROM cases LEFT JOIN worker_leases USING (position) WHERE episode IS NULL "
+    "AND (expires_at_ms IS NULL OR expires_at_ms <= ?) "
+)
+
+
+def _definition(suite, packages):
+    return {
+        "suite": suite.to_dict(),
+        "miniwob_revision": MINIWOB_REVISION,
+        "assets": suite.assets,
+        "packages": packages,
+    }
+
+
+def _runtime_id(workload_id, chromium):
+    return fingerprint({"workload_id": workload_id, "chromium": chromium})
+
+
+def _episode_id(runtime_id, position, episode):
+    return fingerprint({"runtime_id": runtime_id, "position": position, "episode": episode})
+
+
+@dataclass(frozen=True)
+class _Snapshot:
+    suite: MiniWoBSuite
+    packages: dict[str, str]
+    workload_id: str
+    chromium: str | None
+    runtime_id: str | None
+
+
+@dataclass(frozen=True)
+class _Claim:
+    position: int
+    case_id: str
+    token: str
+
+
+class MiniWoBRunStore(_LeasedStore):
+    """A sealed local queue for one official MiniWoB suite and runtime."""
+
+    def initialize(self, suite: MiniWoBSuite, assets: Path) -> bool:
+        """Snapshot the suite, official fixture bytes, package versions, and pending cases."""
+        if not isinstance(suite, MiniWoBSuite):
+            raise ValueError("MiniWoB store initialization requires a MiniWoBSuite")
+        suite = MiniWoBSuite.from_dict(suite.to_dict())
+        packages = _runtime_versions()
+        fixtures = _load_fixtures(suite, assets)
+        definition = _definition(suite, packages)
+        workload_id = fingerprint(definition)
+        if sum(len(body) for body, _, _ in fixtures.values()) > _MAX_TOTAL_BYTES:
+            raise ValueError("MiniWoB store fixture snapshot exceeds the supported size")
+        with self._transaction(write=True):
+            identity = self._format()
+            if identity == (_APPLICATION_ID, _STORE_VERSION):
+                if self._load_snapshot().workload_id != workload_id:
+                    raise ValueError(
+                        "MiniWoB store already has a different suite, fixture pin, or runtime"
+                    )
+                return False
+            if (
+                identity != (0, 0)
+                or self.connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+                is not None
+            ):
+                raise ValueError("The file is not an empty or supported AgentLab MiniWoB store")
+            for statement in _SCHEMA:
+                self.connection.execute(statement)
+            self.connection.execute(
+                "INSERT INTO workload (id, definition, workload_id) VALUES (1, ?, ?)",
+                (json_text(definition), workload_id),
+            )
+            self.connection.executemany(
+                "INSERT INTO fixtures VALUES (?, ?)",
+                ((name, fixtures[f"{_ORIGIN}/{name}"][0]) for name in definition["assets"]),
+            )
+            self.connection.executemany(
+                "INSERT INTO cases (position, case_id) VALUES (?, ?)",
+                ((position, case.identifier) for position, case in enumerate(suite.cases)),
+            )
+            self.connection.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
+            self.connection.execute(f"PRAGMA user_version = {_STORE_VERSION}")
+        return True
+
+    def _load_snapshot(self):
+        if self._format() != (_APPLICATION_ID, _STORE_VERSION):
+            raise ValueError("File is not an AgentLab MiniWoB store")
+        row = self.connection.execute(
+            "SELECT CASE WHEN LENGTH(CAST(definition AS BLOB)) <= ? THEN definition END AS definition, "
+            "workload_id, chromium, runtime_id FROM workload WHERE id = 1",
+            (_RUN_BYTES,),
+        ).fetchone()
+        if row is None or row["definition"] is None:
+            raise ValueError("MiniWoB store has no bounded workload definition")
+        definition = load_json(row["definition"])
+        _fields(definition, {"suite", "miniwob_revision", "assets", "packages"}, "MiniWoB workload")
+        suite = MiniWoBSuite.from_dict(definition["suite"])
+        packages = definition["packages"]
+        _validate_recorded_runtime(packages, require_chromium=False)
+        workload_id = fingerprint(_definition(suite, packages))
+        if fingerprint(definition) != workload_id or row["workload_id"] != workload_id:
+            raise ValueError("MiniWoB store workload checksum failed")
+        chromium, runtime_id = row["chromium"], row["runtime_id"]
+        if chromium is not None:
+            _validate_recorded_runtime({**packages, "chromium": chromium})
+        if runtime_id != (_runtime_id(workload_id, chromium) if chromium is not None else None):
+            raise ValueError("MiniWoB store runtime checksum failed")
+        return _Snapshot(suite, packages, workload_id, chromium, runtime_id)
+
+    def load_suite(self) -> MiniWoBSuite:
+        """Retrieve the original suite manifest from the sealed queue."""
+        with self._transaction():
+            return self._load_snapshot().suite
+
+    def _fixtures(self, suite):
+        count, size, largest = self.connection.execute(
+            "SELECT COUNT(*), COALESCE(SUM(LENGTH(content)), 0), COALESCE(MAX(LENGTH(content)), 0) FROM fixtures"
+        ).fetchone()
+        if count != len(suite.assets) or size > _MAX_TOTAL_BYTES or largest > _MAX_FILE_BYTES:
+            raise ValueError("MiniWoB store fixture snapshot has an invalid count or size")
+        contents = dict(self.connection.execute("SELECT path, content FROM fixtures"))
+        if contents.keys() != suite.assets.keys():
+            raise ValueError("MiniWoB store fixture paths differ from the pinned suite")
+        return _fixture_routes(suite, contents.__getitem__)
+
+    def _check_queue(self, suite):
+        actual = [
+            tuple(row)
+            for row in self.connection.execute(
+                "SELECT position, case_id FROM cases ORDER BY position"
+            )
+        ]
+        expected = [(position, case.identifier) for position, case in enumerate(suite.cases)]
+        if actual != expected:
+            raise ValueError("MiniWoB store case order or identities differ from the sealed suite")
+        if (
+            self.connection.execute(
+                "SELECT 1 FROM worker_leases LEFT JOIN cases USING (position) "
+                "WHERE cases.position IS NULL OR episode IS NOT NULL LIMIT 1"
+            ).fetchone()
+            is not None
+        ):
+            raise ValueError("MiniWoB store has a lease outside the pending cases")
+
+    def _bind_runtime(self, workload_id, chromium):
+        runtime_id = _runtime_id(workload_id, chromium)
+        with self._transaction(write=True):
+            row = self.connection.execute(
+                "SELECT workload_id, chromium, runtime_id FROM workload WHERE id = 1"
+            ).fetchone()
+            if row is None or row["workload_id"] != workload_id:
+                raise ValueError("MiniWoB store workload changed")
+            if row["chromium"] is None and row["runtime_id"] is None:
+                self.connection.execute(
+                    "UPDATE workload SET chromium = ?, runtime_id = ? WHERE id = 1",
+                    (chromium, runtime_id),
+                )
+            elif (row["chromium"], row["runtime_id"]) != (chromium, runtime_id):
+                raise ValueError(
+                    f"MiniWoB store requires Chromium {row['chromium']} but worker uses {chromium}"
+                )
+        return runtime_id
+
+    def _claim_next(self, suite, lease_seconds):
+        with self._transaction(write=True):
+            now = _now_ms()
+            row = self.connection.execute(
+                "SELECT cases.position, case_id " + _READY + "ORDER BY position LIMIT 1", (now,)
+            ).fetchone()
+            if row is None:
+                return None
+            position, case_id = row
+            if not 0 <= position < len(suite.cases) or suite.cases[position].identifier != case_id:
+                raise ValueError("MiniWoB store claim differs from the sealed case")
+            token = self._lease_position(position, now + lease_seconds * 1000)
+        return _Claim(position, case_id, token)
+
+    def _commit(self, claim, runtime_id, episode):
+        with self._transaction(write=True):
+            if not self._delete_claim(claim.position, claim.token):
+                return False
+            changed = self.connection.execute(
+                "UPDATE cases SET episode = ?, episode_id = ? "
+                "WHERE position = ? AND case_id = ? AND episode IS NULL "
+                "AND ? = (SELECT runtime_id FROM workload WHERE id = 1)",
+                (
+                    json_text(episode),
+                    _episode_id(runtime_id, claim.position, episode),
+                    claim.position,
+                    claim.case_id,
+                    runtime_id,
+                ),
+            ).rowcount
+            if changed != 1:
+                raise ValueError("MiniWoB store case or runtime changed during the claim")
+        return True
+
+    def run(self, *, limit=None, lease_seconds=DEFAULT_MINIWOB_LEASE_SECONDS):
+        """Execute available cases in one browser and publish only verified complete episodes."""
+        if limit is not None and (type(limit) is not int or limit < 0):
+            raise ValueError("MiniWoB worker limit must be a nonnegative integer")
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 86_400:
+            raise ValueError("MiniWoB lease duration must be an integer from 1 to 86400 seconds")
+        counts = {"claimed": 0, "completed": 0, "discarded": 0}
+        with self._transaction():
+            snapshot = self._load_snapshot()
+            self._check_queue(snapshot.suite)
+            if (
+                limit == 0
+                or self.connection.execute(
+                    "SELECT 1 " + _READY + "LIMIT 1", (_now_ms(),)
+                ).fetchone()
+                is None
+            ):
+                return counts
+            fixtures = self._fixtures(snapshot.suite)
+        packages = _runtime_versions()
+        if packages != snapshot.packages:
+            raise ValueError("MiniWoB worker package versions differ from the sealed workload")
+        with _open_miniwob(fixtures, packages) as (runtime, execute):
+            runtime_id = self._bind_runtime(snapshot.workload_id, runtime["chromium"])
+            while limit is None or counts["claimed"] < limit:
+                claim = self._claim_next(snapshot.suite, lease_seconds)
+                if claim is None:
+                    break
+                counts["claimed"] += 1
+                case = snapshot.suite.cases[claim.position]
+                try:
+                    episode = execute(case)
+                    _verify_episode(case, episode)
+                    committed = self._commit(claim, runtime_id, episode)
+                except BaseException:
+                    self._release_claim(claim.position, claim.token)
+                    raise
+                counts["completed" if committed else "discarded"] += 1
+        return counts
+
+    def status(self):
+        """Read queue progress and lease state without opening a browser."""
+        with self._transaction():
+            snapshot = self._load_snapshot()
+            self._check_queue(snapshot.suite)
+            now = _now_ms()
+            counts = dict(
+                self.connection.execute(
+                    "SELECT COUNT(*) AS total, COUNT(episode) AS completed, "
+                    "COUNT(CASE WHEN episode IS NULL AND expires_at_ms IS NULL THEN 1 END) AS queued, "
+                    "COUNT(CASE WHEN episode IS NULL AND expires_at_ms > ? THEN 1 END) AS leased, "
+                    "COUNT(CASE WHEN episode IS NULL AND expires_at_ms <= ? THEN 1 END) AS expired "
+                    "FROM cases LEFT JOIN worker_leases USING (position)",
+                    (now, now),
+                ).fetchone()
+            )
+        return {
+            "suite_id": snapshot.suite.id,
+            "workload_id": snapshot.workload_id,
+            "runtime": {**snapshot.packages, "chromium": snapshot.chromium},
+            "pending": counts["queued"] + counts["leased"] + counts["expired"],
+            **counts,
+        }
+
+    def _verified_episodes(self, snapshot):
+        self._check_queue(snapshot.suite)
+        size = self.connection.execute(
+            "SELECT COALESCE(SUM(LENGTH(CAST(episode AS BLOB))), 0) FROM cases"
+        ).fetchone()[0]
+        if size > _RUN_BYTES:
+            raise ValueError("MiniWoB store episodes exceed the supported trace size")
+        verified = []
+        for position, body, saved in self.connection.execute(
+            "SELECT position, episode, episode_id FROM cases ORDER BY position"
+        ):
+            if body is None and saved is None:
+                continue
+            if body is None or snapshot.runtime_id is None:
+                raise ValueError("MiniWoB store has an episode without a bound runtime")
+            episode = load_json(body)
+            if saved != _episode_id(snapshot.runtime_id, position, episode):
+                raise ValueError(f"MiniWoB case at position {position} episode checksum failed")
+            _verify_episode(snapshot.suite.cases[position], episode)
+            verified.append(episode)
+        return verified
+
+    def verify(self):
+        """Check SQLite integrity, fixture hashes, and every completed episode."""
+        with self._transaction():
+            if [row[0] for row in self.connection.execute("PRAGMA quick_check")] != ["ok"]:
+                raise ValueError("MiniWoB store SQLite integrity check failed")
+            snapshot = self._load_snapshot()
+            fixtures = self._fixtures(snapshot.suite)
+            episodes = self._verified_episodes(snapshot)
+        return {
+            "suite_id": snapshot.suite.id,
+            "workload_id": snapshot.workload_id,
+            "cases": len(snapshot.suite.cases),
+            "fixtures": len(fixtures),
+            "completed": len(episodes),
+        }
+
+    def export(self):
+        """Return the canonical MiniWoB run once every suite case is recorded."""
+        with self._transaction():
+            snapshot = self._load_snapshot()
+            self._fixtures(snapshot.suite)
+            episodes = self._verified_episodes(snapshot)
+            if len(episodes) != len(snapshot.suite.cases):
+                raise ValueError("MiniWoB store still has pending cases")
+        trace = _report(
+            snapshot.suite, {**snapshot.packages, "chromium": snapshot.chromium}, episodes
+        )
+        if len(json_text(trace).encode("utf-8")) >= _RUN_BYTES:
+            raise ValueError("MiniWoB export exceeds the supported trace size")
+        return trace

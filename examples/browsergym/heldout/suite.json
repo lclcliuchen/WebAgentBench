@@ -1,0 +1,243 @@
+{
+  "schema_version": 1,
+  "plan_id": "0c84da903a59366775be00acbbd335376c3c500259a473ca840c458beeb81acd",
+  "cases": [
+    {
+      "id": "shipment-121",
+      "task_id": "routing",
+      "registration": "browsergym/agentlab-routing-v0",
+      "seed": 121,
+      "max_steps": 4,
+      "timeout_ms": 15000,
+      "goal": "Select the requested depot, confirm the parcel, and send it.",
+      "actions": [
+        {
+          "id": "confirm",
+          "action": {
+            "type": "check",
+            "target": "checked"
+          }
+        },
+        {
+          "id": "select-east",
+          "action": {
+            "type": "select",
+            "target": "route",
+            "value": "east"
+          }
+        },
+        {
+          "id": "select-west",
+          "action": {
+            "type": "select",
+            "target": "route",
+            "value": "west"
+          }
+        },
+        {
+          "id": "send",
+          "action": {
+            "type": "click",
+            "target": "send"
+          }
+        }
+      ],
+      "policy": {
+        "schema_version": 1,
+        "rules": [
+          {
+            "when": [
+              {
+                "source": "dom",
+                "observation": "route",
+                "op": "eq",
+                "value": ""
+              }
+            ],
+            "action": "select-west"
+          },
+          {
+            "when": [
+              {
+                "source": "dom",
+                "observation": "checked",
+                "op": "eq",
+                "value": 0
+              }
+            ],
+            "action": "confirm"
+          },
+          {
+            "when": [
+              {
+                "source": "dom",
+                "observation": "checked",
+                "op": "eq",
+                "value": 1
+              }
+            ],
+            "action": "send"
+          }
+        ]
+      }
+    },
+    {
+      "id": "shipment-122",
+      "task_id": "routing",
+      "registration": "browsergym/agentlab-routing-v0",
+      "seed": 122,
+      "max_steps": 4,
+      "timeout_ms": 15000,
+      "goal": "Select the requested depot, confirm the parcel, and send it.",
+      "actions": [
+        {
+          "id": "confirm",
+          "action": {
+            "type": "check",
+            "target": "checked"
+          }
+        },
+        {
+          "id": "select-east",
+          "action": {
+            "type": "select",
+            "target": "route",
+            "value": "east"
+          }
+        },
+        {
+          "id": "select-west",
+          "action": {
+            "type": "select",
+            "target": "route",
+            "value": "west"
+          }
+        },
+        {
+          "id": "send",
+          "action": {
+            "type": "click",
+            "target": "send"
+          }
+        }
+      ],
+      "policy": {
+        "schema_version": 1,
+        "rules": [
+          {
+            "when": [
+              {
+                "source": "dom",
+                "observation": "route",
+                "op": "eq",
+                "value": ""
+              }
+            ],
+            "action": "select-west"
+          },
+          {
+            "when": [
+              {
+                "source": "dom",
+                "observation": "checked",
+                "op": "eq",
+                "value": 0
+              }
+            ],
+            "action": "confirm"
+          },
+          {
+            "when": [
+              {
+                "source": "dom",
+                "observation": "checked",
+                "op": "eq",
+                "value": 1
+              }
+            ],
+            "action": "send"
+          }
+        ]
+      }
+    },
+    {
+      "id": "shipment-123",
+      "task_id": "routing",
+      "registration": "browsergym/agentlab-routing-v0",
+      "seed": 123,
+      "max_steps": 4,
+      "timeout_ms": 15000,
+      "goal": "Select the requested depot, confirm the parcel, and send it.",
+      "actions": [
+        {
+          "id": "confirm",
+          "action": {
+            "type": "check",
+            "target": "checked"
+          }
+        },
+        {
+          "id": "select-east",
+          "action": {
+            "type": "select",
+            "target": "route",
+            "value": "east"
+          }
+        },
+        {
+          "id": "select-west",
+          "action": {
+            "type": "select",
+            "target": "route",
+            "value": "west"
+          }
+        },
+        {
+          "id": "send",
+          "action": {
+            "type": "click",
+            "target": "send"
+          }
+        }
+      ],
+      "policy": {
+        "schema_version": 1,
+        "rules": [
+          {
+            "when": [
+              {
+                "source": "dom",
+                "observation": "route",
+                "op": "eq",
+                "value": ""
+              }
+            ],
+            "action": "select-west"
+          },
+          {
+            "when": [
+              {
+                "source": "dom",
+                "observation": "checked",
+                "op": "eq",
+                "value": 0
+              }
+            ],
+            "action": "confirm"
+          },
+          {
+            "when": [
+              {
+                "source": "dom",
+                "observation": "checked",
+                "op": "eq",
+                "value": 1
+              }
+            ],
+            "action": "send"
+          }
+        ]
+      }
+    }
+  ]
+}

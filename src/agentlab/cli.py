@@ -81,6 +81,21 @@ from .browsergym_feedback import (
     run_browsergym_feedback,
     save_browsergym_review_png,
 )
+from .browsergym_model import (
+    BrowserGymModelRun,
+    replay_browsergym_model,
+    run_browsergym_model,
+)
+from .browsergym_policy_eval import (
+    BrowserGymPolicyEvaluation,
+    evaluate_browsergym_policy_fit,
+    replay_browsergym_policy_evaluation,
+)
+from .browsergym_policy_fit import (
+    _MAX_TRAINING_RUNS,
+    BrowserGymPolicyFit,
+    BrowserGymPolicyFitSpec,
+)
 from .browsergym_review_ui import (
     DEFAULT_BROWSERGYM_REVIEW_UI_BYTES,
     write_browsergym_review_ui,
@@ -88,6 +103,7 @@ from .browsergym_review_ui import (
 from .miniwob import MiniWoBSuite, load_miniwob_trace, replay_miniwob, run_miniwob
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_registry import audit_miniwob_registry
+from .miniwob_store import DEFAULT_MINIWOB_LEASE_SECONDS, MiniWoBRunStore
 from .model import Plan, json_text, load_json
 from .store import STATES, ExperimentStore
 
@@ -370,6 +386,7 @@ def _parser():
     )
     browsergym_replay.add_argument("archive", type=Path)
     browsergym_replay.add_argument("--rerun", action="store_true")
+    _add_browsergym_model_commands(benchmark_commands)
     browsergym_review_args = benchmark_commands.add_parser(
         "browsergym-review", help="inspect verified BrowserGym observations and label templates"
     )
@@ -399,6 +416,34 @@ def _parser():
     browsergym_feedback_replay.add_argument("source", type=Path)
     browsergym_feedback_replay.add_argument("archive", type=Path)
     browsergym_feedback_replay.add_argument("--rerun", action="store_true")
+    feedback_fit = benchmark_commands.add_parser(
+        "browsergym-feedback-fit", help="derive supported typed policy rules from verified feedback"
+    )
+    feedback_fit.add_argument("spec", type=Path)
+    feedback_fit.add_argument("output", type=Path)
+    feedback_eval = benchmark_commands.add_parser(
+        "browsergym-feedback-eval",
+        help="run baseline and learned policies on matched held-out seeds",
+    )
+    for name in ("fit", "dataset", "plan", "suite", "output"):
+        feedback_eval.add_argument(name, type=Path)
+    feedback_eval.add_argument("--fixture-root", type=Path)
+    feedback_verify = benchmark_commands.add_parser(
+        "browsergym-feedback-verify", help="verify or rerun a held-out feedback evaluation"
+    )
+    feedback_verify.add_argument("fit", type=Path)
+    feedback_verify.add_argument("archive", type=Path)
+    feedback_verify.add_argument("--rerun", action="store_true")
+    for feedback_command in (feedback_fit, feedback_eval, feedback_verify):
+        feedback_command.add_argument(
+            "--training",
+            action="append",
+            nargs=2,
+            required=True,
+            type=Path,
+            metavar=("SOURCE", "CORRECTION"),
+            help="source archive and verified correction pair",
+        )
     browsergym_compare = benchmark_commands.add_parser(
         "browsergym-compare", help="compare verified BrowserGym traces on matched resets"
     )
@@ -533,6 +578,35 @@ def _parser():
     miniwob_compare.add_argument("--confidence", type=float, default=0.95)
     miniwob_compare.add_argument("--details", action="store_true")
     miniwob_compare_verify.add_argument("report", type=Path)
+    miniwob_init = benchmark_commands.add_parser(
+        "miniwob-init", help="snapshot a MiniWoB suite and official fixtures in SQLite"
+    )
+    miniwob_init.add_argument("suite", type=Path)
+    miniwob_init.add_argument("store", type=Path)
+    miniwob_init.add_argument("--assets", type=Path, required=True, help="local MiniWoB HTML root")
+    miniwob_work = benchmark_commands.add_parser(
+        "miniwob-work", help="run pending cases from a sealed MiniWoB store"
+    )
+    miniwob_work.add_argument("store", type=Path)
+    miniwob_work.add_argument("--limit", type=_nonnegative, help="maximum number of case claims")
+    miniwob_work.add_argument(
+        "--lease-seconds", type=_nonnegative, default=DEFAULT_MINIWOB_LEASE_SECONDS
+    )
+    miniwob_status = benchmark_commands.add_parser(
+        "miniwob-status", help="inspect a MiniWoB store's progress"
+    )
+    miniwob_status.add_argument("store", type=Path)
+    miniwob_verify = benchmark_commands.add_parser(
+        "miniwob-verify", help="verify stored MiniWoB fixtures and episodes"
+    )
+    miniwob_verify.add_argument("store", type=Path)
+    miniwob_export = benchmark_commands.add_parser(
+        "miniwob-export", help="export a complete verified MiniWoB trace"
+    )
+    miniwob_export.add_argument("store", type=Path)
+    miniwob_export.add_argument(
+        "--suite", action="store_true", help="export the original suite manifest"
+    )
     return parser
 
 
@@ -736,6 +810,90 @@ def _browser_policy(args):
     return evidence.to_dict()
 
 
+def _add_browsergym_model_commands(commands):
+    recorded = commands.add_parser(
+        "browsergym-model", help="run native BrowserGym with recorded model choices"
+    )
+    http = commands.add_parser(
+        "browsergym-model-http", help="select sealed BrowserGym actions through a chat endpoint"
+    )
+    for command in (recorded, http):
+        for name in ("dataset", "plan", "suite", "output"):
+            command.add_argument(name, type=Path)
+        command.add_argument("--fixture-root", type=Path)
+        command.add_argument("--max-calls", type=_nonnegative, default=128)
+        command.add_argument("--max-case-calls", type=_nonnegative, default=16)
+        command.add_argument("--visual", action="store_true")
+    recorded.add_argument("--responses", type=Path, required=True)
+    http.add_argument("--endpoint", required=True)
+    http.add_argument("--model", required=True)
+    http.add_argument("--api-key-env", metavar="NAME")
+    http.add_argument(
+        "--request-timeout-ms", type=_nonnegative, default=DEFAULT_HTTP_POLICY_TIMEOUT_MS
+    )
+    http.add_argument(
+        "--max-response-bytes", type=_nonnegative, default=DEFAULT_HTTP_POLICY_RESPONSE_BYTES
+    )
+    http.add_argument("--record-usage", action="store_true")
+    http.add_argument("--prices", type=Path, metavar="RATE_CARD_JSON")
+    replay = commands.add_parser(
+        "browsergym-model-replay", help="verify native model decisions and optionally rerun offline"
+    )
+    replay.add_argument("archive", type=Path)
+    replay.add_argument("--rerun", action="store_true")
+    export = commands.add_parser(
+        "browsergym-model-export", help="write a verified native trace from a model archive"
+    )
+    export.add_argument("archive", type=Path)
+    export.add_argument("output", type=Path)
+
+
+def _browsergym_model(args):
+    plan = BrowserPlan.load(args.plan, fixture_root=args.fixture_root)
+    root = args.fixture_root if args.fixture_root is not None else args.plan.parent
+    inputs = (
+        args.dataset,
+        args.plan,
+        args.suite,
+        *(root / fixture.path for fixture in plan.fixtures),
+    )
+    recorded = args.benchmark_command == "browsergym-model"
+    price_path = None if recorded else args.prices
+    if recorded:
+        inputs = (*inputs, args.responses)
+    if price_path is not None:
+        inputs = (*inputs, price_path)
+    _require_visual_output(args.output, inputs, label="BrowserGym model")
+    if recorded:
+        provider = RecordedBrowserPolicyProvider.load(args.responses)
+    else:
+        key = None
+        if args.api_key_env is not None:
+            key = os.environ.get(args.api_key_env)
+            if not key:
+                raise ValueError("Configured model bearer environment variable is unset or empty")
+        provider = HTTPBrowserPolicyProvider(
+            args.endpoint,
+            args.model,
+            api_key=key,
+            timeout_ms=args.request_timeout_ms,
+            max_response_bytes=args.max_response_bytes,
+        )
+    evidence = run_browsergym_model(
+        BenchmarkDataset.load(args.dataset),
+        plan,
+        BrowserGymSuite.load(args.suite),
+        provider,
+        max_calls=args.max_calls,
+        max_case_calls=args.max_case_calls,
+        visual=args.visual,
+        record_usage=not recorded and args.record_usage,
+        prices=None if price_path is None else BrowserPolicyPrices.load(price_path),
+    )
+    evidence.save(args.output)
+    return evidence.summary()
+
+
 def _capture_visual(args):
     plan = BrowserPlan.load(args.plan, fixture_root=args.fixture_root)
     root = args.fixture_root if args.fixture_root is not None else args.plan.parent
@@ -777,6 +935,43 @@ def _export_visual_frame(args):
         "step": args.step,
         "bytes": len(data),
     }
+
+
+def _browsergym_feedback_fit_command(args):
+    if len(args.training) > _MAX_TRAINING_RUNS:
+        raise ValueError(f"BrowserGym fit allows at most {_MAX_TRAINING_RUNS} training pairs")
+    paths = tuple(path for pair in args.training for path in pair)
+    if args.benchmark_command == "browsergym-feedback-fit":
+        _require_visual_output(args.output, (args.spec, *paths), label="BrowserGym fit")
+    elif args.benchmark_command == "browsergym-feedback-eval":
+        plan = BrowserPlan.load(args.plan, fixture_root=args.fixture_root)
+        root = args.fixture_root if args.fixture_root is not None else args.plan.parent
+        sources = (
+            args.fit,
+            args.dataset,
+            args.plan,
+            args.suite,
+            *paths,
+            *(root / fixture.path for fixture in plan.fixtures),
+        )
+        _require_visual_output(args.output, sources, label="BrowserGym held-out evaluation")
+    training = tuple(
+        BrowserGymFeedbackRun.load(correction, source=BrowserGymTrace.load(source))
+        for source, correction in args.training
+    )
+    if args.benchmark_command == "browsergym-feedback-fit":
+        fit = BrowserGymPolicyFit.fit(BrowserGymPolicyFitSpec.load(args.spec), training)
+        fit.save(args.output)
+        return fit.to_dict()
+    fit = BrowserGymPolicyFit.load(args.fit, training=training)
+    if args.benchmark_command == "browsergym-feedback-eval":
+        result = evaluate_browsergym_policy_fit(
+            fit, BenchmarkDataset.load(args.dataset), plan, BrowserGymSuite.load(args.suite)
+        )
+        result.save(args.output)
+        return result.to_dict()
+    result = BrowserGymPolicyEvaluation.load(args.archive, fit=fit)
+    return replay_browsergym_policy_evaluation(result, rerun=args.rerun)
 
 
 def _benchmark(args):
@@ -841,6 +1036,15 @@ def _benchmark(args):
         return trace.to_dict()
     if command == "browsergym-replay":
         return replay_browsergym_trace(BrowserGymTrace.load(args.archive), rerun=args.rerun)
+    if command in ("browsergym-model", "browsergym-model-http"):
+        return _browsergym_model(args)
+    if command == "browsergym-model-replay":
+        return replay_browsergym_model(BrowserGymModelRun.load(args.archive), rerun=args.rerun)
+    if command == "browsergym-model-export":
+        _require_visual_output(args.output, (args.archive,), label="BrowserGym model trace")
+        trace = BrowserGymModelRun.load(args.archive).trace
+        trace.save(args.output)
+        return {"trace_id": trace.id, "cases": len(trace.suite.cases)}
     if command == "browsergym-review":
         source = BrowserGymTrace.load(args.source)
         if args.png is not None:
@@ -869,6 +1073,12 @@ def _benchmark(args):
         source = BrowserGymTrace.load(args.source)
         result = BrowserGymFeedbackRun.load(args.archive, source=source)
         return replay_browsergym_feedback(source, result, rerun=args.rerun)
+    if command in (
+        "browsergym-feedback-fit",
+        "browsergym-feedback-eval",
+        "browsergym-feedback-verify",
+    ):
+        return _browsergym_feedback_fit_command(args)
     if command in ("browsergym-compare", "browsergym-verify-comparison"):
         baseline = BrowserGymTrace.load(args.baseline)
         candidate = BrowserGymTrace.load(args.candidate)
@@ -900,6 +1110,20 @@ def _benchmark(args):
         if command == "miniwob-compare-verify":
             return verify_miniwob_comparison(*evidence, load_browser_study_analysis(args.report))
         return compare_miniwob_runs(*evidence, confidence=args.confidence, details=args.details)
+    if command == "miniwob-init":
+        suite = MiniWoBSuite.load(args.suite)
+        with MiniWoBRunStore(args.store, create=True) as store:
+            created = store.initialize(suite, args.assets)
+            return {"created": created, **store.status()}
+    if command in ("miniwob-work", "miniwob-status", "miniwob-verify", "miniwob-export"):
+        with MiniWoBRunStore(args.store, readonly=command != "miniwob-work") as store:
+            if command == "miniwob-work":
+                return store.run(limit=args.limit, lease_seconds=args.lease_seconds)
+            if command == "miniwob-status":
+                return store.status()
+            if command == "miniwob-verify":
+                return store.verify()
+            return store.load_suite().to_dict() if args.suite else store.export()
     if command == "browser-compare":
         return compare_browser_runs(
             BenchmarkDataset.load(args.dataset),

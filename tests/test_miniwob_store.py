@@ -1,0 +1,259 @@
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import contextmanager
+from hashlib import sha256
+from pathlib import Path
+from unittest.mock import PropertyMock, patch
+
+from agentlab import MiniWoBRunStore, MiniWoBSuite, replay_miniwob, run_miniwob
+from agentlab.miniwob import _FIXED_DEPENDENCIES, _episode_summary, _report
+
+PACKAGES = {**_FIXED_DEPENDENCIES, "numpy": "2.5.5"}
+RUNTIME = {**PACKAGES, "chromium": "160.0.8195.19"}
+FIXTURE = "miniwob/click-button.html"
+BODY = b"sealed local bytes for the simulated test session"
+
+
+def _case(identifier, seed, *, task="click-button", max_actions=1, policy=None):
+    return {
+        "id": identifier,
+        "task": task,
+        "seed": seed,
+        "max_actions": max_actions,
+        "timeout_ms": 6500,
+        "policy": policy or {"type": "reference"},
+    }
+
+
+def _suite(cases):
+    return MiniWoBSuite.from_dict(
+        {"schema_version": 1, "name": "durable local cases", "cases": cases}
+    )
+
+
+def _simulated_episode(case):
+    initial = {
+        "labels": ["A", "B"],
+        "checked": [],
+        "value": None,
+        "reward": 0.0,
+        "raw_reward": 0.0,
+        "terminated": False,
+    }
+    goal = 'Click on the "A" button.'
+    if case.identifier == "03-cutoff":
+        return _episode_summary(case, goal, initial, [], "actions_exhausted")
+    raw = -1.0 if case.identifier == "02-negative" else 1.0
+    after = dict(initial, reward=float(raw > 0), raw_reward=raw, terminated=True)
+    return _episode_summary(
+        case,
+        goal,
+        initial,
+        [{"action": {"type": "click", "label": "A"}, "after": after}],
+        "terminated",
+    )
+
+
+@contextmanager
+def _session(routes, packages):
+    if packages != PACKAGES or [route[0] for route in routes.values()] != [BODY]:
+        raise ValueError("Fake session received the wrong sealed inputs")
+    yield RUNTIME, _simulated_episode
+
+
+class MiniWoBStoreTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.path = self.root / "run.sqlite"
+        self.assets = self.root / "assets"
+        fixture = self.assets / FIXTURE
+        fixture.parent.mkdir(parents=True)
+        fixture.write_bytes(BODY)
+        assets = patch.object(
+            MiniWoBSuite,
+            "assets",
+            new_callable=PropertyMock,
+            return_value={FIXTURE: sha256(BODY).hexdigest()},
+        )
+        packages = patch("agentlab.miniwob_store._runtime_versions", return_value=PACKAGES)
+        browser = patch("agentlab.miniwob_store._open_miniwob", side_effect=_session)
+        assets.start()
+        packages.start()
+        self.browser = browser.start()
+        self.addCleanup(assets.stop)
+        self.addCleanup(packages.stop)
+        self.addCleanup(browser.stop)
+        script = {"type": "script", "actions": [{"type": "click", "label": "A"}]}
+        self.suite = _suite(
+            [
+                _case("01-positive", 1, policy=script),
+                _case("02-negative", 2, policy=script),
+                _case("03-cutoff", 3, policy={"type": "script", "actions": []}),
+            ]
+        )
+        with MiniWoBRunStore(self.path, create=True) as store:
+            self.assertTrue(store.initialize(self.suite, self.assets))
+
+    def test_sealed_store_resumes_without_original_files_and_exports_exact_trace(self):
+        with MiniWoBRunStore(self.path) as store:
+            self.assertFalse(store.initialize(self.suite, self.assets))
+            other = _suite([_case("other", 10)])
+            with self.assertRaisesRegex(ValueError, "different suite"):
+                store.initialize(other, self.assets)
+            self.assets.rename(self.root / "moved-assets")
+            self.assertEqual(store.status()["pending"], 3)
+            self.assertIsNone(store.status()["runtime"]["chromium"])
+            self.assertEqual(store.run(limit=0)["claimed"], 0)
+            self.browser.assert_not_called()
+            self.assertEqual(store.run(limit=1)["completed"], 1)
+            with self.assertRaisesRegex(ValueError, "pending cases"):
+                store.export()
+        with MiniWoBRunStore(self.path) as store:
+            self.assertEqual(store.run()["completed"], 2)
+            self.assertEqual(store.run()["claimed"], 0)
+            self.assertEqual(self.browser.call_count, 2)
+        with MiniWoBRunStore(self.path, readonly=True) as store:
+            complete = store.export()
+            original = store.load_suite()
+            self.assertEqual(store.verify()["completed"], 3)
+            self.assertEqual(
+                complete,
+                _report(original, RUNTIME, [_simulated_episode(case) for case in original.cases]),
+            )
+            self.assertEqual([row["raw_reward"] for row in complete["episodes"]], [1.0, -1.0, 0.0])
+            self.assertEqual(replay_miniwob(original, complete)["successes"], 1)
+
+    def test_workers_with_other_packages_or_chromium_leave_the_queue_unchanged(self):
+        with MiniWoBRunStore(self.path) as store:
+            self.assertEqual(store.run(limit=1)["completed"], 1)
+            before = store.status()
+            with patch(
+                "agentlab.miniwob_store._runtime_versions",
+                return_value={**PACKAGES, "numpy": "2.0.0"},
+            ):
+                with self.assertRaisesRegex(ValueError, "package versions differ"):
+                    store.run()
+            self.assertEqual(store.status(), before)
+
+            @contextmanager
+            def different_chromium(*args):
+                yield {**RUNTIME, "chromium": "161.0"}, _simulated_episode
+
+            self.browser.side_effect = different_chromium
+            with self.assertRaisesRegex(ValueError, "requires Chromium"):
+                store.run()
+            self.assertEqual(store.status(), before)
+
+    def test_claim_replacement_fences_a_late_result(self):
+        with MiniWoBRunStore(self.path) as first, MiniWoBRunStore(self.path) as next_worker:
+            snapshot = first._load_snapshot()
+            runtime_id = first._bind_runtime(snapshot.workload_id, RUNTIME["chromium"])
+            with patch("agentlab.miniwob_store._now_ms", return_value=1000):
+                early = first._claim_next(self.suite, 1)
+                self.assertEqual(next_worker.status()["leased"], 1)
+                self.assertEqual(next_worker.status()["queued"], 2)
+            with patch("agentlab.miniwob_store._now_ms", return_value=2001):
+                replacement = next_worker._claim_next(self.suite, 1)
+                self.assertEqual(early.position, replacement.position)
+                self.assertNotEqual(early.token, replacement.token)
+                episode = _simulated_episode(self.suite.cases[early.position])
+                self.assertFalse(first._commit(early, runtime_id, episode))
+                self.assertEqual(first.status()["leased"], 1)
+                self.assertTrue(next_worker._commit(replacement, runtime_id, episode))
+                self.assertEqual(first.status()["completed"], 1)
+
+    def test_invalid_worker_episode_never_commits_and_releases_its_lease(self):
+        with MiniWoBRunStore(self.path) as store:
+            self.assertEqual(store.run(limit=1)["completed"], 1)
+
+            @contextmanager
+            def invalid(*args):
+                def execute(case):
+                    episode = _simulated_episode(case)
+                    episode["id"] = "different-id"
+                    return episode
+
+                yield RUNTIME, execute
+
+            self.browser.side_effect = invalid
+            with self.assertRaisesRegex(ValueError, "case identity"):
+                store.run()
+            self.assertEqual(store.status()["queued"], 2)
+            self.assertEqual(store.status()["leased"], 0)
+            self.assertEqual(store.verify()["completed"], 1)
+            self.browser.side_effect = _session
+            self.assertEqual(store.run()["completed"], 2)
+
+    def test_verify_rejects_tampered_fixtures_and_episode_checksums(self):
+        with MiniWoBRunStore(self.path) as store:
+            store.run()
+            store.connection.execute("UPDATE fixtures SET content = ?", (b"changed",))
+            with self.assertRaisesRegex(ValueError, "asset checksum"):
+                store.verify()
+            store.connection.execute("UPDATE fixtures SET content = ?", (BODY,))
+            store.connection.execute("UPDATE cases SET episode = '{}' WHERE position = 0")
+            with self.assertRaisesRegex(ValueError, "episode checksum"):
+                store.export()
+
+
+@unittest.skipUnless(os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable")
+class OfficialMiniWoBStoreTests(unittest.TestCase):
+    def test_worker_process_exit_and_resume_match_uninterrupted_chromium(self):
+        suite = _suite(
+            [
+                _case("01-button", 42),
+                _case("02-cutoff", 42, task="click-button-sequence"),
+                _case("03-password", 73, task="enter-password", max_actions=3),
+            ]
+        )
+        assets = Path(os.environ["AGENTLAB_MINIWOB_ASSETS"])
+        expected = run_miniwob(suite, assets)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "official.sqlite"
+            with MiniWoBRunStore(path, create=True) as store:
+                store.initialize(suite, assets)
+            crash = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    """
+import os
+import sys
+from pathlib import Path
+from agentlab import MiniWoBRunStore
+import agentlab.miniwob as runtime
+
+execute = runtime._execute_case
+def interrupt(page, case, *args):
+    if case.identifier == '02-cutoff':
+        os._exit(71)
+    return execute(page, case, *args)
+runtime._execute_case = interrupt
+with MiniWoBRunStore(Path(sys.argv[1])) as store:
+    store.run(lease_seconds=5)
+""",
+                    str(path),
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=35,
+            )
+            self.assertEqual(crash.returncode, 71, crash.stderr)
+            with MiniWoBRunStore(path) as store:
+                before = store.status()
+                self.assertEqual(before["completed"], 1)
+                self.assertEqual(before["leased"] + before["expired"], 1)
+                expiry = store.connection.execute(
+                    "SELECT expires_at_ms FROM worker_leases"
+                ).fetchone()[0]
+                with patch("agentlab.miniwob_store._now_ms", return_value=expiry + 1):
+                    self.assertEqual(store.run(limit=1)["completed"], 1)
+                self.assertEqual(store.run()["completed"], 1)
+                self.assertEqual(store.verify()["completed"], 3)
+                self.assertEqual(store.export(), expected)

@@ -307,6 +307,11 @@ viewport observation, and the exact runtime. The replay command verifies the
 archive without launching Chromium. Use `--rerun` to repeat the sealed tasks
 and compare complete trace identities.
 
+To select actions through a recorded provider or a Chat Completions endpoint,
+follow the [native BrowserGym model guide](docs/browsergym-model.md). Model runs
+save the exact typed observations, chosen actions, native rewards and verified
+screenshots together for offline replay.
+
 #### Choose BrowserGym actions from observed state
 
 A case declares either `script` or a versioned `policy` with ordered `rules`.
@@ -381,6 +386,41 @@ The runner checks the original prefix and exact preceding observation before
 executing the replacement. Keep the source archive with the corrected result
 to verify lineage, rationale, and outcome offline. The feedback record stores
 declared action IDs and the reviewer’s rationale as data.
+
+### Learn rules from reviewed decisions
+
+Use [`policy-fit.json`](examples/browsergym/policy-fit.json) to declare the task,
+typed DOM features, applicability guards, minimum distinct seed support and
+fallback policy. The fitter checks that every labeled correction succeeded and
+matched the dataset. It adds an equality rule over the selected feature values
+for each supported alternative action. Conflicting actions and rules that would
+change an unreviewed decision in the supplied training traces are rejected.
+
+The routing example uses the seed 117 decision reviewed above and a second
+review from [`fit-training-suite.json`](examples/browsergym/fit-training-suite.json)
+at seed 119. Review step 1 in `training-routing-119`, select `select-east`, and
+continue with `confirm` and `send`. Keep each source trace with its correction.
+
+```sh
+agentlab benchmark browsergym-feedback-fit examples/browsergym/policy-fit.json fit.json \
+  --training source-117.json corrected-117.json --training source-119.json corrected-119.json
+
+agentlab benchmark browsergym-feedback-eval fit.json examples/browsergym/dataset.json \
+  examples/browsergym/heldout/plan.json examples/browsergym/heldout/suite.json evaluation.json \
+  --training source-117.json corrected-117.json --training source-119.json corrected-119.json
+
+agentlab benchmark browsergym-feedback-verify fit.json evaluation.json \
+  --training source-117.json corrected-117.json --training source-119.json corrected-119.json
+```
+
+Evaluation pairs each baseline and learned case on the exact same reset. It
+requires unused seeds and distinct DOM/accessibility reset states, with the same
+dataset, typed task contract and action table. The report records native rewards,
+dataset grades, decision counts and learned rule use. A pass requires reward 1
+and a matching dataset answer. The example uses a separate sealed fixture and
+checks seeds 121, 122 and 123. Verification recomputes the scores and fits from
+the archived evidence offline. Add `--rerun` to reproduce both policies in the
+pinned local BrowserGym runtime.
 
 ### Compare variants across a browser study
 
@@ -634,6 +674,8 @@ The fixture workflow suite exercises airport suggestions, calendar selection, me
 The trace records the original goal, observations, completed actions, binary and raw task rewards, and whether BrowserGym ended the episode or the local budget or policy stopped it. Replay recomputes each action from the preceding observation and checks the trace and asset identities. Live replay repeats the cases and compares the full trace on the recorded runtime versions. In Python, use `run_miniwob(MiniWoBSuite.load(path), assets)` and `replay_miniwob(suite, trace)`.
 
 Use `miniwob-compare` to measure paired raw rewards and outcome transitions across verified runs. See how to [compare and verify matched runs](docs/miniwob-validation.md#compare-matched-runs).
+
+Use `miniwob-init` and `miniwob-work` for [resumable workloads](docs/miniwob-validation.md#resume-a-workload). Each completed episode is saved in the sealed SQLite store and exported in the regular trace format.
 
 ## Development
 

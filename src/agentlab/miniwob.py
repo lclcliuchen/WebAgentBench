@@ -2,6 +2,7 @@
 
 import re
 from collections import defaultdict
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -1075,14 +1076,11 @@ def _slider_action(task, goal, frame):
     return MiniWoBAction("submit")
 
 
-def _load_fixtures(suite, assets):
-    root = Path(assets).resolve(strict=True)
-    if not root.is_dir():
-        raise ValueError("MiniWoB asset root must be a directory")
+def _fixture_routes(suite, read_fixture):
     fixtures = {}
     for name, expected in suite.assets.items():
-        body = _read_local_fixture(root, name)
-        if sha256(body).hexdigest() != expected:
+        body = read_fixture(name)
+        if not isinstance(body, bytes) or sha256(body).hexdigest() != expected:
             raise ValueError(f"Pinned MiniWoB asset checksum differs for {name!r}")
         suffix = PurePosixPath(name).suffix
         content_type, resource_type = (
@@ -1090,6 +1088,13 @@ def _load_fixtures(suite, assets):
         )
         fixtures[f"{_ORIGIN}/{name}"] = (body, content_type, resource_type)
     return fixtures
+
+
+def _load_fixtures(suite, assets):
+    root = Path(assets).resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("MiniWoB asset root must be a directory")
+    return _fixture_routes(suite, lambda name: _read_local_fixture(root, name))
 
 
 def _route_fixtures(context, fixtures):
@@ -1637,6 +1642,15 @@ def _runtime_versions():
     return runtime
 
 
+def _validate_recorded_runtime(runtime, *, require_chromium=True):
+    names = ("numpy", "chromium") if require_chromium else ("numpy",)
+    _fields(runtime, {*_FIXED_DEPENDENCIES, *names}, "MiniWoB runtime")
+    if any(runtime[key] != expected for key, expected in _FIXED_DEPENDENCIES.items()):
+        raise ValueError("MiniWoB trace runtime does not match the pinned packages")
+    for name in names:
+        _label(runtime[name], f"MiniWoB {name} version")
+
+
 def _metrics(episodes):
     size = len(episodes)
     successes = sum(episode["terminated"] and episode["reward"] == 1 for episode in episodes)
@@ -1667,25 +1681,11 @@ def _report(suite, runtime, episodes):
     return {**data, "run_id": fingerprint(data)}
 
 
-def run_miniwob(suite: MiniWoBSuite, assets: Path):
-    """Run official seeded MiniWoB cases and capture the task validator's results.
-
-    Args:
-        suite: Validated cases and policies.
-        assets: Path to the pinned MiniWoB HTML root.
-
-    Returns:
-        A content-addressed trace and overall and per-task metrics.
-
-    Raises:
-        ValueError: A fixture, dependency or browser runtime is invalid.
-    """
-    runtime = _runtime_versions()
-    fixtures = _load_fixtures(suite, assets)
+@contextmanager
+def _open_miniwob(fixtures, runtime):
     from browsergym.miniwob import all as upstream
     from playwright.sync_api import Error, TimeoutError, sync_playwright
 
-    episodes = []
     with sync_playwright() as playwright:
         try:
             executable = Path(playwright.chromium.executable_path).resolve(strict=True)
@@ -1699,31 +1699,55 @@ def run_miniwob(suite: MiniWoBSuite, assets: Path):
             raise ValueError(
                 "Unable to open Chromium. Run python -m playwright install chromium."
             ) from error
-        try:
-            runtime["chromium"] = browser.version
-            for case in suite.cases:
-                context = browser.new_context(
-                    accept_downloads=False,
-                    offline=True,
-                    service_workers="block",
-                    viewport={"width": 332, "height": 214},
-                    locale="en-US",
-                    timezone_id="UTC",
-                )
-                try:
-                    _route_fixtures(context, fixtures)
-                    page = context.new_page()
-                    task_class = getattr(upstream, TASKS[case.task].class_name)
-                    episodes.append(_execute_case(page, case, task_class, Error, TimeoutError))
-                finally:
-                    context.close()
+
+        def execute(case):
+            context = browser.new_context(
+                accept_downloads=False,
+                offline=True,
+                service_workers="block",
+                viewport={"width": 332, "height": 214},
+                locale="en-US",
+                timezone_id="UTC",
+            )
+            try:
+                _route_fixtures(context, fixtures)
+                page = context.new_page()
+                task_class = getattr(upstream, TASKS[case.task].class_name)
+                episode = _execute_case(page, case, task_class, Error, TimeoutError)
+            finally:
+                context.close()
             if not browser.is_connected():
                 raise ValueError("Chromium disconnected during the MiniWoB run")
+            return episode
+
+        try:
+            yield {**runtime, "chromium": browser.version}, execute
         except Error as error:
             raise ValueError("Chromium stopped during the MiniWoB run") from error
         finally:
             browser.close()
-    return _report(suite, runtime, episodes)
+
+
+def run_miniwob(suite: MiniWoBSuite, assets: Path):
+    """Run official seeded MiniWoB cases and capture the task validator's results.
+
+    Args:
+        suite: Validated cases and policies.
+        assets: Path to the pinned MiniWoB HTML root.
+
+    Returns:
+        A content-addressed trace and overall and per-task metrics.
+
+    Raises:
+        ValueError: A suite, fixture, dependency, or browser runtime is invalid.
+    """
+    if not isinstance(suite, MiniWoBSuite):
+        raise ValueError("MiniWoB execution requires a MiniWoBSuite")
+    runtime = _runtime_versions()
+    fixtures = _load_fixtures(suite, assets)
+    with _open_miniwob(fixtures, runtime) as (actual_runtime, execute):
+        episodes = [execute(case) for case in suite.cases]
+    return _report(suite, actual_runtime, episodes)
 
 
 def _reveals_controls(task, spec, frame, action, observed):
@@ -2065,11 +2089,7 @@ def replay_miniwob(suite: MiniWoBSuite, trace, *, assets: Path | None = None, re
         "MiniWoB run",
     )
     runtime = trace["runtime"]
-    _fields(runtime, {*_FIXED_DEPENDENCIES, "numpy", "chromium"}, "MiniWoB runtime")
-    if any(runtime[key] != expected for key, expected in _FIXED_DEPENDENCIES.items()):
-        raise ValueError("MiniWoB trace runtime does not match the pinned packages")
-    for name in ("numpy", "chromium"):
-        _label(runtime[name], f"MiniWoB {name} version")
+    _validate_recorded_runtime(runtime)
     episodes = trace["episodes"]
     if not isinstance(episodes, list) or len(episodes) != len(suite.cases):
         raise ValueError("MiniWoB replay requires one result per suite case")

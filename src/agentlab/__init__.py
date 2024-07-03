@@ -72,12 +72,24 @@ from .browsergym_feedback import (
     run_browsergym_feedback,
     save_browsergym_review_png,
 )
+from .browsergym_model import (
+    BrowserGymModelRun,
+    replay_browsergym_model,
+    run_browsergym_model,
+)
 from .browsergym_policy import BrowserGymPolicy
+from .browsergym_policy_eval import (
+    BrowserGymPolicyEvaluation,
+    evaluate_browsergym_policy_fit,
+    replay_browsergym_policy_evaluation,
+)
+from .browsergym_policy_fit import BrowserGymPolicyFit, BrowserGymPolicyFitSpec
 from .browsergym_review_ui import write_browsergym_review_ui
 from .comparison import compare_experiments
 from .miniwob import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_registry import audit_miniwob_registry
+from .miniwob_store import MiniWoBRunStore
 from .model import Plan, Sample, Trial
 from .store import ExperimentStore
 
@@ -108,6 +120,10 @@ __all__ = [
     "BrowserGymSuite",
     "BrowserGymTrace",
     "BrowserGymPolicy",
+    "BrowserGymModelRun",
+    "BrowserGymPolicyEvaluation",
+    "BrowserGymPolicyFit",
+    "BrowserGymPolicyFitSpec",
     "BrowserGymFeedback",
     "BrowserGymFeedbackRun",
     "ExperimentStore",
@@ -117,6 +133,7 @@ __all__ = [
     "EpisodeTrace",
     "HTTPBrowserPolicyProvider",
     "MiniWoBAction",
+    "MiniWoBRunStore",
     "MiniWoBSuite",
     "Plan",
     "RecordedPredictions",
@@ -138,6 +155,7 @@ __all__ = [
     "compare_miniwob_runs",
     "decode_viewport_png",
     "evaluate_predictions",
+    "evaluate_browsergym_policy_fit",
     "load_browser_study_analysis",
     "merge_browser_study_archives",
     "replay_browser_trace",
@@ -145,6 +163,8 @@ __all__ = [
     "replay_browser_visual",
     "replay_browsergym_trace",
     "replay_browsergym_feedback",
+    "replay_browsergym_model",
+    "replay_browsergym_policy_evaluation",
     "replay_miniwob",
     "run_browser_benchmark",
     "run_browser_policy",
@@ -152,6 +172,7 @@ __all__ = [
     "verify_browser_policy_usage_comparison",
     "run_browsergym_suite",
     "run_browsergym_feedback",
+    "run_browsergym_model",
     "run_miniwob",
     "save_browsergym_review_png",
     "verify_browser_study_analysis",

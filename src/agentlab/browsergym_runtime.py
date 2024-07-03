@@ -20,6 +20,7 @@ from .browser import (
 )
 from .browsergym_policy import _AX_ROLES
 from .browsergym_suite import _grade
+from .model import json_text
 
 _VERSIONS = {"browsergym-core": "0.14.2", "gymnasium": "1.2.0", "playwright": "1.44.0"}
 _OBSERVATION_PACKAGES = ("numpy", "pillow")
@@ -260,7 +261,9 @@ def _registered_environment(case, fixture, fixtures, browser):
         )
 
 
-def _run_case(case, fixture, fixtures, browser, add_image, *, before_action=None):
+def _run_case(
+    case, fixture, fixtures, browser, add_image, *, before_action=None, choose_action=None
+):
     env = _registered_environment(case, fixture, fixtures, browser)
     try:
         raw, info = env.reset(seed=case.seed)
@@ -274,7 +277,18 @@ def _run_case(case, fixture, fixtures, browser, add_image, *, before_action=None
         current = initial
         for index in range(case.max_steps):
             decision = None
-            if policy is not None:
+            if choose_action is not None:
+                name = choose_action(case, fixture, index, current, data, env.unwrapped.deadline)
+                if name is None:
+                    break
+                if not isinstance(name, str) or name not in indices:
+                    raise ValueError("BrowserGym model must choose a declared action ID")
+                observed, _ = env.unwrapped.observation(env.unwrapped._get_obs())
+                if json_text(observed) != json_text(current):
+                    raise ValueError(
+                        "BrowserGym observation changed while awaiting a model decision"
+                    )
+            elif policy is not None:
                 decision = policy.choose(current)
                 if decision is None:
                     break
@@ -307,7 +321,7 @@ def _run_case(case, fixture, fixtures, browser, add_image, *, before_action=None
         env.close()
 
 
-def _run_browsergym(plan, suite, add_image, *, before_action=None):
+def _run_browsergym(plan, suite, add_image, *, before_action=None, choose_action=None):
     from playwright.sync_api import Error, sync_playwright
     from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
@@ -336,6 +350,7 @@ def _run_browsergym(plan, suite, add_image, *, before_action=None):
                         browser,
                         add_image,
                         before_action=before_action,
+                        choose_action=choose_action,
                     )
                     for case in suite.cases
                 ]
