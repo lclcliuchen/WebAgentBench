@@ -307,6 +307,11 @@ viewport observation, and the exact runtime. The replay command verifies the
 archive without launching Chromium. Use `--rerun` to repeat the sealed tasks
 and compare complete trace identities.
 
+For longer suites, the [durable BrowserGym queue](docs/browsergym-queue.md)
+seals the inputs and retains each verified case as it finishes. Resume an
+interrupted worker from the SQLite store and export an archive that opens with
+the same replay and comparison commands.
+
 To select actions through a recorded provider or a Chat Completions endpoint,
 follow the [native BrowserGym model guide](docs/browsergym-model.md). Model runs
 save the exact typed observations, chosen actions, native rewards and verified

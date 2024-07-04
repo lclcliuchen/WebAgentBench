@@ -1,0 +1,60 @@
+# Resume a sealed BrowserGym suite
+
+Use the local queue to run a scripted or observation-policy suite in batches.
+Each worker runs one headless Chromium process and opens a fresh browser context
+for each case. The store copies the dataset, case order, seeds, action budgets,
+fixture byte hashes, and fixture files at initialization. The first worker also
+records the Chromium version. Later workers require the same package and browser
+versions.
+
+```sh
+python -m pip install -e '.[browsergym]'
+python -m playwright install chromium
+
+agentlab benchmark browsergym-init examples/browsergym/dataset.json \
+  examples/browsergym/plan.json examples/browsergym/suite.json workload.db
+agentlab benchmark browsergym-work workload.db --limit 2
+agentlab benchmark browsergym-status workload.db
+agentlab benchmark browsergym-verify workload.db
+agentlab benchmark browsergym-work workload.db
+agentlab benchmark browsergym-export workload.db trace.json
+agentlab benchmark browsergym-replay trace.json
+```
+
+You can move the original fixture directory after initialization. Chromium
+loads the copied fixtures through the local route interceptor. Each case
+publishes its complete actions, outcomes, and referenced screenshots in one
+transaction. `--limit` counts claimed cases. If a worker exits abruptly, its
+claim becomes available when the lease expires. The lease defaults to 90
+seconds and can be set with `--lease-seconds`. A reclaimed case starts from
+its original seed, and the old claim can no longer publish a result.
+
+Status reports queued, leased, expired, and completed cases. Verification also
+checks stored fixture hashes, the package and browser bindings, and the
+relationship between screenshots, actions, and native rewards. Both commands
+work without installing the optional browser packages.
+
+Export requires every planned case. It preserves suite order and writes the
+same portable archive format as a direct run. Successes, incorrect actions,
+and step-limit cutoffs include their original observations and flags. Use
+`browsergym-replay` to verify the archive offline or `--rerun` to compare it
+with a fresh BrowserGym run. [BrowserGym comparison guide](browsergym-comparison.md)
+
+The equivalent Python entry point is `BrowserGymRunStore`.
+
+```python
+from pathlib import Path
+
+from agentlab import BenchmarkDataset, BrowserGymRunStore, BrowserGymSuite, BrowserPlan
+
+examples = Path("examples/browsergym")
+with BrowserGymRunStore(Path("workload.db"), create=True) as store:
+    store.initialize(
+        BenchmarkDataset.load(examples / "dataset.json"),
+        BrowserPlan.load(examples / "plan.json"),
+        BrowserGymSuite.load(examples / "suite.json"),
+    )
+    store.run()
+    store.verify()
+    store.export().save(Path("trace.json"))
+```

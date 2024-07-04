@@ -54,9 +54,42 @@ without contacting the endpoint. Export the native trace to use the existing
 reference suite. The report displays dataset grades alongside native status so
 the expected recorded result remains visible.
 
+## Compare model runs with usage and costs
+
+Pass two complete model archives to pair native outcomes with model exchanges.
+Both comparison and verification run offline.
+
+```sh
+agentlab benchmark browsergym-model-compare baseline.json candidate.json > comparison.json
+agentlab benchmark browsergym-model-verify-comparison baseline.json candidate.json comparison.json
+```
+
+Both runs must share the dataset, sealed fixture plan, viewport and browser
+runtime. The report includes every case planned by either run. A case pairs
+when its contract, seed, exact native reset and effective call limit agree. The
+effective limit accounts for preceding calls in the same run. The report lists
+unmatched cases, records abstentions as exchanges, and identifies paired cases
+where neither arm made a call. It preserves each model's visual input setting.
+
+Matched cases drive the reward and dataset-grade comparisons, grouped results,
+and token and cost deltas. Tokens refer to provider-reported counts. Usage may
+be absent for an entire run, a particular case or an individual exchange. A
+token delta requires reported counts for every matched exchange in both runs.
+A cost delta requires complete pricing in the same currency. Both arms also
+show their all-case totals and visible coverage. The comparison uses each
+archive's captured rate card unless you provide `--baseline-prices` or
+`--candidate-prices` with an explicit card.
+
+Verification recomputes the case mask, outcomes and totals from the original
+archives, including every request and response binding. The receipt includes
+both model run IDs and the comparison ID. Save those IDs with the archives when
+checking that a comparison still describes the same runs.
+
 For Python integration, `run_browsergym_model` accepts the existing
 `BrowserPolicyProvider` contract. A saved `BrowserGymModelRun` can generate a
 `response_provider()` for exact lookup or write the table with
 `response_provider().to_dict()`. The recorded `browsergym-model` CLI takes this
 table as `--responses FILE`. A recorded lookup needs the same suite, settings
 and native observations as the original execution.
+Use `compare_browsergym_model_runs` and `verify_browsergym_model_comparison` to
+produce and verify the same report from Python.

@@ -79,6 +79,24 @@ def _binding(case):
     return binding
 
 
+def _case_evidence(case, observation):
+    return {
+        **observation,
+        **_binding(case),
+        "end": _end(observation["steps"], policy=case.policy is not None),
+    }
+
+
+def _verify_packages(packages):
+    _fields(packages, {*_VERSIONS, *_OBSERVATION_PACKAGES}, "BrowserGym runtime packages")
+    for name in _OBSERVATION_PACKAGES:
+        release = _label(packages[name], f"BrowserGym {name} version")
+        if not release.isprintable() or len(release) > 128:
+            raise ValueError("BrowserGym observation package version has an invalid label")
+    if any(packages[name] != release for name, release in _VERSIONS.items()):
+        raise ValueError("BrowserGym trace uses an unsupported runtime")
+
+
 def _identity(dataset, plan, suite, runtime, cases):
     report = {
         "format": _FORMAT,
@@ -135,17 +153,8 @@ def _verify_trace(dataset, plan, suite, report, images):
     runtime = report["runtime"]
     _fields(runtime, {"packages", "chromium"}, "BrowserGym runtime")
     chromium = _label(runtime["chromium"], "BrowserGym Chromium version")
-    packages = runtime["packages"]
-    _fields(packages, {*_VERSIONS, *_OBSERVATION_PACKAGES}, "BrowserGym runtime packages")
-    for name in _OBSERVATION_PACKAGES:
-        release = _label(packages[name], f"BrowserGym {name} version")
-        if not release.isprintable() or len(release) > 128:
-            raise ValueError("BrowserGym observation package version has an invalid label")
-    if (
-        any(packages[name] != release for name, release in _VERSIONS.items())
-        or len(chromium) > 128
-        or not chromium.isprintable()
-    ):
+    _verify_packages(runtime["packages"])
+    if len(chromium) > 128 or not chromium.isprintable():
         raise ValueError("BrowserGym trace uses an unsupported runtime")
     tasks = {task.case_id: task for task in plan.tasks}
     documents = {fixture.path for fixture in plan.fixtures if fixture.resource[1] == "document"}
@@ -290,10 +299,7 @@ def _run_bound_suite(dataset, plan, suite, *, before_action=None, choose_action=
     )
     if choose_action is not None:
         suite = _scripted_suite(suite, outcomes)
-    cases = [
-        {**row, **_binding(case), "end": _end(row["steps"], policy=case.policy is not None)}
-        for case, row in zip(suite.cases, outcomes, strict=True)
-    ]
+    cases = [_case_evidence(case, row) for case, row in zip(suite.cases, outcomes, strict=True)]
     report = _identity(dataset, plan, suite, {"packages": versions, "chromium": chromium}, cases)
     return _verify_trace(dataset, plan, suite, report, images)
 

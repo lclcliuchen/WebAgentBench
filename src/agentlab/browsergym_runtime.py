@@ -1,5 +1,6 @@
 """Typed, offline integration with BrowserGym Core and Gymnasium TimeLimit."""
 
+from contextlib import contextmanager
 from functools import lru_cache
 from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version
@@ -321,7 +322,8 @@ def _run_case(
         env.close()
 
 
-def _run_browsergym(plan, suite, add_image, *, before_action=None, choose_action=None):
+@contextmanager
+def _open_browsergym(plan):
     from playwright.sync_api import Error, sync_playwright
     from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
@@ -342,8 +344,9 @@ def _run_browsergym(plan, suite, add_image, *, before_action=None, choose_action
                 ],
             )
             try:
-                outcomes = [
-                    _run_case(
+
+                def execute(case, add_image, *, before_action=None, choose_action=None):
+                    result = _run_case(
                         case,
                         tasks[case.task_id],
                         fixtures,
@@ -352,9 +355,13 @@ def _run_browsergym(plan, suite, add_image, *, before_action=None, choose_action
                         before_action=before_action,
                         choose_action=choose_action,
                     )
-                    for case in suite.cases
-                ]
-                return browser.version, outcomes
+                    if not browser.is_connected():
+                        raise ValueError(
+                            "BrowserGym browser disconnected during the sealed fixture"
+                        )
+                    return result
+
+                yield browser.version, execute
             finally:
                 browser.close()
     except _TaskError as error:
@@ -365,3 +372,12 @@ def _run_browsergym(plan, suite, add_image, *, before_action=None, choose_action
         raise ValueError("Install Chromium for the AgentLab browsergym extra") from None
     except Error:
         raise ValueError("BrowserGym browser could not execute the sealed fixture") from None
+
+
+def _run_browsergym(plan, suite, add_image, *, before_action=None, choose_action=None):
+    with _open_browsergym(plan) as (version, execute):
+        outcomes = [
+            execute(case, add_image, before_action=before_action, choose_action=choose_action)
+            for case in suite.cases
+        ]
+    return version, outcomes

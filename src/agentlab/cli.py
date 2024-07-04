@@ -86,6 +86,11 @@ from .browsergym_model import (
     replay_browsergym_model,
     run_browsergym_model,
 )
+from .browsergym_model_comparison import (
+    _MAX_MODEL_COMPARISON_BYTES,
+    compare_browsergym_model_runs,
+    verify_browsergym_model_comparison,
+)
 from .browsergym_policy_eval import (
     BrowserGymPolicyEvaluation,
     evaluate_browsergym_policy_fit,
@@ -100,6 +105,8 @@ from .browsergym_review_ui import (
     DEFAULT_BROWSERGYM_REVIEW_UI_BYTES,
     write_browsergym_review_ui,
 )
+from .browsergym_store import DEFAULT_BROWSERGYM_LEASE_SECONDS, BrowserGymRunStore
+from .browsergym_suite import _read_json
 from .miniwob import MiniWoBSuite, load_miniwob_trace, replay_miniwob, run_miniwob
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_registry import audit_miniwob_registry
@@ -386,6 +393,7 @@ def _parser():
     )
     browsergym_replay.add_argument("archive", type=Path)
     browsergym_replay.add_argument("--rerun", action="store_true")
+    _add_browsergym_store_commands(benchmark_commands)
     _add_browsergym_model_commands(benchmark_commands)
     browsergym_review_args = benchmark_commands.add_parser(
         "browsergym-review", help="inspect verified BrowserGym observations and label templates"
@@ -810,6 +818,73 @@ def _browser_policy(args):
     return evidence.to_dict()
 
 
+_BROWSERGYM_STORE_COMMANDS = {
+    "browsergym-init": "seal a BrowserGym suite and its fixtures into a durable queue",
+    "browsergym-work": "run available BrowserGym cases through local Chromium",
+    "browsergym-status": "read BrowserGym queue progress and lease state",
+    "browsergym-verify": "verify the sealed workload and recorded BrowserGym evidence",
+    "browsergym-export": "write the complete portable BrowserGym trace",
+}
+
+
+def _add_browsergym_store_commands(commands):
+    for name, help_text in _BROWSERGYM_STORE_COMMANDS.items():
+        command = commands.add_parser(name, help=help_text)
+        if name == "browsergym-init":
+            for field in ("dataset", "plan", "suite"):
+                command.add_argument(field, type=Path)
+            command.add_argument("--fixture-root", type=Path)
+        command.add_argument("store", type=Path)
+        if name == "browsergym-work":
+            command.add_argument("--limit", type=_nonnegative)
+            command.add_argument(
+                "--lease-seconds", type=int, default=DEFAULT_BROWSERGYM_LEASE_SECONDS
+            )
+        if name == "browsergym-export":
+            command.add_argument("output", type=Path)
+
+
+def _browsergym_database_paths(path):
+    database = path.resolve()
+    return (
+        database,
+        *(database.with_name(database.name + suffix) for suffix in ("-journal", "-wal", "-shm")),
+    )
+
+
+def _browsergym_store(args):
+    command = args.benchmark_command
+    if command == "browsergym-init":
+        plan = BrowserPlan.load(args.plan, fixture_root=args.fixture_root)
+        root = args.fixture_root if args.fixture_root is not None else args.plan.parent
+        inputs = (
+            args.dataset,
+            args.plan,
+            args.suite,
+            *(root / fixture.path for fixture in plan.fixtures),
+        )
+        for path in _browsergym_database_paths(args.store):
+            _require_visual_output(path, inputs, label="BrowserGym store")
+        dataset, suite = BenchmarkDataset.load(args.dataset), BrowserGymSuite.load(args.suite)
+        with BrowserGymRunStore(args.store, create=True) as store:
+            created = store.initialize(dataset, plan, suite)
+            return {"created": created, **store.status()}
+
+    with BrowserGymRunStore(args.store, readonly=command != "browsergym-work") as store:
+        if command == "browsergym-work":
+            return store.run(limit=args.limit, lease_seconds=args.lease_seconds)
+        if command == "browsergym-status":
+            return store.status()
+        if command == "browsergym-verify":
+            return store.verify()
+        _require_visual_output(
+            args.output, _browsergym_database_paths(args.store), label="BrowserGym trace"
+        )
+        trace = store.export()
+    trace.save(args.output)
+    return {"trace_id": trace.id, "cases": len(trace.suite.cases)}
+
+
 def _add_browsergym_model_commands(commands):
     recorded = commands.add_parser(
         "browsergym-model", help="run native BrowserGym with recorded model choices"
@@ -846,6 +921,19 @@ def _add_browsergym_model_commands(commands):
     )
     export.add_argument("archive", type=Path)
     export.add_argument("output", type=Path)
+    compare = commands.add_parser(
+        "browsergym-model-compare", help="pair model runs on verified resets and call budgets"
+    )
+    verify = commands.add_parser(
+        "browsergym-model-verify-comparison", help="recompute model quality and usage tradeoffs"
+    )
+    for paired in (compare, verify):
+        paired.add_argument("baseline", type=Path)
+        paired.add_argument("candidate", type=Path)
+    compare.add_argument("--confidence", type=float, default=0.95)
+    compare.add_argument("--baseline-prices", type=Path, metavar="RATE_CARD_JSON")
+    compare.add_argument("--candidate-prices", type=Path, metavar="RATE_CARD_JSON")
+    verify.add_argument("report", type=Path)
 
 
 def _browsergym_model(args):
@@ -892,6 +980,25 @@ def _browsergym_model(args):
     )
     evidence.save(args.output)
     return evidence.summary()
+
+
+def _browsergym_model_comparison(args):
+    baseline = BrowserGymModelRun.load(args.baseline)
+    candidate = BrowserGymModelRun.load(args.candidate)
+    if args.benchmark_command == "browsergym-model-verify-comparison":
+        report = _read_json(args.report, _MAX_MODEL_COMPARISON_BYTES)
+        return verify_browsergym_model_comparison(baseline, candidate, report)
+    return compare_browsergym_model_runs(
+        baseline,
+        candidate,
+        confidence=args.confidence,
+        baseline_prices=(
+            BrowserPolicyPrices.load(args.baseline_prices) if args.baseline_prices else None
+        ),
+        candidate_prices=(
+            BrowserPolicyPrices.load(args.candidate_prices) if args.candidate_prices else None
+        ),
+    )
 
 
 def _capture_visual(args):
@@ -1036,6 +1143,8 @@ def _benchmark(args):
         return trace.to_dict()
     if command == "browsergym-replay":
         return replay_browsergym_trace(BrowserGymTrace.load(args.archive), rerun=args.rerun)
+    if command in _BROWSERGYM_STORE_COMMANDS:
+        return _browsergym_store(args)
     if command in ("browsergym-model", "browsergym-model-http"):
         return _browsergym_model(args)
     if command == "browsergym-model-replay":
@@ -1045,6 +1154,8 @@ def _benchmark(args):
         trace = BrowserGymModelRun.load(args.archive).trace
         trace.save(args.output)
         return {"trace_id": trace.id, "cases": len(trace.suite.cases)}
+    if command in ("browsergym-model-compare", "browsergym-model-verify-comparison"):
+        return _browsergym_model_comparison(args)
     if command == "browsergym-review":
         source = BrowserGymTrace.load(args.source)
         if args.png is not None:

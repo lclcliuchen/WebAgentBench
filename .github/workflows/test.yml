@@ -15,6 +15,8 @@ jobs:
         python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -26,7 +28,17 @@ jobs:
           python -m pip install black==25.1.0 darglint==1.8.1
           black --line-length 100 --target-version py311 --check src tests
           darglint -v 2 -z short src
-      - run: PYTHONPATH=src python -m unittest discover -s tests -v
+      - name: Install and check the wheel
+        run: |
+          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/agentlab-wheel" .
+          python -m pip install --no-deps "$RUNNER_TEMP"/agentlab-wheel/*.whl
+          python -I -m agentlab --help
+      - name: Test the installed wheel
+        run: |
+          suite=$(mktemp -d "$RUNNER_TEMP/agentlab-tests.XXXXXX")
+          cp -R tests examples "$suite"
+          cd "$suite"
+          python -m unittest discover -s tests -v
 
   browser:
     runs-on: ubuntu-latest
@@ -35,9 +47,68 @@ jobs:
       AGENTLAB_TEST_BROWSER: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - run: python -m pip install '.[browser]'
       - run: python -m playwright install --with-deps --only-shell chromium
-      - run: python -m unittest discover -s tests -p 'test_browser*.py' -v
+      - name: Test the installed browser package
+        run: |
+          suite=$(mktemp -d "$RUNNER_TEMP/agentlab-tests.XXXXXX")
+          cp -R tests examples "$suite"
+          cd "$suite"
+          python -m unittest discover -s tests -p 'test_browser*.py' -v
+
+  native-benchmarks:
+    name: Native ${{ matrix.extra }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        extra: [browsergym, miniwob]
+    env:
+      AGENTLAB_EXTRA: ${{ matrix.extra }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v8.0.0
+        with:
+          python-version: "3.12"
+      - name: Check out the pinned MiniWoB assets
+        if: matrix.extra == 'miniwob'
+        uses: actions/checkout@v4
+        with:
+          repository: Farama-Foundation/miniwob-plusplus
+          ref: 7fd85d71a4b60325c6585396ec4f48377d049838
+          path: miniwob-fixtures
+          sparse-checkout: miniwob/html
+          persist-credentials: false
+      - name: Set the benchmark environment directory
+        run: printf 'UV_PROJECT_ENVIRONMENT=%s/agentlab-native-env\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Install the locked benchmark dependencies
+        run: uv sync --locked --no-editable --extra "$AGENTLAB_EXTRA"
+      - name: Install Chromium for the locked Playwright version
+        run: uv run --no-sync python -m playwright install --with-deps chromium
+      - name: Copy test fixtures outside the source tree
+        run: |
+          mkdir "$RUNNER_TEMP/agentlab-tests"
+          cp -R tests examples "$RUNNER_TEMP/agentlab-tests"
+      - name: Run BrowserGym Core fixtures
+        if: matrix.extra == 'browsergym'
+        working-directory: ${{ runner.temp }}/agentlab-tests
+        env:
+          AGENTLAB_TEST_BROWSERGYM: "1"
+        run: |
+          "$UV_PROJECT_ENVIRONMENT/bin/python" -m unittest discover -s tests -p 'test_browsergym*.py' -v
+      - name: Run official MiniWoB fixtures
+        if: matrix.extra == 'miniwob'
+        working-directory: ${{ runner.temp }}/agentlab-tests
+        env:
+          AGENTLAB_MINIWOB_ASSETS: ${{ github.workspace }}/miniwob-fixtures/miniwob/html
+        run: |
+          test -f "$AGENTLAB_MINIWOB_ASSETS/miniwob/click-button.html"
+          "$UV_PROJECT_ENVIRONMENT/bin/python" -m unittest discover -s tests -p 'test_miniwob*.py' -v
