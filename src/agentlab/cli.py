@@ -105,7 +105,11 @@ from .browsergym_review_ui import (
     DEFAULT_BROWSERGYM_REVIEW_UI_BYTES,
     write_browsergym_review_ui,
 )
-from .browsergym_store import DEFAULT_BROWSERGYM_LEASE_SECONDS, BrowserGymRunStore
+from .browsergym_store import (
+    DEFAULT_BROWSERGYM_ATTEMPTS,
+    DEFAULT_BROWSERGYM_LEASE_SECONDS,
+    BrowserGymRunStore,
+)
 from .browsergym_suite import _read_json
 from .miniwob import MiniWoBSuite, load_miniwob_trace, replay_miniwob, run_miniwob
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
@@ -840,6 +844,8 @@ def _add_browsergym_store_commands(commands):
             command.add_argument(
                 "--lease-seconds", type=int, default=DEFAULT_BROWSERGYM_LEASE_SECONDS
             )
+            command.add_argument("--retry-failed", action="store_true")
+            command.add_argument("--max-attempts", type=int, default=DEFAULT_BROWSERGYM_ATTEMPTS)
         if name == "browsergym-export":
             command.add_argument("output", type=Path)
 
@@ -872,7 +878,12 @@ def _browsergym_store(args):
 
     with BrowserGymRunStore(args.store, readonly=command != "browsergym-work") as store:
         if command == "browsergym-work":
-            return store.run(limit=args.limit, lease_seconds=args.lease_seconds)
+            return store.run(
+                limit=args.limit,
+                lease_seconds=args.lease_seconds,
+                retry_failed=args.retry_failed,
+                max_attempts=args.max_attempts,
+            )
         if command == "browsergym-status":
             return store.status()
         if command == "browsergym-verify":

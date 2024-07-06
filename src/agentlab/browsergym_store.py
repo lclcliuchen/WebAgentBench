@@ -16,14 +16,29 @@ from .browsergym import (
     _verify_packages,
     _verify_trace,
 )
-from .browsergym_runtime import _check_dependencies, _open_browsergym
+from .browsergym_runtime import (
+    BROWSERGYM_CASE_FAILURES,
+    _BrowserGymCaseError,
+    _check_dependencies,
+    _open_browsergym,
+)
 from .browsergym_suite import BrowserGymSuite
 from .model import _fields, _label, fingerprint, json_text, load_json
 from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
 
 _APPLICATION_ID = 0x414C4731  # ALG1
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
+_FORMATS = {(_APPLICATION_ID, 1), (_APPLICATION_ID, _SCHEMA_VERSION)}
 DEFAULT_BROWSERGYM_LEASE_SECONDS = 90
+DEFAULT_BROWSERGYM_ATTEMPTS = 3
+_MAX_ATTEMPTS = 32
+_FAILURE_SCHEMA = """CREATE TABLE case_failures (
+    position INTEGER NOT NULL REFERENCES cases(position),
+    attempt INTEGER NOT NULL CHECK (attempt BETWEEN 1 AND 32),
+    kind TEXT NOT NULL,
+    failure_id TEXT NOT NULL,
+    PRIMARY KEY (position, attempt)
+) WITHOUT ROWID"""
 _SCHEMA = (
     """CREATE TABLE workload (
            id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -48,11 +63,13 @@ _SCHEMA = (
            digest TEXT PRIMARY KEY,
            content BLOB NOT NULL CHECK (typeof(content) = 'blob')
        ) WITHOUT ROWID""",
+    _FAILURE_SCHEMA,
     _LEASE_SCHEMA,
 )
 _READY = (
     "FROM cases LEFT JOIN worker_leases USING (position) WHERE evidence IS NULL "
-    "AND (expires_at_ms IS NULL OR expires_at_ms <= ?) "
+    "AND (expires_at_ms IS NULL OR expires_at_ms <= ?) AND cases.position > ? "
+    "AND (SELECT COUNT(*) FROM case_failures WHERE case_failures.position = cases.position) < ? "
 )
 
 
@@ -71,6 +88,12 @@ def _runtime_id(workload_id, chromium):
 
 def _evidence_id(runtime_id, position, evidence):
     return fingerprint({"runtime_id": runtime_id, "position": position, "evidence": evidence})
+
+
+def _failure_id(runtime_id, position, attempt, kind):
+    return fingerprint(
+        {"runtime_id": runtime_id, "position": position, "attempt": attempt, "kind": kind}
+    )
 
 
 @dataclass(frozen=True)
@@ -113,9 +136,10 @@ class BrowserGymRunStore(_LeasedStore):
             raise ValueError("BrowserGym store workload exceeds its byte budget")
         with self._transaction(write=True):
             identity = self._format()
-            if identity == (_APPLICATION_ID, _SCHEMA_VERSION):
+            if identity in _FORMATS:
                 if self._load_snapshot().workload_id != workload_id:
                     raise ValueError("BrowserGym store already contains a different workload")
+                self._upgrade()
                 return False
             if (
                 identity != (0, 0)
@@ -141,6 +165,11 @@ class BrowserGymRunStore(_LeasedStore):
             self.connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
         return True
 
+    def _upgrade(self):
+        if self._format() == (_APPLICATION_ID, 1):
+            self.connection.execute(_FAILURE_SCHEMA)
+            self.connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+
     def _load_plan(self, manifest):
         count, size, largest = self.connection.execute(
             "SELECT COUNT(*), COALESCE(SUM(LENGTH(content)), 0), COALESCE(MAX(LENGTH(content)), 0) FROM fixtures"
@@ -160,7 +189,7 @@ class BrowserGymRunStore(_LeasedStore):
         return plan
 
     def _load_snapshot(self):
-        if self._format() != (_APPLICATION_ID, _SCHEMA_VERSION):
+        if self._format() not in _FORMATS:
             raise ValueError("File is not an AgentLab BrowserGym store")
         row = self.connection.execute(
             "SELECT CASE WHEN LENGTH(CAST(definition AS BLOB)) <= ? THEN definition END AS definition, "
@@ -208,6 +237,31 @@ class BrowserGymRunStore(_LeasedStore):
         ):
             raise ValueError("BrowserGym store has a lease outside the pending cases")
 
+    def _failures(self, snapshot):
+        latest = {}
+        if self._format() == (_APPLICATION_ID, 1):
+            return latest
+        for position, attempt, kind, checksum in self.connection.execute(
+            "SELECT position, attempt, kind, failure_id FROM case_failures ORDER BY position, attempt"
+        ):
+            if (
+                snapshot.runtime_id is None
+                or type(position) is not int
+                or not 0 <= position < len(snapshot.suite.cases)
+                or type(attempt) is not int
+                or not 1 <= attempt <= _MAX_ATTEMPTS
+                or kind not in BROWSERGYM_CASE_FAILURES
+                or attempt != latest.get(position, {}).get("attempt", 0) + 1
+                or checksum != _failure_id(snapshot.runtime_id, position, attempt, kind)
+            ):
+                raise ValueError("BrowserGym store failure evidence disagrees with its workload")
+            latest[position] = {
+                "case_id": snapshot.suite.cases[position].case_id,
+                "attempt": attempt,
+                "kind": kind,
+            }
+        return latest
+
     def _image_count(self):
         count, size, largest = self.connection.execute(
             "SELECT COUNT(*), COALESCE(SUM(LENGTH(content)), 0), COALESCE(MAX(LENGTH(content)), 0) FROM images"
@@ -235,11 +289,12 @@ class BrowserGymRunStore(_LeasedStore):
                 )
         return runtime_id
 
-    def _claim_next(self, suite, lease_seconds):
+    def _claim_next(self, suite, lease_seconds, *, after=-1, attempt_limit=1):
         with self._transaction(write=True):
             now = _now_ms()
             row = self.connection.execute(
-                "SELECT cases.position, case_id " + _READY + "ORDER BY position LIMIT 1", (now,)
+                "SELECT cases.position, case_id " + _READY + "ORDER BY position LIMIT 1",
+                (now, after, attempt_limit),
             ).fetchone()
             if row is None:
                 return None
@@ -248,6 +303,30 @@ class BrowserGymRunStore(_LeasedStore):
                 raise ValueError("BrowserGym store claim differs from the bound case")
             token = self._lease_position(position, now + lease_seconds * 1000)
         return _Claim(position, case_id, token)
+
+    def _record_failure(self, claim, runtime_id, kind):
+        if kind not in BROWSERGYM_CASE_FAILURES:
+            raise ValueError("Invalid BrowserGym execution failure kind")
+        with self._transaction(write=True):
+            if not self._delete_claim(claim.position, claim.token):
+                return False
+            row = self.connection.execute(
+                "SELECT COUNT(*) + 1 FROM case_failures WHERE position = ?", (claim.position,)
+            ).fetchone()
+            attempt = row[0]
+            changed = self.connection.execute(
+                "INSERT INTO case_failures SELECT ?, ?, ?, ? FROM workload WHERE runtime_id = ?",
+                (
+                    claim.position,
+                    attempt,
+                    kind,
+                    _failure_id(runtime_id, claim.position, attempt, kind),
+                    runtime_id,
+                ),
+            ).rowcount
+            if changed != 1:
+                raise ValueError("BrowserGym store runtime changed during the claim")
+        return True
 
     def _commit(self, claim, runtime_id, evidence, images):
         with self._transaction(write=True):
@@ -278,20 +357,37 @@ class BrowserGymRunStore(_LeasedStore):
             self._image_count()
         return True
 
-    def run(self, *, limit=None, lease_seconds=DEFAULT_BROWSERGYM_LEASE_SECONDS):
-        """Run available cases in one local browser and atomically retain their complete evidence."""
+    def run(
+        self,
+        *,
+        limit=None,
+        lease_seconds=DEFAULT_BROWSERGYM_LEASE_SECONDS,
+        retry_failed=False,
+        max_attempts=DEFAULT_BROWSERGYM_ATTEMPTS,
+    ):
+        """Run available cases with one local browser and optionally retry execution failures."""
         if limit is not None and (type(limit) is not int or limit < 0):
             raise ValueError("BrowserGym worker limit must be a nonnegative integer")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 86_400:
             raise ValueError("BrowserGym lease duration must be an integer from 1 to 86400 seconds")
+        if type(retry_failed) is not bool:
+            raise ValueError("BrowserGym retry selection must be boolean")
+        if type(max_attempts) is not int or not 1 <= max_attempts <= _MAX_ATTEMPTS:
+            raise ValueError(
+                f"BrowserGym attempt limit must be an integer from 1 to {_MAX_ATTEMPTS}"
+            )
+        attempt_limit = max_attempts if retry_failed else 1
         counts = {"claimed": 0, "completed": 0, "discarded": 0}
-        with self._transaction():
+        with self._transaction(write=True):
             snapshot = self._load_snapshot()
             self._check_queue(snapshot.suite)
+            self._failures(snapshot)
+            if limit == 0:
+                return counts
+            self._upgrade()
             if (
-                limit == 0
-                or self.connection.execute(
-                    "SELECT 1 " + _READY + "LIMIT 1", (_now_ms(),)
+                self.connection.execute(
+                    "SELECT 1 " + _READY + "LIMIT 1", (_now_ms(), -1, attempt_limit)
                 ).fetchone()
                 is None
             ):
@@ -302,15 +398,28 @@ class BrowserGymRunStore(_LeasedStore):
         with _open_browsergym(snapshot.plan) as (version, execute):
             runtime_id = self._bind_chromium(snapshot.workload_id, version)
             runtime = {"packages": packages, "chromium": version}
+            after = -1
             while limit is None or counts["claimed"] < limit:
-                claim = self._claim_next(snapshot.suite, lease_seconds)
+                claim = self._claim_next(
+                    snapshot.suite, lease_seconds, after=after, attempt_limit=attempt_limit
+                )
                 if claim is None:
                     break
+                after = claim.position
                 counts["claimed"] += 1
                 case = snapshot.suite.cases[claim.position]
                 try:
                     images = _Images()
-                    evidence = _case_evidence(case, execute(case, images.add))
+                    try:
+                        observation = execute(case, images.add)
+                    except _BrowserGymCaseError as error:
+                        recorded = self._record_failure(claim, runtime_id, error.kind)
+                        key = "failed" if recorded else "discarded"
+                        counts[key] = counts.get(key, 0) + 1
+                        if error.kind == "disconnected":
+                            break
+                        continue
+                    evidence = _case_evidence(case, observation)
                     one = replace(snapshot.suite, cases=(case,))
                     report = _identity(snapshot.dataset, snapshot.plan, one, runtime, [evidence])
                     _verify_trace(snapshot.dataset, snapshot.plan, one, report, images)
@@ -326,24 +435,29 @@ class BrowserGymRunStore(_LeasedStore):
         with self._transaction():
             snapshot = self._load_snapshot()
             self._check_queue(snapshot.suite)
+            failures = self._failures(snapshot)
             now = _now_ms()
-            counts = dict(
-                self.connection.execute(
-                    "SELECT COUNT(*) AS total, COUNT(evidence) AS completed, "
-                    "COUNT(CASE WHEN evidence IS NULL AND expires_at_ms IS NULL THEN 1 END) AS queued, "
-                    "COUNT(CASE WHEN evidence IS NULL AND expires_at_ms > ? THEN 1 END) AS leased, "
-                    "COUNT(CASE WHEN evidence IS NULL AND expires_at_ms <= ? THEN 1 END) AS expired "
-                    "FROM cases LEFT JOIN worker_leases USING (position)",
-                    (now, now),
-                ).fetchone()
-            )
+            counts = dict.fromkeys(("completed", "queued", "leased", "expired", "failed"), 0)
+            for position, complete, expiry in self.connection.execute(
+                "SELECT cases.position, evidence IS NOT NULL, expires_at_ms FROM cases "
+                "LEFT JOIN worker_leases USING (position)"
+            ):
+                if complete:
+                    state = "completed"
+                elif expiry is not None:
+                    state = "leased" if expiry > now else "expired"
+                else:
+                    state = "failed" if position in failures else "queued"
+                counts[state] += 1
             image_count = self._image_count()
         return {
             "suite_id": snapshot.suite.id,
             "workload_id": snapshot.workload_id,
             "runtime": snapshot.runtime,
             "images": image_count,
-            "pending": counts["queued"] + counts["leased"] + counts["expired"],
+            "pending": len(snapshot.suite.cases) - counts["completed"],
+            "total": len(snapshot.suite.cases),
+            "last_failures": list(failures.values()),
             **counts,
         }
 
@@ -387,6 +501,7 @@ class BrowserGymRunStore(_LeasedStore):
             if [row[0] for row in self.connection.execute("PRAGMA quick_check")] != ["ok"]:
                 raise ValueError("BrowserGym store SQLite integrity check failed")
             snapshot = self._load_snapshot()
+            failures = self._failures(snapshot)
             trace = self._verified_trace(snapshot)
         return {
             "suite_id": snapshot.suite.id,
@@ -394,12 +509,14 @@ class BrowserGymRunStore(_LeasedStore):
             "cases": len(snapshot.suite.cases),
             "completed": len(trace.suite.cases) if trace is not None else 0,
             "images": len(trace._images) if trace is not None else 0,
+            "failure_records": sum(entry["attempt"] for entry in failures.values()),
         }
 
     def export(self) -> BrowserGymTrace:
         """Reconstruct the canonical portable trace once every case is recorded."""
         with self._transaction():
             snapshot = self._load_snapshot()
+            self._failures(snapshot)
             trace = self._verified_trace(snapshot)
             if trace is None or trace.suite.id != snapshot.suite.id:
                 raise ValueError("BrowserGym store still has pending cases")

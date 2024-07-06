@@ -34,6 +34,15 @@ for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "WebTranspor
     if (name in window) Object.defineProperty(window, name, {value: undefined});
 }
 """
+BROWSERGYM_CASE_FAILURES = ("fixture", "deadline", "browser", "disconnected")
+
+
+class _BrowserGymCaseError(ValueError):
+    """A single case could not produce a complete browser observation."""
+
+    def __init__(self, kind, message):
+        super().__init__(message)
+        self.kind = kind
 
 
 def _check_dependencies():
@@ -346,26 +355,48 @@ def _open_browsergym(plan):
             try:
 
                 def execute(case, add_image, *, before_action=None, choose_action=None):
-                    result = _run_case(
-                        case,
-                        tasks[case.task_id],
-                        fixtures,
-                        browser,
-                        add_image,
-                        before_action=before_action,
-                        choose_action=choose_action,
-                    )
+                    try:
+                        result = _run_case(
+                            case,
+                            tasks[case.task_id],
+                            fixtures,
+                            browser,
+                            add_image,
+                            before_action=before_action,
+                            choose_action=choose_action,
+                        )
+                    except _TaskError as error:
+                        if str(error) == "timeout":
+                            raise _BrowserGymCaseError(
+                                "deadline", "BrowserGym fixture reached its browser deadline"
+                            ) from None
+                        raise _BrowserGymCaseError(
+                            "fixture", f"BrowserGym fixture stopped: {error}"
+                        ) from None
+                    except PlaywrightTimeout:
+                        raise _BrowserGymCaseError(
+                            "deadline", "BrowserGym fixture reached its browser deadline"
+                        ) from None
+                    except Error:
+                        if not browser.is_connected():
+                            raise _BrowserGymCaseError(
+                                "disconnected",
+                                "BrowserGym browser disconnected during the sealed fixture",
+                            ) from None
+                        raise _BrowserGymCaseError(
+                            "browser", "BrowserGym browser could not execute the sealed fixture"
+                        ) from None
                     if not browser.is_connected():
-                        raise ValueError(
-                            "BrowserGym browser disconnected during the sealed fixture"
+                        raise _BrowserGymCaseError(
+                            "disconnected",
+                            "BrowserGym browser disconnected during the sealed fixture",
                         )
                     return result
 
                 yield browser.version, execute
             finally:
-                browser.close()
-    except _TaskError as error:
-        raise ValueError(f"BrowserGym fixture stopped: {error}") from None
+                if browser.is_connected():
+                    browser.close()
     except PlaywrightTimeout:
         raise ValueError("BrowserGym fixture reached its browser deadline") from None
     except FileNotFoundError:

@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
@@ -7,10 +8,11 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from test_browsergym import _FIXTURE, _cutoff_trace
+from test_browsergym import _FIXTURE, _cutoff_trace, _inputs
 
 from agentlab import BrowserGymRunStore, BrowserGymTrace
 from agentlab.browsergym import _case_evidence, _identity, _Images
+from agentlab.browsergym_runtime import _BrowserGymCaseError
 from agentlab.browsergym_store import _evidence_id
 from agentlab.cli import main
 from agentlab.model import json_text
@@ -105,6 +107,7 @@ class BrowserGymStoreTests(unittest.TestCase):
             images = _Images()
             row = _case_evidence(self.suite.cases[0], self.execute(self.suite.cases[0], images.add))
             self.assertFalse(self.store._commit(first, runtime, row, images))
+            self.assertFalse(self.store._record_failure(first, runtime, "deadline"))
             self.assertEqual(resumed.status()["images"], 0)
             self.assertTrue(resumed._commit(current, runtime, row, images))
         self.assertEqual(self.store.verify()["completed"], 1)
@@ -120,6 +123,73 @@ class BrowserGymStoreTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "requires Chromium test-core"):
                 self.store.run(limit=1)
         self.assertEqual(self.store.run(limit=1)["completed"], 1)
+
+    def test_case_failures_leave_other_work_available_and_bounded_retry_can_recover(self):
+        self.initialize()
+        healthy = self.execute
+
+        def fail_one(case, add_image):
+            episode = healthy(case, add_image)
+            if case == self.suite.cases[0]:
+                raise _BrowserGymCaseError("deadline", "Browser observation deadline")
+            return episode
+
+        with patch.object(self, "execute", side_effect=fail_one):
+            self.assertEqual(
+                self.store.run(), {"claimed": 2, "completed": 1, "discarded": 0, "failed": 1}
+            )
+            self.assertEqual(self.store.status()["failed"], 1)
+            self.assertEqual(self.store.verify()["images"], 1)
+            self.assertEqual(self.store.run()["claimed"], 0)
+            self.assertEqual(self.store.run(retry_failed=True, max_attempts=2)["failed"], 1)
+            self.assertEqual(self.store.run(retry_failed=True, max_attempts=2)["claimed"], 0)
+        with BrowserGymRunStore(self.path) as worker:
+            self.assertEqual(worker.run(retry_failed=True, max_attempts=3)["completed"], 1)
+            self.assertEqual(worker.verify()["failure_records"], 2)
+            self.assertEqual(worker.export().suite.id, self.suite.id)
+            self.assertEqual(worker.status()["pending"], 0)
+            self.assertEqual(
+                worker.status()["last_failures"],
+                [{"case_id": self.suite.cases[0].case_id, "attempt": 2, "kind": "deadline"}],
+            )
+
+    def test_worker_disconnect_records_the_case_and_leaves_the_rest_queued(self):
+        self.initialize()
+        with patch.object(
+            self,
+            "execute",
+            side_effect=_BrowserGymCaseError("disconnected", "Chromium exited"),
+        ):
+            self.assertEqual(self.store.run()["failed"], 1)
+        state = self.store.status()
+        self.assertEqual((state["failed"], state["queued"], state["images"]), (1, 1, 0))
+        self.assertEqual(self.store.run()["completed"], 1)
+        self.assertEqual(self.store.run(retry_failed=True)["completed"], 1)
+
+    def test_original_store_is_readable_and_upgrades_without_changing_completed_evidence(self):
+        self.initialize()
+        self.store.run(limit=1)
+        workload = self.store.status()["workload_id"]
+        self.store.connection.execute("DROP TABLE case_failures")
+        self.store.connection.execute("PRAGMA user_version = 1")
+        with BrowserGymRunStore(self.path, readonly=True) as older:
+            self.assertEqual(older.verify()["completed"], 1)
+            self.assertEqual(older.status()["last_failures"], [])
+        self.assertEqual(self.store._format()[1], 1)
+        self.assertEqual(self.store.run()["completed"], 1)
+        self.assertEqual(self.store._format()[1], 2)
+        self.assertEqual(self.store.status()["workload_id"], workload)
+        self.assertEqual(self.store.export().suite.id, self.suite.id)
+
+    def test_rejects_tampered_attempt_state_even_before_starting_browser(self):
+        self.initialize()
+        error = _BrowserGymCaseError("deadline", "Browser observation deadline")
+        with patch.object(self, "execute", side_effect=error):
+            self.store.run(limit=1)
+        self.store.connection.execute("UPDATE case_failures SET kind = 'browser'")
+        with self.assertRaisesRegex(ValueError, "failure evidence"):
+            self.store.run(retry_failed=True)
+        self.assertEqual(len(self.started), 1)
 
     def test_rejects_tampered_screenshots_and_workload_fixtures(self):
         self.initialize()
@@ -171,3 +241,32 @@ class BrowserGymStoreTests(unittest.TestCase):
                 main(["benchmark", "browsergym-export", str(self.path), sidecar])
         self.assertEqual(refused.exception.code, 2)
         self.assertIn("BrowserGym trace output must differ", errors.getvalue())
+
+
+@unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1", "requires BrowserGym")
+class BrowserGymStoreLiveTests(unittest.TestCase):
+    def test_browser_deadline_and_native_step_limit_are_recorded_separately(self):
+        dataset, plan, suite = _inputs()
+        case = suite.cases[0]
+        deadline = case.to_dict()
+        deadline.update(
+            id="unavailable-control",
+            timeout_ms=3_000,
+            actions=[{"id": "add", "action": {"type": "click", "target": "missing-control"}}],
+            script=["add"],
+        )
+        manifest = suite.to_dict()
+        manifest["cases"] = [deadline, suite.cases[2].to_dict()]
+        with tempfile.TemporaryDirectory() as directory:
+            with BrowserGymRunStore(Path(directory) / "browsergym.db", create=True) as store:
+                store.initialize(dataset, plan, type(suite).from_dict(manifest))
+                self.assertEqual(
+                    store.run(), {"claimed": 2, "completed": 1, "discarded": 0, "failed": 1}
+                )
+                self.assertEqual(
+                    store.status()["last_failures"],
+                    [{"case_id": "unavailable-control", "attempt": 1, "kind": "deadline"}],
+                )
+                self.assertEqual(store.verify()["completed"], 1)
+                with self.assertRaisesRegex(ValueError, "pending"):
+                    store.export()

@@ -29,10 +29,22 @@ claim becomes available when the lease expires. The lease defaults to 90
 seconds and can be set with `--lease-seconds`. A reclaimed case starts from
 its original seed, and the old claim can no longer publish a result.
 
-Status reports queued, leased, expired, and completed cases. Verification also
-checks stored fixture hashes, the package and browser bindings, and the
-relationship between screenshots, actions, and native rewards. Both commands
-work without installing the optional browser packages.
+An execution error records its category in the queue and discards the incomplete
+case evidence. If Chromium is still connected, the worker continues with the next
+case. The queue records failure entries separately from native task results.
+
+```sh
+agentlab benchmark browsergym-status workload.db
+agentlab benchmark browsergym-work workload.db --retry-failed --max-attempts 3
+```
+
+Each invocation tries a case at most once. The attempt limit counts recorded
+execution failures across invocations. An expired lease becomes available again
+without recording an execution failure. Status reports queued, leased, expired,
+failed, and completed cases and shows the latest error category for each
+affected case. Verification checks the failure entries, fixture hashes, runtime
+bindings, and the relationship between screenshots, actions, and native rewards.
+Both commands work without installing the optional browser packages.
 
 Export requires every planned case. It preserves suite order and writes the
 same portable archive format as a direct run. Successes, incorrect actions,
