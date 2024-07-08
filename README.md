@@ -351,6 +351,11 @@ The report pairs identical seeded resets and records native environment success,
 dataset grading, and action counts. See the [paired comparison guide](docs/browsergym-comparison.md)
 for a patched routing example and offline verification commands.
 
+Use a [matched BrowserGym study](docs/browsergym-study.md) to run several
+policies on identical task seeds in one recoverable queue. The bundled study
+compares fixed scripts, observation rules, and an omitted-confirmation control.
+Its report verifies the recorded resets and includes results for each pair.
+
 #### Review and correct a BrowserGym decision locally
 
 Generate a standalone review page from a verified archive and open it locally

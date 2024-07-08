@@ -90,6 +90,11 @@ from .browsergym_policy_eval import (
 from .browsergym_policy_fit import BrowserGymPolicyFit, BrowserGymPolicyFitSpec
 from .browsergym_review_ui import write_browsergym_review_ui
 from .browsergym_store import BrowserGymRunStore
+from .browsergym_study import (
+    BrowserGymStudy,
+    compare_browsergym_study,
+    verify_browsergym_study,
+)
 from .comparison import compare_experiments
 from .miniwob import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
@@ -125,6 +130,7 @@ __all__ = [
     "BrowserGymSuite",
     "BrowserGymTrace",
     "BrowserGymRunStore",
+    "BrowserGymStudy",
     "BrowserGymPolicy",
     "BrowserGymModelRun",
     "BrowserGymPolicyEvaluation",
@@ -157,6 +163,7 @@ __all__ = [
     "compare_browser_variants",
     "compare_browser_visual",
     "compare_browsergym_model_runs",
+    "compare_browsergym_study",
     "compare_browsergym_traces",
     "compare_experiments",
     "compare_miniwob_runs",
@@ -187,6 +194,7 @@ __all__ = [
     "verify_browser_variants",
     "verify_browsergym_comparison",
     "verify_browsergym_model_comparison",
+    "verify_browsergym_study",
     "verify_miniwob_comparison",
     "write_browser_report",
     "write_browsergym_review_ui",

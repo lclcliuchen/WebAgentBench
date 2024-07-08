@@ -1,0 +1,216 @@
+"""Compile matched policy cohorts and compare their verified BrowserGym outcomes."""
+
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from .browser_episode import _name
+from .browser_study_analysis import _confidence
+from .browsergym import (
+    BrowserGymTrace,
+    _identity,
+    _Images,
+    _validated_evidence,
+    _verify_trace,
+)
+from .browsergym_comparison import compare_browsergym_traces
+from .browsergym_suite import BrowserGymSuite, _read_json
+from .model import _fields, fingerprint, json_text
+
+_VERSION = 1
+_REPORT_FORMAT = "agentlab.browsergym-study.v1"
+_MAX_VARIANTS = 8
+
+
+def _policy(case):
+    data = case.to_dict()
+    key = "script" if case.policy is None else "policy"
+    return {key: data[key]}
+
+
+def _variant(cohort, overrides):
+    if not isinstance(overrides, dict) or overrides.keys() - {"tasks", "cases"}:
+        raise ValueError("BrowserGym study variants accept task and case overrides")
+    tasks = overrides.get("tasks", {})
+    cases_by_id = overrides.get("cases", {})
+    for changes, identifiers in (
+        (tasks, {case.task_id for case in cohort.cases}),
+        (cases_by_id, {case.case_id for case in cohort.cases}),
+    ):
+        if not isinstance(changes, dict) or changes.keys() - identifiers:
+            raise ValueError(
+                "BrowserGym study overrides must reference declared cohort tasks or cases"
+            )
+        if any(
+            not isinstance(patch, dict) or patch.keys() not in ({"script"}, {"policy"})
+            for patch in changes.values()
+        ):
+            raise ValueError("BrowserGym variant overrides must supply a script or policy")
+    cases = []
+    for case in cohort.cases:
+        binding = case.to_dict()
+        patch = cases_by_id.get(case.case_id, tasks.get(case.task_id))
+        if patch is not None:
+            binding.pop("script" if case.policy is None else "policy")
+            binding.update(patch)
+        cases.append(binding)
+    return BrowserGymSuite.from_dict({**cohort.to_dict(), "cases": cases})
+
+
+def _scheduled_id(study_id, arm, case_id):
+    return "case-" + fingerprint({"study_id": study_id, "arm": arm, "case_id": case_id})[:40]
+
+
+@dataclass(frozen=True)
+class BrowserGymStudy:
+    """A shared task and seed cohort with named local policy variants."""
+
+    name: str
+    baseline: str
+    cohort: BrowserGymSuite
+    variants: tuple[tuple[str, BrowserGymSuite], ...]
+
+    @classmethod
+    def load(cls, path: Path):
+        """Load an embedded cohort and its policy changes from local JSON."""
+        return cls.from_dict(_read_json(path))
+
+    @classmethod
+    def from_dict(cls, data):
+        """Validate the cohort, alternatives, and total observation budget."""
+        _fields(
+            data, {"schema_version", "name", "baseline", "cohort", "variants"}, "BrowserGym study"
+        )
+        if type(data["schema_version"]) is not int or data["schema_version"] != _VERSION:
+            raise ValueError("Unsupported BrowserGym study schema version")
+        name = _name(data["name"], "BrowserGym study name")
+        baseline = _name(data["baseline"], "BrowserGym study baseline")
+        cohort = BrowserGymSuite.from_dict(data["cohort"])
+        if len({(case.task_id, case.seed) for case in cohort.cases}) != len(cohort.cases):
+            raise ValueError("BrowserGym study cohort requires distinct task and seed pairs")
+        alternatives = data["variants"]
+        if not isinstance(alternatives, dict) or not 1 <= len(alternatives) < _MAX_VARIANTS:
+            raise ValueError("BrowserGym study requires one to seven variants beside the baseline")
+        names = sorted(_name(arm, "BrowserGym study variant") for arm in alternatives)
+        if baseline in names:
+            raise ValueError("BrowserGym study variant cannot reuse the baseline name")
+        study = cls(
+            name,
+            baseline,
+            cohort,
+            tuple((arm, _variant(cohort, alternatives[arm])) for arm in names),
+        )
+        study.schedule()
+        return study
+
+    @property
+    def id(self):
+        return fingerprint(self.to_dict())
+
+    def to_dict(self):
+        """Return the baseline suite and each variant's policy overrides."""
+        return {
+            "schema_version": _VERSION,
+            "name": self.name,
+            "baseline": self.baseline,
+            "cohort": self.cohort.to_dict(),
+            "variants": {
+                arm: {
+                    "cases": {
+                        case.case_id: _policy(case)
+                        for before, case in zip(self.cohort.cases, suite.cases, strict=True)
+                        if case != before
+                    }
+                }
+                for arm, suite in self.variants
+            },
+        }
+
+    def schedule(self) -> BrowserGymSuite:
+        """Interleave each matched seed across arms in cyclically rotated order."""
+        arms = ((self.baseline, self.cohort), *self.variants)
+        study_id = self.id
+        scheduled = []
+        for index, cohort_case in enumerate(self.cohort.cases):
+            start = index % len(arms)
+            for arm, suite in arms[start:] + arms[:start]:
+                identifier = _scheduled_id(study_id, arm, cohort_case.case_id)
+                scheduled.append(replace(suite.cases[index], case_id=identifier))
+        return BrowserGymSuite.from_dict(replace(self.cohort, cases=tuple(scheduled)).to_dict())
+
+
+def _arm_trace(study_id, arm, suite, source, records, runtime):
+    images, cases = _Images(), []
+    for case in suite.cases:
+        row = records[_scheduled_id(study_id, arm, case.case_id)]
+        cases.append({**row, "id": case.case_id})
+        for observation in (row["reset"], *(step["observation"] for step in row["steps"])):
+            image_id = observation["image_id"]
+            images.add(image_id, source.png(image_id))
+    report = _identity(source.dataset, source.plan, suite, runtime, cases)
+    return _verify_trace(source.dataset, source.plan, suite, report, images)
+
+
+def compare_browsergym_study(
+    study: BrowserGymStudy, trace: BrowserGymTrace, *, confidence=0.95, details=False
+) -> dict:
+    """Compare each policy variant with its baseline on verified matched resets.
+
+    Args:
+        study: Definition that produced the queue's interleaved suite.
+        trace: Complete portable BrowserGym archive exported from the queue.
+        confidence: Confidence for the exact interval on non-tied seed directions.
+        details: Include individual case results and any reset exclusions.
+
+    Returns:
+        A reproducible report with the native trace ID for each arm.
+
+    Raises:
+        ValueError: The study definition, archive, or comparison options are invalid.
+    """
+    if type(details) is not bool:
+        raise ValueError("BrowserGym study details must be boolean")
+    confidence = _confidence(confidence)
+    study = BrowserGymStudy.from_dict(study.to_dict())
+    verified = _validated_evidence(trace)
+    if verified.suite.id != study.schedule().id:
+        raise ValueError("BrowserGym trace does not match the complete study schedule")
+    archived = verified.to_dict()
+    study_id = study.id
+    records = {row["id"]: row for row in archived["cases"]}
+    traces = {
+        arm: _arm_trace(study_id, arm, suite, verified, records, archived["runtime"])
+        for arm, suite in ((study.baseline, study.cohort), *study.variants)
+    }
+    report = {
+        "format": _REPORT_FORMAT,
+        "study_id": study_id,
+        "schedule_trace_id": verified.id,
+        "baseline": study.baseline,
+        "cases_per_arm": len(study.cohort.cases),
+        "confidence": confidence,
+        "details": details,
+        "trace_ids": {arm: observed.id for arm, observed in traces.items()},
+        "comparisons": {
+            arm: compare_browsergym_traces(
+                traces[study.baseline], traces[arm], confidence=confidence, details=details
+            )
+            for arm, _ in study.variants
+        },
+    }
+    return {**report, "report_id": fingerprint(report)}
+
+
+def verify_browsergym_study(study: BrowserGymStudy, trace: BrowserGymTrace, report: dict) -> dict:
+    """Recompute a study report against the original schedule and native archive."""
+    if (
+        not isinstance(report, dict)
+        or report.get("format") != _REPORT_FORMAT
+        or not {"confidence", "details"} <= report.keys()
+    ):
+        raise ValueError("Expected a BrowserGym study report with its original options")
+    actual = compare_browsergym_study(
+        study, trace, confidence=report["confidence"], details=report["details"]
+    )
+    if json_text(report) != json_text(actual):
+        raise ValueError("BrowserGym study report differs from recomputed evidence")
+    return {key: actual[key] for key in ("study_id", "schedule_trace_id", "report_id")}

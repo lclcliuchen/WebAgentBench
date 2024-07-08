@@ -110,6 +110,11 @@ from .browsergym_store import (
     DEFAULT_BROWSERGYM_LEASE_SECONDS,
     BrowserGymRunStore,
 )
+from .browsergym_study import (
+    BrowserGymStudy,
+    compare_browsergym_study,
+    verify_browsergym_study,
+)
 from .browsergym_suite import _read_json
 from .miniwob import MiniWoBSuite, load_miniwob_trace, replay_miniwob, run_miniwob
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
@@ -824,6 +829,7 @@ def _browser_policy(args):
 
 _BROWSERGYM_STORE_COMMANDS = {
     "browsergym-init": "seal a BrowserGym suite and its fixtures into a durable queue",
+    "browsergym-study-init": "seal a matched BrowserGym policy study into a durable queue",
     "browsergym-work": "run available BrowserGym cases through local Chromium",
     "browsergym-status": "read BrowserGym queue progress and lease state",
     "browsergym-verify": "verify the sealed workload and recorded BrowserGym evidence",
@@ -834,8 +840,8 @@ _BROWSERGYM_STORE_COMMANDS = {
 def _add_browsergym_store_commands(commands):
     for name, help_text in _BROWSERGYM_STORE_COMMANDS.items():
         command = commands.add_parser(name, help=help_text)
-        if name == "browsergym-init":
-            for field in ("dataset", "plan", "suite"):
+        if name in ("browsergym-init", "browsergym-study-init"):
+            for field in ("dataset", "plan", "suite" if name == "browsergym-init" else "study"):
                 command.add_argument(field, type=Path)
             command.add_argument("--fixture-root", type=Path)
         command.add_argument("store", type=Path)
@@ -848,6 +854,14 @@ def _add_browsergym_store_commands(commands):
             command.add_argument("--max-attempts", type=int, default=DEFAULT_BROWSERGYM_ATTEMPTS)
         if name == "browsergym-export":
             command.add_argument("output", type=Path)
+    report = commands.add_parser("browsergym-study-report", help="compare verified study policies")
+    verify = commands.add_parser("browsergym-study-verify", help="recompute a saved study report")
+    for command in (report, verify):
+        command.add_argument("study", type=Path)
+        command.add_argument("archive", type=Path)
+    report.add_argument("--confidence", type=float, default=0.95)
+    report.add_argument("--details", action="store_true")
+    verify.add_argument("report", type=Path)
 
 
 def _browsergym_database_paths(path):
@@ -860,21 +874,27 @@ def _browsergym_database_paths(path):
 
 def _browsergym_store(args):
     command = args.benchmark_command
-    if command == "browsergym-init":
+    if command in ("browsergym-init", "browsergym-study-init"):
         plan = BrowserPlan.load(args.plan, fixture_root=args.fixture_root)
         root = args.fixture_root if args.fixture_root is not None else args.plan.parent
+        source = args.suite if command == "browsergym-init" else args.study
         inputs = (
             args.dataset,
             args.plan,
-            args.suite,
+            source,
             *(root / fixture.path for fixture in plan.fixtures),
         )
         for path in _browsergym_database_paths(args.store):
             _require_visual_output(path, inputs, label="BrowserGym store")
-        dataset, suite = BenchmarkDataset.load(args.dataset), BrowserGymSuite.load(args.suite)
+        dataset = BenchmarkDataset.load(args.dataset)
+        study = None if command == "browsergym-init" else BrowserGymStudy.load(source)
+        suite = BrowserGymSuite.load(source) if study is None else study.schedule()
         with BrowserGymRunStore(args.store, create=True) as store:
             created = store.initialize(dataset, plan, suite)
-            return {"created": created, **store.status()}
+            status = {"created": created, **store.status()}
+        if study is not None:
+            status["study_id"] = study.id
+        return status
 
     with BrowserGymRunStore(args.store, readonly=command != "browsergym-work") as store:
         if command == "browsergym-work":
@@ -1156,6 +1176,14 @@ def _benchmark(args):
         return replay_browsergym_trace(BrowserGymTrace.load(args.archive), rerun=args.rerun)
     if command in _BROWSERGYM_STORE_COMMANDS:
         return _browsergym_store(args)
+    if command in ("browsergym-study-report", "browsergym-study-verify"):
+        study = BrowserGymStudy.load(args.study)
+        trace = BrowserGymTrace.load(args.archive)
+        if command == "browsergym-study-verify":
+            return verify_browsergym_study(study, trace, _read_json(args.report))
+        return compare_browsergym_study(
+            study, trace, confidence=args.confidence, details=args.details
+        )
     if command in ("browsergym-model", "browsergym-model-http"):
         return _browsergym_model(args)
     if command == "browsergym-model-replay":

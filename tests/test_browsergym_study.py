@@ -1,0 +1,112 @@
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+
+from test_browsergym import _FIXTURE, _cutoff_trace
+
+from agentlab import BrowserGymStudy, compare_browsergym_study, verify_browsergym_study
+from agentlab.browsergym import _case_evidence, _identity, _Images, _verify_trace
+from agentlab.cli import main
+
+
+def _archive():
+    source = _cutoff_trace()
+    case = source.suite.cases[0]
+    study = BrowserGymStudy.from_dict(
+        {
+            "schema_version": 1,
+            "name": "workshop",
+            "baseline": "control",
+            "cohort": source.suite.to_dict(),
+            "variants": {"pause": {"cases": {case.case_id: {"script": []}}}},
+        }
+    )
+    suite = study.schedule()
+    previous = source.to_dict()
+    cutoff = previous["cases"][0]
+    reset = cutoff["reset"]
+    images = _Images()
+    image_id = reset["image_id"]
+    images.add(image_id, source.png(image_id))
+    cases = [
+        _case_evidence(member, {"reset": reset, "steps": cutoff["steps"] if member.script else []})
+        for member in suite.cases
+    ]
+    report = _identity(source.dataset, source.plan, suite, previous["runtime"], cases)
+    return study, _verify_trace(source.dataset, source.plan, suite, report, images)
+
+
+class BrowserGymStudyTests(unittest.TestCase):
+    def test_rotates_arms_with_identical_seeds_and_task_contracts(self):
+        study = BrowserGymStudy.load(_FIXTURE / "study.json")
+        cases = study.schedule().cases
+        self.assertEqual(len(cases), 12)
+        self.assertEqual(len({case.case_id for case in cases}), 12)
+        self.assertEqual(BrowserGymStudy.from_dict(study.to_dict()).id, study.id)
+        self.assertIsNone(cases[0].policy)
+        self.assertIsNotNone(cases[1].policy)
+        self.assertIsNotNone(cases[3].policy)
+        self.assertIsNone(cases[4].policy)
+        self.assertEqual(cases[6].script, ("select-west", "send"))
+        for index, original in enumerate(study.cohort.cases):
+            group = cases[index * 3 : index * 3 + 3]
+            for member in group:
+                self.assertEqual(
+                    (member.task_id, member.seed, member.actions, member.max_steps),
+                    (original.task_id, original.seed, original.actions, original.max_steps),
+                )
+
+    def test_rejects_unplanned_cohort_changes_and_repeated_task_seeds(self):
+        study = BrowserGymStudy.load(_FIXTURE / "study.json")
+        body = study.to_dict()
+        body["variants"]["foreign"] = {"cases": {"external": {"script": []}}}
+        with self.assertRaisesRegex(ValueError, "declared cohort"):
+            BrowserGymStudy.from_dict(body)
+        body["variants"]["foreign"] = {"tasks": {"stock": {"seed": 91}}}
+        with self.assertRaisesRegex(ValueError, "supply a script or policy"):
+            BrowserGymStudy.from_dict(body)
+        body["variants"].pop("foreign")
+        body["cohort"]["cases"][1]["seed"] = body["cohort"]["cases"][0]["seed"]
+        with self.assertRaisesRegex(ValueError, "distinct task and seed"):
+            BrowserGymStudy.from_dict(body)
+
+    def test_report_pairs_native_results_and_binds_every_declared_variant(self):
+        study, archive = _archive()
+        report = compare_browsergym_study(study, archive, confidence=0.9, details=True)
+        comparison = report["comparisons"]["pause"]
+        self.assertEqual(comparison["coverage"]["matched_cases"], 1)
+        self.assertEqual(comparison["cases"][0]["baseline"]["end"], "time_limit")
+        self.assertEqual(comparison["cases"][0]["candidate"]["end"], "script_exhausted")
+        self.assertEqual(comparison["matched"]["mean_action_delta"]["delta_exact"], [-2, 1])
+        self.assertEqual(
+            verify_browsergym_study(study, archive, report)["report_id"], report["report_id"]
+        )
+        report["comparisons"]["pause"]["coverage"]["matched_cases"] = 2
+        with self.assertRaisesRegex(ValueError, "recomputed evidence"):
+            verify_browsergym_study(study, archive, report)
+        other = study.to_dict()
+        other["name"] = "different-cohort"
+        with self.assertRaisesRegex(ValueError, "complete study schedule"):
+            compare_browsergym_study(BrowserGymStudy.from_dict(other), archive)
+
+    def test_cli_loads_portable_trace_and_recomputes_saved_report_offline(self):
+        study, archive = _archive()
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "study.json"
+            manifest.write_text(json.dumps(study.to_dict()), encoding="utf-8")
+            trace = Path(directory) / "trace.json"
+            archive.save(trace)
+            with redirect_stdout(StringIO()) as output:
+                main(
+                    ["benchmark", "browsergym-study-report", str(manifest), str(trace), "--details"]
+                )
+            report = Path(directory) / "report.json"
+            report.write_text(output.getvalue(), encoding="utf-8")
+            with redirect_stdout(StringIO()) as verification:
+                main(
+                    ["benchmark", "browsergym-study-verify", str(manifest), str(trace), str(report)]
+                )
+            self.assertEqual(json.loads(verification.getvalue())["study_id"], study.id)
