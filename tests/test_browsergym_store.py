@@ -68,6 +68,11 @@ class BrowserGymStoreTests(unittest.TestCase):
 
         self.assertEqual(self.store.run(limit=1), {"claimed": 1, "completed": 1, "discarded": 0})
         self.assertEqual(self.store.verify()["completed"], 1)
+        partial = self.store.export(allow_partial=True)
+        self.assertEqual(partial.suite.id, self.trace.suite.id)
+        self.assertEqual(partial.to_dict(), self.trace.to_dict())
+        with self.assertRaisesRegex(ValueError, "pending"):
+            self.store.export()
         with BrowserGymRunStore(self.path) as resumed:
             self.assertEqual(resumed.run(), {"claimed": 1, "completed": 1, "discarded": 0})
             archive = resumed.export()

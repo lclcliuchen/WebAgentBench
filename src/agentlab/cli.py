@@ -854,6 +854,7 @@ def _add_browsergym_store_commands(commands):
             command.add_argument("--max-attempts", type=int, default=DEFAULT_BROWSERGYM_ATTEMPTS)
         if name == "browsergym-export":
             command.add_argument("output", type=Path)
+            command.add_argument("--allow-partial", action="store_true")
     report = commands.add_parser("browsergym-study-report", help="compare verified study policies")
     verify = commands.add_parser("browsergym-study-verify", help="recompute a saved study report")
     for command in (report, verify):
@@ -861,6 +862,7 @@ def _add_browsergym_store_commands(commands):
         command.add_argument("archive", type=Path)
     report.add_argument("--confidence", type=float, default=0.95)
     report.add_argument("--details", action="store_true")
+    report.add_argument("--allow-partial", action="store_true")
     verify.add_argument("report", type=Path)
 
 
@@ -911,7 +913,7 @@ def _browsergym_store(args):
         _require_visual_output(
             args.output, _browsergym_database_paths(args.store), label="BrowserGym trace"
         )
-        trace = store.export()
+        trace = store.export(allow_partial=args.allow_partial)
     trace.save(args.output)
     return {"trace_id": trace.id, "cases": len(trace.suite.cases)}
 
@@ -1182,7 +1184,11 @@ def _benchmark(args):
         if command == "browsergym-study-verify":
             return verify_browsergym_study(study, trace, _read_json(args.report))
         return compare_browsergym_study(
-            study, trace, confidence=args.confidence, details=args.details
+            study,
+            trace,
+            confidence=args.confidence,
+            details=args.details,
+            allow_partial=args.allow_partial,
         )
     if command in ("browsergym-model", "browsergym-model-http"):
         return _browsergym_model(args)

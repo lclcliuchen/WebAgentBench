@@ -18,6 +18,7 @@ from .model import _fields, fingerprint, json_text
 
 _VERSION = 1
 _REPORT_FORMAT = "agentlab.browsergym-study.v1"
+_PROGRESS_FORMAT = "agentlab.browsergym-study-progress.v1"
 _MAX_VARIANTS = 8
 
 
@@ -138,28 +139,46 @@ class BrowserGymStudy:
         return BrowserGymSuite.from_dict(replace(self.cohort, cases=tuple(scheduled)).to_dict())
 
 
-def _arm_trace(study_id, arm, suite, source, records, runtime):
-    images, cases = _Images(), []
+def _arm_trace(study_id, arm, suite, source, records, runtime, include=None):
+    images, cases, members = _Images(), [], []
     for case in suite.cases:
-        row = records[_scheduled_id(study_id, arm, case.case_id)]
+        if include is not None and case.case_id not in include:
+            continue
+        row = records.get(_scheduled_id(study_id, arm, case.case_id))
+        if row is None:
+            continue
+        members.append(case)
         cases.append({**row, "id": case.case_id})
         for observation in (row["reset"], *(step["observation"] for step in row["steps"])):
             image_id = observation["image_id"]
             images.add(image_id, source.png(image_id))
-    report = _identity(source.dataset, source.plan, suite, runtime, cases)
-    return _verify_trace(source.dataset, source.plan, suite, report, images)
+    if not members:
+        return None
+    subset = replace(suite, cases=tuple(members))
+    report = _identity(source.dataset, source.plan, subset, runtime, cases)
+    return _verify_trace(source.dataset, source.plan, subset, report, images)
+
+
+def _completed(trace):
+    return {case.case_id for case in trace.suite.cases} if trace is not None else set()
 
 
 def compare_browsergym_study(
-    study: BrowserGymStudy, trace: BrowserGymTrace, *, confidence=0.95, details=False
+    study: BrowserGymStudy,
+    trace: BrowserGymTrace,
+    *,
+    confidence=0.95,
+    details=False,
+    allow_partial=False,
 ) -> dict:
     """Compare each policy variant with its baseline on verified matched resets.
 
     Args:
         study: Definition that produced the queue's interleaved suite.
-        trace: Complete portable BrowserGym archive exported from the queue.
+        trace: Portable BrowserGym archive exported from the queue.
         confidence: Confidence for the exact interval on non-tied seed directions.
         details: Include individual case results and any reset exclusions.
+        allow_partial: Compare jointly recorded cases and report missing evidence.
 
     Returns:
         A reproducible report with the native trace ID for each arm.
@@ -167,36 +186,72 @@ def compare_browsergym_study(
     Raises:
         ValueError: The study definition, archive, or comparison options are invalid.
     """
-    if type(details) is not bool:
-        raise ValueError("BrowserGym study details must be boolean")
+    if type(details) is not bool or type(allow_partial) is not bool:
+        raise ValueError("BrowserGym study details and partial options must be boolean")
     confidence = _confidence(confidence)
     study = BrowserGymStudy.from_dict(study.to_dict())
     verified = _validated_evidence(trace)
-    if verified.suite.id != study.schedule().id:
+    schedule = study.schedule()
+    if not allow_partial and verified.suite.id != schedule.id:
         raise ValueError("BrowserGym trace does not match the complete study schedule")
     archived = verified.to_dict()
     study_id = study.id
     records = {row["id"]: row for row in archived["cases"]}
+    scheduled = tuple(case for case in schedule.cases if case.case_id in records)
+    if verified.suite.plan_id != schedule.plan_id or verified.suite.cases != scheduled:
+        raise ValueError("BrowserGym trace cases differ from the sealed study schedule")
+
+    def arm_trace(arm, suite, include=None):
+        return _arm_trace(study_id, arm, suite, verified, records, archived["runtime"], include)
+
     traces = {
-        arm: _arm_trace(study_id, arm, suite, verified, records, archived["runtime"])
+        arm: arm_trace(arm, suite)
         for arm, suite in ((study.baseline, study.cohort), *study.variants)
     }
+    baseline_trace = traces[study.baseline]
+    completed_baseline = _completed(baseline_trace)
+    planned = {case.case_id for case in study.cohort.cases}
+    comparisons, progress = {}, {}
+    for arm, suite in study.variants:
+        candidate_trace = traces[arm]
+        completed_candidate = _completed(candidate_trace)
+        joint = completed_baseline & completed_candidate
+        if allow_partial:
+            progress[arm] = {
+                "both_recorded": sorted(joint),
+                "baseline_only": sorted(completed_baseline - joint),
+                "candidate_only": sorted(completed_candidate - joint),
+                "neither_recorded": sorted(planned - (completed_baseline | completed_candidate)),
+            }
+        if joint:
+            left = (
+                baseline_trace
+                if joint == completed_baseline
+                else arm_trace(study.baseline, study.cohort, joint)
+            )
+            right = (
+                candidate_trace if joint == completed_candidate else arm_trace(arm, suite, joint)
+            )
+            comparisons[arm] = compare_browsergym_traces(
+                left, right, confidence=confidence, details=details
+            )
+        else:
+            comparisons[arm] = None
     report = {
-        "format": _REPORT_FORMAT,
+        "format": _PROGRESS_FORMAT if allow_partial else _REPORT_FORMAT,
         "study_id": study_id,
         "schedule_trace_id": verified.id,
         "baseline": study.baseline,
         "cases_per_arm": len(study.cohort.cases),
         "confidence": confidence,
         "details": details,
-        "trace_ids": {arm: observed.id for arm, observed in traces.items()},
-        "comparisons": {
-            arm: compare_browsergym_traces(
-                traces[study.baseline], traces[arm], confidence=confidence, details=details
-            )
-            for arm, _ in study.variants
+        "trace_ids": {
+            arm: observed.id if observed is not None else None for arm, observed in traces.items()
         },
+        "comparisons": comparisons,
     }
+    if allow_partial:
+        report["progress"] = progress
     return {**report, "report_id": fingerprint(report)}
 
 
@@ -204,12 +259,16 @@ def verify_browsergym_study(study: BrowserGymStudy, trace: BrowserGymTrace, repo
     """Recompute a study report against the original schedule and native archive."""
     if (
         not isinstance(report, dict)
-        or report.get("format") != _REPORT_FORMAT
+        or report.get("format") not in (_REPORT_FORMAT, _PROGRESS_FORMAT)
         or not {"confidence", "details"} <= report.keys()
     ):
         raise ValueError("Expected a BrowserGym study report with its original options")
     actual = compare_browsergym_study(
-        study, trace, confidence=report["confidence"], details=report["details"]
+        study,
+        trace,
+        confidence=report["confidence"],
+        details=report["details"],
+        allow_partial=report["format"] == _PROGRESS_FORMAT,
     )
     if json_text(report) != json_text(actual):
         raise ValueError("BrowserGym study report differs from recomputed evidence")

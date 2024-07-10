@@ -46,8 +46,9 @@ affected case. Verification checks the failure entries, fixture hashes, runtime
 bindings, and the relationship between screenshots, actions, and native rewards.
 Both commands work without installing the optional browser packages.
 
-Export requires every planned case. It preserves suite order and writes the
-same portable archive format as a direct run. Successes, incorrect actions,
+Export requires every planned case by default. Use `--allow-partial` to export
+the completed cases from a queue with at least one recorded outcome. The
+portable archive preserves suite order. Successes, incorrect actions,
 and step-limit cutoffs include their original observations and flags. Use
 `browsergym-replay` to verify the archive offline or `--rerun` to compare it
 with a fresh BrowserGym run. [BrowserGym comparison guide](browsergym-comparison.md)

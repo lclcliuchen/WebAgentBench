@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from dataclasses import replace
 from io import StringIO
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from agentlab.browsergym import _case_evidence, _identity, _Images, _verify_trac
 from agentlab.cli import main
 
 
-def _archive():
+def _archive(*, recorded=(0, 1)):
     source = _cutoff_trace()
     case = source.suite.cases[0]
     study = BrowserGymStudy.from_dict(
@@ -25,6 +26,7 @@ def _archive():
         }
     )
     suite = study.schedule()
+    suite = replace(suite, cases=tuple(suite.cases[index] for index in recorded))
     previous = source.to_dict()
     cutoff = previous["cases"][0]
     reset = cutoff["reset"]
@@ -110,3 +112,28 @@ class BrowserGymStudyTests(unittest.TestCase):
                     ["benchmark", "browsergym-study-verify", str(manifest), str(trace), str(report)]
                 )
             self.assertEqual(json.loads(verification.getvalue())["study_id"], study.id)
+
+    def test_progress_report_keeps_missing_arms_out_of_native_effects(self):
+        study, partial = _archive(recorded=(1,))
+        with self.assertRaisesRegex(ValueError, "complete study schedule"):
+            compare_browsergym_study(study, partial)
+        report = compare_browsergym_study(study, partial, allow_partial=True)
+        self.assertEqual(report["comparisons"]["pause"], None)
+        self.assertEqual(report["trace_ids"]["control"], None)
+        self.assertEqual(
+            report["progress"]["pause"],
+            {
+                "baseline_only": [],
+                "both_recorded": [],
+                "candidate_only": ["stock-cutoff"],
+                "neither_recorded": [],
+            },
+        )
+        self.assertEqual(
+            verify_browsergym_study(study, partial, report)["report_id"], report["report_id"]
+        )
+
+    def test_progress_checks_schedule_order_even_with_native_verified_cases(self):
+        study, reordered = _archive(recorded=(1, 0))
+        with self.assertRaisesRegex(ValueError, "differ from the sealed study schedule"):
+            compare_browsergym_study(study, reordered, allow_partial=True)

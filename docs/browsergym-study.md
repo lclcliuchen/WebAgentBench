@@ -39,6 +39,23 @@ transitions, action-count changes, and the direction of change across distinct
 seeds. Report generation and verification run offline with the study
 definition and portable archive.
 
+To inspect progress after some cases finish, export the completed evidence and
+compare the pairs with observations from both arms.
+
+```sh
+agentlab benchmark browsergym-export policies.db progress-trace.json --allow-partial
+agentlab benchmark browsergym-study-report examples/browsergym/study.json \
+  progress-trace.json --allow-partial --details > progress-report.json
+agentlab benchmark browsergym-study-verify examples/browsergym/study.json \
+  progress-trace.json progress-report.json
+```
+
+The progress report lists jointly recorded cases, cases present in one arm,
+and cases yet to record an outcome. Each comparison uses only jointly recorded
+cases with matching resets. If an arm has no joint observations, its comparison
+is empty until both arms produce evidence. Run verification with the trace
+that produced the report.
+
 A cohort may include up to eight arms with distinct names. The compiled suite
 has the regular BrowserGym limits of 32 cases and 192 observation frames across
 all arms. Python callers can use `BrowserGymStudy.load(path).schedule()` to

@@ -512,12 +512,18 @@ class BrowserGymRunStore(_LeasedStore):
             "failure_records": sum(entry["attempt"] for entry in failures.values()),
         }
 
-    def export(self) -> BrowserGymTrace:
-        """Reconstruct the canonical portable trace once every case is recorded."""
+    def export(self, *, allow_partial=False) -> BrowserGymTrace:
+        """Reconstruct the portable trace of all completed cases in suite order."""
+        if type(allow_partial) is not bool:
+            raise ValueError("BrowserGym partial export selection must be boolean")
         with self._transaction():
             snapshot = self._load_snapshot()
             self._failures(snapshot)
             trace = self._verified_trace(snapshot)
-            if trace is None or trace.suite.id != snapshot.suite.id:
+            if trace is None:
+                raise ValueError(
+                    "BrowserGym store still has pending cases and no completed evidence"
+                )
+            if not allow_partial and trace.suite.id != snapshot.suite.id:
                 raise ValueError("BrowserGym store still has pending cases")
         return trace
