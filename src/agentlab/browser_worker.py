@@ -29,6 +29,14 @@ class _WorkerStopped(Exception):
     """A coordinator requested that an uncommitted case be left pending."""
 
 
+class _WorkerUnavailable(ValueError):
+    """A local worker missed its deadline or lost its protocol connection."""
+
+    def __init__(self, kind, message):
+        super().__init__(message)
+        self.kind = kind
+
+
 def _validate_worker_timeout(seconds):
     if seconds is None:
         return
@@ -59,12 +67,15 @@ def _parse_response(data, kind, fields):
     return record
 
 
-class _BrowserWorker:
-    def __init__(self, store, configuration_id, seconds, stop):
+class _FramedBrowserWorker:
+    response_bytes = _RESPONSE_BYTES
+
+    def __init__(self, store, configuration_id, seconds, stop=None):
         self.store = store
         self.configuration_id = configuration_id
         self.seconds = seconds
         self.stop = stop
+        self._unavailable = False
 
     def __enter__(self):
         if self.stop is not None and self.stop.is_set():
@@ -77,7 +88,7 @@ class _BrowserWorker:
                     sys.executable,
                     "-P",
                     "-c",
-                    _WORKER_ENTRY,
+                    self.entry,
                     os.fspath(Path(__file__).resolve().parents[1]),
                     os.fspath(self.store),
                     self.configuration_id,
@@ -115,17 +126,22 @@ class _BrowserWorker:
                 raise _WorkerStopped
             remaining = deadline - monotonic()
             if remaining <= 0:
-                raise ValueError(
-                    f"Browser worker exceeded its {self.seconds}s deadline while {stage}"
+                self._unavailable = True
+                raise _WorkerUnavailable(
+                    "deadline",
+                    f"Browser worker exceeded its {self.seconds}s deadline while {stage}",
                 )
             wait = remaining if self.stop is None else min(0.1, remaining)
             if not self._selector.select(wait):
                 continue
             chunk = os.read(self._process.stdout.fileno(), _READ_BYTES)
             if not chunk:
-                raise ValueError(f"Browser worker exited without a response while {stage}")
+                self._unavailable = True
+                raise _WorkerUnavailable(
+                    "exited", f"Browser worker exited without a response while {stage}"
+                )
             data.extend(chunk)
-            if len(data) > _RESPONSE_BYTES:
+            if len(data) > self.response_bytes:
                 raise ValueError("Browser worker response exceeds the byte limit")
             end = data.find(b"\n", len(data) - len(chunk))
             if end >= 0:
@@ -133,20 +149,25 @@ class _BrowserWorker:
                     raise ValueError("Browser worker returned unsolicited response data")
                 return _parse_response(data, kind, fields)
 
-    def execute(self, position, job_id):
+    def _request(self, position, job_id):
         request = _frame({"position": position, "job_id": job_id})
+        if len(request) > _COMMAND_BYTES:
+            raise ValueError("Browser worker request exceeds the frame limit")
         try:
             if self._process.stdin.write(request) != len(request):
                 raise OSError("Incomplete browser worker request")
         except OSError as error:
-            raise ValueError("Browser worker disconnected before accepting its case") from error
+            self._unavailable = True
+            raise _WorkerUnavailable(
+                "exited", "Browser worker disconnected before accepting its case"
+            ) from error
         response = self._receive("outcome", {"position", "job_id", "outcome"}, "running a case")
         if type(response["position"]) is not int or (response["position"], response["job_id"]) != (
             position,
             job_id,
         ):
             raise ValueError("Browser worker returned an outcome for a different case")
-        return BrowserOutcome._from_dict(response["outcome"])
+        return response["outcome"]
 
     def _close(self, *, force):
         process = self._process
@@ -168,7 +189,7 @@ class _BrowserWorker:
 
     def __exit__(self, exc_type, exc, traceback):
         try:
-            self._close(force=exc_type is not None)
+            self._close(force=exc_type is not None or self._unavailable)
         except (OSError, subprocess.TimeoutExpired) as error:
             if exc is None:
                 raise ValueError("Browser worker could not exit cleanly") from error
@@ -177,12 +198,28 @@ class _BrowserWorker:
             self._selector.close()
 
 
-def _reply(record):
+class _BrowserWorker(_FramedBrowserWorker):
+    entry = _WORKER_ENTRY
+
+    def execute(self, position, job_id):
+        return BrowserOutcome._from_dict(self._request(position, job_id))
+
+
+def _reply(record, maximum=_RESPONSE_BYTES):
     data = _frame(record)
-    if len(data) > _RESPONSE_BYTES:
+    if len(data) > maximum:
         raise ValueError("Browser worker result exceeds the byte limit")
     sys.stdout.buffer.write(data)
     sys.stdout.buffer.flush()
+
+
+def _requests():
+    for data in iter(lambda: sys.stdin.buffer.readline(_COMMAND_BYTES + 1), b""):
+        if len(data) > _COMMAND_BYTES or not data.endswith(b"\n"):
+            raise ValueError("Browser worker request exceeds the frame limit")
+        record = load_json(data.decode("ascii"))
+        _fields(record, {"position", "job_id"}, "Browser worker request")
+        yield record["position"], record["job_id"]
 
 
 def _serve(path, configuration_id):
@@ -194,12 +231,7 @@ def _serve(path, configuration_id):
         raise ValueError("Browser store configuration changed before the worker opened it")
     with _open_chromium(snapshot.plan, single_renderer=True) as (version, execute):
         _reply({"kind": "ready", "configuration_id": configuration_id, "version": version})
-        for data in iter(lambda: sys.stdin.buffer.readline(_COMMAND_BYTES + 1), b""):
-            if len(data) > _COMMAND_BYTES or not data.endswith(b"\n"):
-                raise ValueError("Browser worker request exceeds the frame limit")
-            record = load_json(data.decode("ascii"))
-            _fields(record, {"position", "job_id"}, "Browser worker request")
-            position, job_id = record["position"], record["job_id"]
+        for position, job_id in _requests():
             if type(position) is not int or not 0 <= position < len(snapshot.plan.tasks):
                 raise ValueError("Browser worker request refers to an unknown case position")
             task = snapshot.plan.tasks[position]

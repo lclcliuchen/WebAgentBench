@@ -98,6 +98,17 @@ class BrowserWorkerDeadlineTests(unittest.TestCase):
                 self.assertEqual(store.run()["completed"], 3)
             self.assertEqual(store.score(require_complete=True)["metrics"]["passed"], 4)
 
+    def test_rejects_an_oversized_request_without_poisoning_the_worker_connection(self):
+        processes = []
+        with (
+            _replace_worker("normal", processes),
+            _BrowserWorker(self.database, "configuration", 3) as worker,
+        ):
+            with self.assertRaisesRegex(ValueError, "request exceeds the frame limit"):
+                worker.execute(0, "x" * 256)
+            self.assertEqual(worker.execute(0, "expected-job").to_dict()["value"], 38)
+        self.assertEqual(processes[0].returncode, 0)
+
     def test_validates_timeout_for_both_entry_points_even_when_no_work_is_claimed(self):
         with BrowserRunStore(self.database) as store:
             for seconds in (0, -1, True, 1.5, 86401):
