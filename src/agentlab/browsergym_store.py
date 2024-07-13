@@ -1,10 +1,13 @@
 """Resumable queues and immutable archives for sealed BrowserGym Core suites."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from .benchmark import BenchmarkDataset
 from .browser import _MAX_FILE_BYTES, _MAX_FILES, _MAX_TOTAL_BYTES, BrowserPlan
 from .browser_report import _validated_plan
+from .browser_worker import _validate_worker_timeout
 from .browsergym import (
     _MAX_ARCHIVE_BYTES,
     _MAX_IMAGE_BYTES,
@@ -23,6 +26,11 @@ from .browsergym_runtime import (
     _open_browsergym,
 )
 from .browsergym_suite import BrowserGymSuite
+from .browsergym_worker import (
+    BROWSERGYM_STOP_ERRORS,
+    BROWSERGYM_WORKER_FAILURES,
+    _BrowserGymWorker,
+)
 from .model import _fields, _label, fingerprint, json_text, load_json
 from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
 
@@ -32,6 +40,7 @@ _FORMATS = {(_APPLICATION_ID, 1), (_APPLICATION_ID, _SCHEMA_VERSION)}
 DEFAULT_BROWSERGYM_LEASE_SECONDS = 90
 DEFAULT_BROWSERGYM_ATTEMPTS = 3
 _MAX_ATTEMPTS = 32
+_FAILURE_KINDS = BROWSERGYM_WORKER_FAILURES | set(BROWSERGYM_CASE_FAILURES)
 _FAILURE_SCHEMA = """CREATE TABLE case_failures (
     position INTEGER NOT NULL REFERENCES cases(position),
     attempt INTEGER NOT NULL CHECK (attempt BETWEEN 1 AND 32),
@@ -120,6 +129,10 @@ class _Claim:
 
 class BrowserGymRunStore(_LeasedStore):
     """A durable local queue for a bound BrowserGym Core suite."""
+
+    def __init__(self, path: Path, *, readonly=False, create=False):
+        self._path = Path(path).resolve()
+        super().__init__(self._path, readonly=readonly, create=create)
 
     def initialize(
         self, dataset: BenchmarkDataset, plan: BrowserPlan, suite: BrowserGymSuite
@@ -250,7 +263,7 @@ class BrowserGymRunStore(_LeasedStore):
                 or not 0 <= position < len(snapshot.suite.cases)
                 or type(attempt) is not int
                 or not 1 <= attempt <= _MAX_ATTEMPTS
-                or kind not in BROWSERGYM_CASE_FAILURES
+                or kind not in _FAILURE_KINDS
                 or attempt != latest.get(position, {}).get("attempt", 0) + 1
                 or checksum != _failure_id(snapshot.runtime_id, position, attempt, kind)
             ):
@@ -305,7 +318,7 @@ class BrowserGymRunStore(_LeasedStore):
         return _Claim(position, case_id, token)
 
     def _record_failure(self, claim, runtime_id, kind):
-        if kind not in BROWSERGYM_CASE_FAILURES:
+        if kind not in _FAILURE_KINDS:
             raise ValueError("Invalid BrowserGym execution failure kind")
         with self._transaction(write=True):
             if not self._delete_claim(claim.position, claim.token):
@@ -357,6 +370,19 @@ class BrowserGymRunStore(_LeasedStore):
             self._image_count()
         return True
 
+    @contextmanager
+    def _session(self, snapshot, worker_timeout):
+        if worker_timeout is not None:
+            with _BrowserGymWorker(self._path, snapshot.workload_id, worker_timeout) as worker:
+                yield worker.version, worker.execute
+            return
+        with _open_browsergym(snapshot.plan) as (version, execute):
+
+            def execute_case(position, _case_id, add_image):
+                return execute(snapshot.suite.cases[position], add_image)
+
+            yield version, execute_case
+
     def run(
         self,
         *,
@@ -364,6 +390,7 @@ class BrowserGymRunStore(_LeasedStore):
         lease_seconds=DEFAULT_BROWSERGYM_LEASE_SECONDS,
         retry_failed=False,
         max_attempts=DEFAULT_BROWSERGYM_ATTEMPTS,
+        worker_timeout=None,
     ):
         """Run available cases with one local browser and optionally retry execution failures."""
         if limit is not None and (type(limit) is not int or limit < 0):
@@ -376,6 +403,7 @@ class BrowserGymRunStore(_LeasedStore):
             raise ValueError(
                 f"BrowserGym attempt limit must be an integer from 1 to {_MAX_ATTEMPTS}"
             )
+        _validate_worker_timeout(worker_timeout)
         attempt_limit = max_attempts if retry_failed else 1
         counts = {"claimed": 0, "completed": 0, "discarded": 0}
         with self._transaction(write=True):
@@ -395,7 +423,7 @@ class BrowserGymRunStore(_LeasedStore):
         packages = _check_dependencies()
         if packages != snapshot.packages:
             raise ValueError("BrowserGym worker package versions differ from the sealed workload")
-        with _open_browsergym(snapshot.plan) as (version, execute):
+        with self._session(snapshot, worker_timeout) as (version, execute):
             runtime_id = self._bind_chromium(snapshot.workload_id, version)
             runtime = {"packages": packages, "chromium": version}
             after = -1
@@ -411,12 +439,12 @@ class BrowserGymRunStore(_LeasedStore):
                 try:
                     images = _Images()
                     try:
-                        observation = execute(case, images.add)
+                        observation = execute(claim.position, claim.case_id, images.add)
                     except _BrowserGymCaseError as error:
                         recorded = self._record_failure(claim, runtime_id, error.kind)
                         key = "failed" if recorded else "discarded"
                         counts[key] = counts.get(key, 0) + 1
-                        if error.kind == "disconnected":
+                        if error.kind in BROWSERGYM_STOP_ERRORS:
                             break
                         continue
                     evidence = _case_evidence(case, observation)

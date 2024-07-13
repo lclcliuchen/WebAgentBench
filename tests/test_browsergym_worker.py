@@ -1,0 +1,96 @@
+import os
+import signal
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+from test_browsergym import _cutoff_trace, _inputs
+
+from agentlab import BrowserGymRunStore, run_browsergym_suite
+from agentlab.browser_worker import _WorkerUnavailable
+from agentlab.browsergym import _encoded, _Images
+from agentlab.browsergym_runtime import _BrowserGymCaseError
+from agentlab.browsergym_worker import _BrowserGymWorker
+
+
+class BrowserGymWorkerProtocolTests(unittest.TestCase):
+    def test_validates_case_binding_and_the_returned_screenshot_bytes(self):
+        trace = _cutoff_trace()
+        row = trace.to_dict()["cases"][0]
+        image_id = row["reset"]["image_id"]
+        body = trace.png(image_id)
+        worker = _BrowserGymWorker(Path("queue.db"), "sealed-workload", 3)
+        images = _Images()
+        observation = {key: row[key] for key in ("id", "reset", "steps")}
+        outcome = {"observation": observation, "images": _encoded(((image_id, body),))}
+        with patch.object(worker, "_request", return_value=outcome):
+            self.assertEqual(worker.execute(0, row["id"], images.add), observation)
+            self.assertEqual(images.pngs, {image_id: body})
+            with self.assertRaisesRegex(ValueError, "different case"):
+                worker.execute(0, "another", images.add)
+        outcome["images"] = _encoded(((image_id, b"wrong payload"),))
+        with patch.object(worker, "_request", return_value=outcome):
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                worker.execute(0, row["id"], images.add)
+
+    def test_labels_transport_deadline_and_exit_as_case_execution_failures(self):
+        worker = _BrowserGymWorker(Path("queue.db"), "sealed-workload", 3)
+        for reason in ("deadline", "exited"):
+            with (
+                self.subTest(reason=reason),
+                patch.object(
+                    worker, "_request", side_effect=_WorkerUnavailable(reason, "worker unavailable")
+                ),
+            ):
+                with self.assertRaises(_BrowserGymCaseError) as rejected:
+                    worker.execute(0, "case", _Images().add)
+                self.assertEqual(rejected.exception.kind, "worker_" + reason)
+
+
+@unittest.skipUnless(
+    os.name == "posix" and os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1",
+    "requires BrowserGym and POSIX process groups",
+)
+class BrowserGymWorkerLiveTests(unittest.TestCase):
+    def test_stalled_worker_can_be_terminated_and_resumed_to_the_exact_native_trace(self):
+        dataset, plan, suite = _inputs()
+        suite = replace(suite, cases=(*suite.cases[:2], suite.cases[-1]))
+        reference = run_browsergym_suite(dataset, plan, suite)
+        execute = _BrowserGymWorker.execute
+        stopped = []
+
+        def freeze(worker, position, case_id, add_image):
+            if position == 1:
+                stopped.append(worker._process)
+                os.kill(worker._process.pid, signal.SIGSTOP)
+            return execute(worker, position, case_id, add_image)
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "study.db"
+            with BrowserGymRunStore(database, create=True) as store:
+                store.initialize(dataset, plan, suite)
+                with patch.object(_BrowserGymWorker, "execute", freeze):
+                    self.assertEqual(
+                        store.run(worker_timeout=5),
+                        {"claimed": 2, "completed": 1, "discarded": 0, "failed": 1},
+                    )
+                self.assertEqual(stopped[0].poll(), -signal.SIGKILL)
+                status = store.status()
+                self.assertEqual(
+                    (status["completed"], status["leased"], status["queued"]), (1, 0, 1)
+                )
+                self.assertEqual(
+                    status["last_failures"],
+                    [{"case_id": "stock-limit-success", "attempt": 1, "kind": "worker_deadline"}],
+                )
+            with BrowserGymRunStore(database) as resumed:
+                self.assertEqual(resumed.run(worker_timeout=10, retry_failed=True)["completed"], 2)
+                self.assertEqual(resumed.export().id, reference.id)
+                self.assertEqual(resumed.verify()["failure_records"], 1)
+                archive = Path(directory) / "resumed.json"
+                direct = Path(directory) / "direct.json"
+                resumed.export().save(archive)
+                reference.save(direct)
+                self.assertEqual(archive.read_bytes(), direct.read_bytes())
