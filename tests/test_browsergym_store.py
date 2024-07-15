@@ -247,6 +247,24 @@ class BrowserGymStoreTests(unittest.TestCase):
         self.assertEqual(refused.exception.code, 2)
         self.assertIn("BrowserGym trace output must differ", errors.getvalue())
 
+    def test_cli_validates_worker_deadline_even_with_a_zero_case_limit(self):
+        self.initialize()
+        with redirect_stderr(StringIO()) as errors, self.assertRaises(SystemExit) as refused:
+            main(
+                [
+                    "benchmark",
+                    "browsergym-work",
+                    str(self.path),
+                    "--limit",
+                    "0",
+                    "--worker-timeout",
+                    "0",
+                ]
+            )
+        self.assertEqual(refused.exception.code, 2)
+        self.assertIn("worker timeout must be an integer", errors.getvalue())
+        self.assertEqual(self.started, [])
+
 
 @unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1", "requires BrowserGym")
 class BrowserGymStoreLiveTests(unittest.TestCase):

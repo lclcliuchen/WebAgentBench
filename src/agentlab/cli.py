@@ -850,6 +850,9 @@ def _add_browsergym_store_commands(commands):
             command.add_argument(
                 "--lease-seconds", type=int, default=DEFAULT_BROWSERGYM_LEASE_SECONDS
             )
+            command.add_argument(
+                "--worker-timeout", type=int, metavar="SECONDS", help="supervise Chromium on POSIX"
+            )
             command.add_argument("--retry-failed", action="store_true")
             command.add_argument("--max-attempts", type=int, default=DEFAULT_BROWSERGYM_ATTEMPTS)
         if name == "browsergym-export":
@@ -905,6 +908,7 @@ def _browsergym_store(args):
                 lease_seconds=args.lease_seconds,
                 retry_failed=args.retry_failed,
                 max_attempts=args.max_attempts,
+                worker_timeout=args.worker_timeout,
             )
         if command == "browsergym-status":
             return store.status()

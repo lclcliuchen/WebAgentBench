@@ -46,6 +46,19 @@ affected case. Verification checks the failure entries, fixture hashes, runtime
 bindings, and the relationship between screenshots, actions, and native rewards.
 Both commands work without installing the optional browser packages.
 
+On POSIX, set a worker deadline to supervise Chromium in a separate process
+group. The limit applies independently to startup and each case.
+
+```sh
+agentlab benchmark browsergym-work workload.db --worker-timeout 20 --limit 4
+agentlab benchmark browsergym-work workload.db --worker-timeout 20 --retry-failed
+```
+
+When the child exceeds the deadline, the parent terminates the child's process group
+and logs `worker_deadline`. A child that closes its connection early records
+`worker_exited`. A later worker starts with fresh browser state. Verified
+cases keep their existing outcomes and restart uses the original seed.
+
 Export requires every planned case by default. Use `--allow-partial` to export
 the completed cases from a queue with at least one recorded outcome. The
 portable archive preserves suite order. Successes, incorrect actions,
