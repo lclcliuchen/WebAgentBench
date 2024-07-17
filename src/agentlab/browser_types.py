@@ -8,8 +8,22 @@ from .model import _fields
 _MAX_ACTIONS = 32
 _MAX_TEXT = 4096
 _TEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
-_ACTIONS = {"click", "fill", "select", "check", "uncheck"}
-_ACTION_VALUES = {"fill", "select"}
+_ACTIONS = {"click", "fill", "select", "check", "uncheck", "press"}
+_ACTION_VALUES = {"fill", "select", "press"}
+_ELEMENT_KEYS = {
+    "Enter",
+    "Escape",
+    "Tab",
+    "Space",
+    "Backspace",
+    "Delete",
+    "Home",
+    "End",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+}
 _OBSERVATIONS = {"text", "value", "number", "checked"}
 
 
@@ -29,7 +43,7 @@ class _Action:
     def from_dict(cls, data):
         kind = data.get("type") if isinstance(data, dict) else None
         if not isinstance(kind, str) or kind not in _ACTIONS:
-            raise ValueError("Browser action must be click, fill, select, check or uncheck")
+            raise ValueError("Browser action must be click, fill, select, check, uncheck or press")
         expected = {"type", "target"}
         value = None
         if kind in _ACTION_VALUES:
@@ -41,6 +55,8 @@ class _Action:
                 raise ValueError(
                     f"Browser action value must be a string of up to {_MAX_TEXT} characters"
                 )
+        if kind == "press" and value not in _ELEMENT_KEYS:
+            raise ValueError("Browser key action requires a supported single element key")
         return cls(kind, _target(data["target"]), value)
 
     def to_dict(self):

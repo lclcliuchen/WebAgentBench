@@ -382,6 +382,8 @@ def _act(page, action, deadline):
         locator.fill(action.value, timeout=timeout)
     elif action.kind == "select":
         locator.select_option(value=action.value, timeout=timeout)
+    elif action.kind == "press":
+        locator.press(action.value, timeout=timeout)
     else:
         commands = {
             "click": locator.click,
