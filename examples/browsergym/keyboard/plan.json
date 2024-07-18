@@ -1,0 +1,72 @@
+{
+  "schema_version": 2,
+  "dataset_id": "6ce981c5a086fdb4045a15acec89c8761b494ae67c102852c43a292544c1d92c",
+  "fixtures": [
+    {
+      "path": "intake.html",
+      "sha256": "2bb300ba08f775e5b713e86b289bdc5cbcda743d42dc45ae32f5fa5fab4292d8"
+    },
+    {
+      "path": "intake.js",
+      "sha256": "76ce2bf622d10a8110e5c4394e565aa8a89750d50051ba93865e02e9a93b4ff2"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "intake",
+      "page": "intake.html",
+      "max_steps": 3,
+      "observations": [
+        {
+          "name": "requested",
+          "target": "requested",
+          "type": "text"
+        },
+        {
+          "name": "reference",
+          "target": "reference",
+          "type": "value"
+        },
+        {
+          "name": "state",
+          "target": "state",
+          "type": "text"
+        },
+        {
+          "name": "receipt",
+          "target": "receipt",
+          "type": "text"
+        },
+        {
+          "name": "submissions",
+          "target": "submissions",
+          "type": "number"
+        }
+      ],
+      "result": "receipt",
+      "success": [
+        {
+          "observation": "state",
+          "op": "eq",
+          "value": "accepted"
+        }
+      ],
+      "failure": [
+        {
+          "observation": "state",
+          "op": "eq",
+          "value": "rejected"
+        }
+      ],
+      "policy": {
+        "initial_state": "wait",
+        "states": [
+          {
+            "name": "wait",
+            "rules": []
+          }
+        ]
+      }
+    }
+  ]
+}

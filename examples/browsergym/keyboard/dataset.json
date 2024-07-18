@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "name": "keyboard-exception-intake",
+  "cases": [
+    {"id": "intake", "group": "exception-entry", "expected": "exception-recorded"}
+  ]
+}

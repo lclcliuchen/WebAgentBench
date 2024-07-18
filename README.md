@@ -312,6 +312,10 @@ seals the inputs and retains each verified case as it finishes. Resume an
 interrupted worker from the SQLite store and export an archive that opens with
 the same replay and comparison commands.
 
+The [keyboard intake suite](docs/browsergym-keyboard.md) runs Enter and Escape
+against a local form. It verifies accepted and rejected references, cancellation,
+fresh seeded resets, and Gymnasium step-limit flags.
+
 To select actions through a recorded provider or a Chat Completions endpoint,
 follow the [native BrowserGym model guide](docs/browsergym-model.md). Model runs
 save the exact typed observations, chosen actions, native rewards and verified

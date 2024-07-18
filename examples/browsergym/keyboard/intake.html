@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Exception intake</title>
+  <script src="intake.js" defer></script>
+</head>
+<body>
+  <form id="intake">
+    <p>Requested reference <strong data-testid="requested"></strong></p>
+    <label for="reference">Reference</label>
+    <input id="reference" type="text" data-testid="reference" autocomplete="off">
+    <button type="submit">Record exception</button>
+  </form>
+  <p aria-live="polite">
+    <span data-testid="state">editing</span>
+    <span data-testid="receipt">pending</span>
+  </p>
+  <p>Submissions <span data-testid="submissions">0</span></p>
+</body>
+</html>

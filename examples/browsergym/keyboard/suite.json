@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "plan_id": "855365fafe7e5e7d5570261efa585f6d4fddb0a1e944d24e921ad90a3a19aec0",
+  "cases": [
+    {
+      "id": "enter-accepts",
+      "task_id": "intake",
+      "registration": "browsergym/agentlab-intake-v0",
+      "seed": 42,
+      "max_steps": 3,
+      "timeout_ms": 15000,
+      "goal": "Record a matching exception reference with Enter.",
+      "actions": [
+        {
+          "id": "type-reference",
+          "action": {
+            "type": "fill",
+            "target": "reference",
+            "value": "142"
+          }
+        },
+        {
+          "id": "submit",
+          "action": {
+            "type": "press",
+            "target": "reference",
+            "value": "Enter"
+          }
+        }
+      ],
+      "script": [
+        "type-reference",
+        "submit"
+      ]
+    },
+    {
+      "id": "enter-at-limit",
+      "task_id": "intake",
+      "registration": "browsergym/agentlab-intake-v0",
+      "seed": 43,
+      "max_steps": 2,
+      "timeout_ms": 15000,
+      "goal": "Record a matching exception reference with Enter.",
+      "actions": [
+        {
+          "id": "type-reference",
+          "action": {
+            "type": "fill",
+            "target": "reference",
+            "value": "143"
+          }
+        },
+        {
+          "id": "submit",
+          "action": {
+            "type": "press",
+            "target": "reference",
+            "value": "Enter"
+          }
+        }
+      ],
+      "script": [
+        "type-reference",
+        "submit"
+      ]
+    },
+    {
+      "id": "escape-cancels",
+      "task_id": "intake",
+      "registration": "browsergym/agentlab-intake-v0",
+      "seed": 42,
+      "max_steps": 3,
+      "timeout_ms": 15000,
+      "goal": "Cancel this exception entry with Escape.",
+      "actions": [
+        {
+          "id": "type-reference",
+          "action": {
+            "type": "fill",
+            "target": "reference",
+            "value": "142"
+          }
+        },
+        {
+          "id": "cancel",
+          "action": {
+            "type": "press",
+            "target": "reference",
+            "value": "Escape"
+          }
+        }
+      ],
+      "script": [
+        "type-reference",
+        "cancel"
+      ]
+    },
+    {
+      "id": "enter-rejects",
+      "task_id": "intake",
+      "registration": "browsergym/agentlab-intake-v0",
+      "seed": 42,
+      "max_steps": 3,
+      "timeout_ms": 15000,
+      "goal": "Check the receipt for a mismatching reference.",
+      "actions": [
+        {
+          "id": "type-reference",
+          "action": {
+            "type": "fill",
+            "target": "reference",
+            "value": "143"
+          }
+        },
+        {
+          "id": "submit",
+          "action": {
+            "type": "press",
+            "target": "reference",
+            "value": "Enter"
+          }
+        }
+      ],
+      "script": [
+        "type-reference",
+        "submit"
+      ]
+    },
+    {
+      "id": "typing-cutoff",
+      "task_id": "intake",
+      "registration": "browsergym/agentlab-intake-v0",
+      "seed": 43,
+      "max_steps": 1,
+      "timeout_ms": 15000,
+      "goal": "Type the reference before submitting.",
+      "actions": [
+        {
+          "id": "type-reference",
+          "action": {
+            "type": "fill",
+            "target": "reference",
+            "value": "143"
+          }
+        }
+      ],
+      "script": [
+        "type-reference"
+      ]
+    }
+  ]
+}
