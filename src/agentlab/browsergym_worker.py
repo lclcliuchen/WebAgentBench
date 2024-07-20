@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .browser_worker import _FramedBrowserWorker, _reply, _requests, _WorkerUnavailable
 from .browsergym import (
+    _MAX_ARCHIVE_BYTES,
     _MAX_IMAGE_BYTES,
     _MAX_IMAGE_TOTAL,
     _asset_map,
@@ -21,7 +22,7 @@ from .browsergym_runtime import (
 from .browsergym_suite import _MAX_STEPS
 from .model import _fields, fingerprint
 
-_MAX_RESPONSE_BYTES = 8 << 20
+_MAX_RESPONSE_BYTES = _MAX_ARCHIVE_BYTES
 _ENTRY = (
     "import sys\n"
     "sys.path.insert(0, sys.argv.pop(1))\n"

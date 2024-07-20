@@ -14,6 +14,23 @@ from agentlab.browsergym import _encoded, _Images
 from agentlab.browsergym_runtime import _BrowserGymCaseError
 from agentlab.browsergym_worker import _BrowserGymWorker
 
+_LARGE_OBSERVATION_WORKER = """
+import sys
+sys.path.insert(0, sys.argv.pop(1))
+from agentlab.browser_worker import _reply, _requests
+from agentlab.browsergym_worker import _MAX_RESPONSE_BYTES
+
+values = {f"field-{index}": chr(0x1F642) * 4096 for index in range(16)}
+observation = {"page": "intake.html", "values": values}
+steps = [{"action": "next", "observation": observation} for _ in range(16)]
+_reply({"kind":"ready","configuration_id":sys.argv[-1],"version":"test-runtime"})
+for position, job_id in _requests():
+    case = {"id": "case", "reset": observation, "steps": steps}
+    outcome = {"observation": case, "images": {}}
+    _reply({"kind": "outcome", "position": position, "job_id": job_id, "outcome": outcome},
+           _MAX_RESPONSE_BYTES)
+"""
+
 
 class BrowserGymWorkerProtocolTests(unittest.TestCase):
     def test_validates_case_binding_and_the_returned_screenshot_bytes(self):
@@ -47,6 +64,16 @@ class BrowserGymWorkerProtocolTests(unittest.TestCase):
                 with self.assertRaises(_BrowserGymCaseError) as rejected:
                     worker.execute(0, "case", _Images().add)
                 self.assertEqual(rejected.exception.kind, "worker_" + reason)
+
+    @unittest.skipUnless(os.name == "posix", "worker process groups require POSIX")
+    def test_transports_large_unicode_observations_within_the_archive_budget(self):
+        with patch.object(_BrowserGymWorker, "entry", _LARGE_OBSERVATION_WORKER):
+            with _BrowserGymWorker(Path("queue.db"), "sealed-workload", 5) as worker:
+                outcome = worker.execute(0, "case", _Images().add)
+        values = outcome["steps"][-1]["observation"]["values"]
+        self.assertEqual(
+            (len(outcome["steps"]), len(values), len(values["field-0"])), (16, 16, 4096)
+        )
 
 
 @unittest.skipUnless(
