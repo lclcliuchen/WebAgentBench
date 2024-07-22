@@ -30,13 +30,14 @@ from .browsergym_worker import (
     BROWSERGYM_STOP_ERRORS,
     BROWSERGYM_WORKER_FAILURES,
     _BrowserGymWorker,
+    _job_id,
 )
 from .model import _fields, _label, fingerprint, json_text, load_json
 from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
 
 _APPLICATION_ID = 0x414C4731  # ALG1
-_SCHEMA_VERSION = 2
-_FORMATS = {(_APPLICATION_ID, 1), (_APPLICATION_ID, _SCHEMA_VERSION)}
+_SCHEMA_VERSION = 3
+_FORMATS = {(_APPLICATION_ID, version) for version in range(1, _SCHEMA_VERSION + 1)}
 DEFAULT_BROWSERGYM_LEASE_SECONDS = 90
 DEFAULT_BROWSERGYM_ATTEMPTS = 3
 _MAX_ATTEMPTS = 32
@@ -47,6 +48,13 @@ _FAILURE_SCHEMA = """CREATE TABLE case_failures (
     kind TEXT NOT NULL,
     failure_id TEXT NOT NULL,
     PRIMARY KEY (position, attempt)
+) WITHOUT ROWID"""
+_CONTROL_SCHEMA = """CREATE TABLE case_controls (
+    position INTEGER NOT NULL REFERENCES cases(position),
+    sequence INTEGER NOT NULL CHECK (sequence >= 1),
+    transition TEXT NOT NULL CHECK (transition IN ('cancelled', 'requeued')),
+    control_id TEXT NOT NULL,
+    PRIMARY KEY (position, sequence)
 ) WITHOUT ROWID"""
 _SCHEMA = (
     """CREATE TABLE workload (
@@ -73,12 +81,15 @@ _SCHEMA = (
            content BLOB NOT NULL CHECK (typeof(content) = 'blob')
        ) WITHOUT ROWID""",
     _FAILURE_SCHEMA,
+    _CONTROL_SCHEMA,
     _LEASE_SCHEMA,
 )
 _READY = (
     "FROM cases LEFT JOIN worker_leases USING (position) WHERE evidence IS NULL "
     "AND (expires_at_ms IS NULL OR expires_at_ms <= ?) AND cases.position > ? "
     "AND (SELECT COUNT(*) FROM case_failures WHERE case_failures.position = cases.position) < ? "
+    "AND COALESCE((SELECT transition FROM case_controls WHERE case_controls.position = cases.position "
+    "ORDER BY sequence DESC LIMIT 1), 'requeued') = 'requeued' "
 )
 
 
@@ -102,6 +113,12 @@ def _evidence_id(runtime_id, position, evidence):
 def _failure_id(runtime_id, position, attempt, kind):
     return fingerprint(
         {"runtime_id": runtime_id, "position": position, "attempt": attempt, "kind": kind}
+    )
+
+
+def _control_id(job_id, sequence, transition, previous):
+    return fingerprint(
+        {"job_id": job_id, "sequence": sequence, "transition": transition, "previous": previous}
     )
 
 
@@ -179,8 +196,11 @@ class BrowserGymRunStore(_LeasedStore):
         return True
 
     def _upgrade(self):
-        if self._format() == (_APPLICATION_ID, 1):
+        version = self._format()[1]
+        if version == 1:
             self.connection.execute(_FAILURE_SCHEMA)
+        if version < _SCHEMA_VERSION:
+            self.connection.execute(_CONTROL_SCHEMA)
             self.connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
     def _load_plan(self, manifest):
@@ -274,6 +294,85 @@ class BrowserGymRunStore(_LeasedStore):
                 "kind": kind,
             }
         return latest
+
+    def _controls(self, snapshot):
+        controls, occupied = {}, set()
+        if self._format()[1] < _SCHEMA_VERSION:
+            return controls
+        for position, sequence, transition, checksum, busy in self.connection.execute(
+            "SELECT case_controls.position, sequence, transition, control_id, "
+            "(evidence IS NOT NULL OR token IS NOT NULL) "
+            "FROM case_controls LEFT JOIN cases USING (position) "
+            "LEFT JOIN worker_leases USING (position) ORDER BY case_controls.position, sequence"
+        ):
+            if type(position) is not int or not 0 <= position < len(snapshot.suite.cases):
+                raise ValueError("BrowserGym store job control refers to an unplanned case")
+            job_id = _job_id(snapshot.workload_id, position, snapshot.suite.cases[position].case_id)
+            previous = controls.get(position)
+            expected = (
+                "requeued" if previous and previous["transition"] == "cancelled" else "cancelled"
+            )
+            if (
+                type(sequence) is not int
+                or sequence != (previous["sequence"] + 1 if previous else 1)
+                or transition != expected
+                or checksum
+                != _control_id(
+                    job_id, sequence, transition, previous["control_id"] if previous else None
+                )
+            ):
+                raise ValueError("BrowserGym store job control disagrees with its sealed history")
+            controls[position] = {
+                "sequence": sequence,
+                "transition": transition,
+                "control_id": checksum,
+            }
+            if busy:
+                occupied.add(position)
+        if any(controls[position]["transition"] == "cancelled" for position in occupied):
+            raise ValueError("BrowserGym store has a cancelled job with active or completed work")
+        return controls
+
+    def _control(self, job_id, transition):
+        with self._transaction(write=True):
+            snapshot = self._load_snapshot()
+            self._check_queue(snapshot.suite)
+            controls = self._controls(snapshot)
+            candidates = {
+                _job_id(snapshot.workload_id, position, case.case_id): position
+                for position, case in enumerate(snapshot.suite.cases)
+            }
+            if not isinstance(job_id, str) or job_id not in candidates:
+                raise ValueError("BrowserGym job ID is not part of the sealed workload")
+            position = candidates[job_id]
+            completed = self.connection.execute(
+                "SELECT evidence IS NOT NULL FROM cases WHERE position = ?", (position,)
+            ).fetchone()[0]
+            if completed:
+                raise ValueError("BrowserGym job already has committed evidence")
+            previous = controls.get(position)
+            if transition == (previous["transition"] if previous else "requeued"):
+                return False
+            self._upgrade()
+            sequence = previous["sequence"] + 1 if previous else 1
+            checksum = _control_id(
+                job_id, sequence, transition, previous["control_id"] if previous else None
+            )
+            self.connection.execute(
+                "INSERT INTO case_controls VALUES (?, ?, ?, ?)",
+                (position, sequence, transition, checksum),
+            )
+            if transition == "cancelled":
+                self.connection.execute("DELETE FROM worker_leases WHERE position = ?", (position,))
+        return True
+
+    def cancel(self, job_id: str) -> bool:
+        """Cancel an unfinished job and revoke any worker's right to publish its result."""
+        return self._control(job_id, "cancelled")
+
+    def requeue(self, job_id: str) -> bool:
+        """Return a cancelled job to the queue with its original fixture and seed."""
+        return self._control(job_id, "requeued")
 
     def _image_count(self):
         count, size, largest = self.connection.execute(
@@ -410,6 +509,7 @@ class BrowserGymRunStore(_LeasedStore):
             snapshot = self._load_snapshot()
             self._check_queue(snapshot.suite)
             self._failures(snapshot)
+            self._controls(snapshot)
             if limit == 0:
                 return counts
             self._upgrade()
@@ -464,19 +564,12 @@ class BrowserGymRunStore(_LeasedStore):
             snapshot = self._load_snapshot()
             self._check_queue(snapshot.suite)
             failures = self._failures(snapshot)
-            now = _now_ms()
-            counts = dict.fromkeys(("completed", "queued", "leased", "expired", "failed"), 0)
-            for position, complete, expiry in self.connection.execute(
-                "SELECT cases.position, evidence IS NOT NULL, expires_at_ms FROM cases "
-                "LEFT JOIN worker_leases USING (position)"
-            ):
-                if complete:
-                    state = "completed"
-                elif expiry is not None:
-                    state = "leased" if expiry > now else "expired"
-                else:
-                    state = "failed" if position in failures else "queued"
-                counts[state] += 1
+            jobs = self._jobs(snapshot, failures, self._controls(snapshot))
+            counts = dict.fromkeys(
+                ("completed", "queued", "leased", "expired", "failed", "cancelled"), 0
+            )
+            for job in jobs:
+                counts[job["state"]] += 1
             image_count = self._image_count()
         return {
             "suite_id": snapshot.suite.id,
@@ -488,6 +581,43 @@ class BrowserGymRunStore(_LeasedStore):
             "last_failures": list(failures.values()),
             **counts,
         }
+
+    def _jobs(self, snapshot, failures, controls):
+        now = _now_ms()
+        jobs = []
+        for position, complete, expiry in self.connection.execute(
+            "SELECT cases.position, evidence IS NOT NULL, expires_at_ms FROM cases "
+            "LEFT JOIN worker_leases USING (position) ORDER BY cases.position"
+        ):
+            case = snapshot.suite.cases[position]
+            control = controls.get(position)
+            if complete:
+                state = "completed"
+            elif control and control["transition"] == "cancelled":
+                state = "cancelled"
+            elif expiry is not None:
+                state = "leased" if expiry > now else "expired"
+            else:
+                state = "failed" if position in failures else "queued"
+            jobs.append(
+                {
+                    "job_id": _job_id(snapshot.workload_id, position, case.case_id),
+                    "case_id": case.case_id,
+                    "task_id": case.task_id,
+                    "seed": case.seed,
+                    "state": state,
+                    "last_control": control,
+                }
+            )
+        return jobs
+
+    def jobs(self):
+        """List sealed job IDs, seed assignments, and current execution state."""
+        with self._transaction():
+            snapshot = self._load_snapshot()
+            self._check_queue(snapshot.suite)
+            jobs = self._jobs(snapshot, self._failures(snapshot), self._controls(snapshot))
+        return {"workload_id": snapshot.workload_id, "jobs": jobs}
 
     def _verified_trace(self, snapshot):
         self._check_queue(snapshot.suite)
@@ -530,6 +660,7 @@ class BrowserGymRunStore(_LeasedStore):
                 raise ValueError("BrowserGym store SQLite integrity check failed")
             snapshot = self._load_snapshot()
             failures = self._failures(snapshot)
+            controls = self._controls(snapshot)
             trace = self._verified_trace(snapshot)
         return {
             "suite_id": snapshot.suite.id,
@@ -538,6 +669,7 @@ class BrowserGymRunStore(_LeasedStore):
             "completed": len(trace.suite.cases) if trace is not None else 0,
             "images": len(trace._images) if trace is not None else 0,
             "failure_records": sum(entry["attempt"] for entry in failures.values()),
+            "control_events": sum(entry["sequence"] for entry in controls.values()),
         }
 
     def export(self, *, allow_partial=False) -> BrowserGymTrace:
@@ -547,6 +679,7 @@ class BrowserGymRunStore(_LeasedStore):
         with self._transaction():
             snapshot = self._load_snapshot()
             self._failures(snapshot)
+            self._controls(snapshot)
             trace = self._verified_trace(snapshot)
             if trace is None:
                 raise ValueError(

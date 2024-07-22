@@ -176,15 +176,69 @@ class BrowserGymStoreTests(unittest.TestCase):
         self.store.run(limit=1)
         workload = self.store.status()["workload_id"]
         self.store.connection.execute("DROP TABLE case_failures")
+        self.store.connection.execute("DROP TABLE case_controls")
         self.store.connection.execute("PRAGMA user_version = 1")
         with BrowserGymRunStore(self.path, readonly=True) as older:
             self.assertEqual(older.verify()["completed"], 1)
             self.assertEqual(older.status()["last_failures"], [])
         self.assertEqual(self.store._format()[1], 1)
         self.assertEqual(self.store.run()["completed"], 1)
-        self.assertEqual(self.store._format()[1], 2)
+        self.assertEqual(self.store._format()[1], 3)
         self.assertEqual(self.store.status()["workload_id"], workload)
         self.assertEqual(self.store.export().suite.id, self.suite.id)
+
+    def test_cancel_revokes_leases_until_requeued_and_fences_late_writes(self):
+        self.initialize()
+        first, second = self.store.jobs()["jobs"]
+        self.assertEqual(first["state"], "queued")
+        runtime = self.store._bind_chromium(
+            self.store.status()["workload_id"], self.report["runtime"]["chromium"]
+        )
+        claim = self.store._claim_next(self.suite, 90)
+        with BrowserGymRunStore(self.path) as operator:
+            self.assertTrue(operator.cancel(first["job_id"]))
+            self.assertFalse(operator.cancel(first["job_id"]))
+            self.assertEqual(operator.status()["cancelled"], 1)
+            self.assertEqual(operator.status()["leased"], 0)
+        images = _Images()
+        case = self.suite.cases[0]
+        evidence = _case_evidence(case, self.execute(case, images.add))
+        self.assertFalse(self.store._commit(claim, runtime, evidence, images))
+        self.assertFalse(self.store._record_failure(claim, runtime, "deadline"))
+        self.assertEqual(self.store.run()["completed"], 1)
+        self.assertEqual(self.store.status()["pending"], 1)
+        self.assertEqual(
+            self.store.export(allow_partial=True).suite.cases[0].case_id, second["case_id"]
+        )
+        with self.assertRaisesRegex(ValueError, "committed evidence"):
+            self.store.cancel(second["job_id"])
+        with self.assertRaisesRegex(ValueError, "sealed workload"):
+            self.store.requeue("different-workload")
+        self.assertTrue(self.store.requeue(first["job_id"]))
+        self.assertFalse(self.store.requeue(first["job_id"]))
+        self.assertEqual(self.store.run()["completed"], 1)
+        self.assertEqual(self.store.export().suite.id, self.suite.id)
+        self.assertEqual(self.store.verify()["control_events"], 2)
+        self.assertEqual(self.store.jobs()["jobs"][0]["job_id"], first["job_id"])
+
+    def test_version_two_failures_survive_job_control_upgrade_and_integrity_checks(self):
+        self.initialize()
+        with patch.object(
+            self, "execute", side_effect=_BrowserGymCaseError("deadline", "Browser deadline")
+        ):
+            self.store.run(limit=1)
+        self.store.connection.execute("DROP TABLE case_controls")
+        self.store.connection.execute("PRAGMA user_version = 2")
+        job = self.store.jobs()["jobs"][0]
+        self.assertEqual(job["state"], "failed")
+        self.assertEqual(self.store._format()[1], 2)
+        self.assertTrue(self.store.cancel(job["job_id"]))
+        self.assertEqual(self.store.verify()["failure_records"], 1)
+        self.assertEqual(self.store.verify()["control_events"], 1)
+        self.assertEqual(self.store._format()[1], 3)
+        self.store.connection.execute("UPDATE case_controls SET control_id = 'changed'")
+        with self.assertRaisesRegex(ValueError, "sealed history"):
+            self.store.verify()
 
     def test_rejects_tampered_attempt_state_even_before_starting_browser(self):
         self.initialize()
