@@ -2,8 +2,10 @@ import os
 import signal
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 from test_browsergym import _cutoff_trace, _inputs
@@ -81,6 +83,49 @@ class BrowserGymWorkerProtocolTests(unittest.TestCase):
     "requires BrowserGym and POSIX process groups",
 )
 class BrowserGymWorkerLiveTests(unittest.TestCase):
+    def test_cancelling_a_live_lease_terminates_its_child_and_requeue_recovers_trace(self):
+        dataset, plan, suite = _inputs()
+        suite = replace(suite, cases=suite.cases[:2])
+        reference = run_browsergym_suite(dataset, plan, suite)
+        execute = _BrowserGymWorker.execute
+        ready = Event()
+        children = []
+
+        def freeze(worker, position, case_id, add_image):
+            if position == 1:
+                children.append(worker._process)
+                os.kill(worker._process.pid, signal.SIGSTOP)
+                ready.set()
+            return execute(worker, position, case_id, add_image)
+
+        def work(database):
+            with BrowserGymRunStore(database) as worker:
+                return worker.run(worker_timeout=20)
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "study.db"
+            with BrowserGymRunStore(database, create=True) as operator:
+                operator.initialize(dataset, plan, suite)
+                job_id = operator.jobs()["jobs"][1]["job_id"]
+                with (
+                    ThreadPoolExecutor(max_workers=1) as workers,
+                    patch.object(_BrowserGymWorker, "execute", freeze),
+                ):
+                    pending = workers.submit(work, database)
+                    self.assertTrue(ready.wait(15))
+                    self.assertEqual(operator.jobs()["jobs"][1]["state"], "leased")
+                    self.assertTrue(operator.cancel(job_id))
+                    self.assertEqual(
+                        pending.result(timeout=5), {"claimed": 2, "completed": 1, "discarded": 1}
+                    )
+                self.assertEqual(children[0].poll(), -signal.SIGKILL)
+                self.assertEqual(operator.status()["cancelled"], 1)
+                self.assertEqual(operator.verify()["failure_records"], 0)
+                self.assertTrue(operator.requeue(job_id))
+                self.assertEqual(operator.run(worker_timeout=15)["completed"], 1)
+                self.assertEqual(operator.verify()["control_events"], 2)
+                self.assertEqual(operator.export().id, reference.id)
+
     def test_stalled_worker_can_be_terminated_and_resumed_to_the_exact_native_trace(self):
         dataset, plan, suite = _inputs()
         suite = replace(suite, cases=(*suite.cases[:2], suite.cases[-1]))

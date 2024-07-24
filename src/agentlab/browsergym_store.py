@@ -3,11 +3,12 @@
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
+from sqlite3 import Connection
 
 from .benchmark import BenchmarkDataset
 from .browser import _MAX_FILE_BYTES, _MAX_FILES, _MAX_TOTAL_BYTES, BrowserPlan
 from .browser_report import _validated_plan
-from .browser_worker import _validate_worker_timeout
+from .browser_worker import _validate_worker_timeout, _WorkerStopped
 from .browsergym import (
     _MAX_ARCHIVE_BYTES,
     _MAX_IMAGE_BYTES,
@@ -142,6 +143,21 @@ class _Claim:
     position: int
     case_id: str
     token: str
+
+
+@dataclass
+class _LeaseWatch:
+    connection: Connection
+    claim: _Claim | None = None
+
+    def is_set(self):
+        if self.claim is None:
+            return False
+        row = self.connection.execute(
+            "SELECT 1 FROM worker_leases WHERE position = ? AND token = ?",
+            (self.claim.position, self.claim.token),
+        ).fetchone()
+        return row is None
 
 
 class BrowserGymRunStore(_LeasedStore):
@@ -472,15 +488,43 @@ class BrowserGymRunStore(_LeasedStore):
     @contextmanager
     def _session(self, snapshot, worker_timeout):
         if worker_timeout is not None:
-            with _BrowserGymWorker(self._path, snapshot.workload_id, worker_timeout) as worker:
-                yield worker.version, worker.execute
+            watch = _LeaseWatch(self.connection)
+            with _BrowserGymWorker(
+                self._path, snapshot.workload_id, worker_timeout, watch
+            ) as worker:
+
+                def execute_case(claim, add_image):
+                    watch.claim = claim
+                    try:
+                        if watch.is_set():
+                            raise _WorkerStopped
+                        return worker.execute(claim.position, claim.case_id, add_image)
+                    finally:
+                        watch.claim = None
+
+                yield worker.version, execute_case
             return
         with _open_browsergym(snapshot.plan) as (version, execute):
 
-            def execute_case(position, _case_id, add_image):
-                return execute(snapshot.suite.cases[position], add_image)
+            def execute_case(claim, add_image):
+                return execute(snapshot.suite.cases[claim.position], add_image)
 
             yield version, execute_case
+
+    def _execute_claim(self, snapshot, claim, execute):
+        case = snapshot.suite.cases[claim.position]
+        images = _Images()
+        try:
+            observation = execute(claim, images.add)
+        except _BrowserGymCaseError as error:
+            recorded = self._record_failure(claim, snapshot.runtime_id, error.kind)
+            return ("failed" if recorded else "discarded"), error.kind in BROWSERGYM_STOP_ERRORS
+        evidence = _case_evidence(case, observation)
+        one = replace(snapshot.suite, cases=(case,))
+        report = _identity(snapshot.dataset, snapshot.plan, one, snapshot.runtime, [evidence])
+        _verify_trace(snapshot.dataset, snapshot.plan, one, report, images)
+        completed = self._commit(claim, snapshot.runtime_id, evidence, images)
+        return ("completed" if completed else "discarded"), False
 
     def run(
         self,
@@ -523,39 +567,29 @@ class BrowserGymRunStore(_LeasedStore):
         packages = _check_dependencies()
         if packages != snapshot.packages:
             raise ValueError("BrowserGym worker package versions differ from the sealed workload")
-        with self._session(snapshot, worker_timeout) as (version, execute):
-            runtime_id = self._bind_chromium(snapshot.workload_id, version)
-            runtime = {"packages": packages, "chromium": version}
-            after = -1
-            while limit is None or counts["claimed"] < limit:
-                claim = self._claim_next(
-                    snapshot.suite, lease_seconds, after=after, attempt_limit=attempt_limit
-                )
-                if claim is None:
-                    break
-                after = claim.position
-                counts["claimed"] += 1
-                case = snapshot.suite.cases[claim.position]
-                try:
-                    images = _Images()
+        try:
+            with self._session(snapshot, worker_timeout) as (version, execute):
+                runtime_id = self._bind_chromium(snapshot.workload_id, version)
+                snapshot = replace(snapshot, chromium=version, runtime_id=runtime_id)
+                after = -1
+                while limit is None or counts["claimed"] < limit:
+                    claim = self._claim_next(
+                        snapshot.suite, lease_seconds, after=after, attempt_limit=attempt_limit
+                    )
+                    if claim is None:
+                        break
+                    after = claim.position
+                    counts["claimed"] += 1
                     try:
-                        observation = execute(claim.position, claim.case_id, images.add)
-                    except _BrowserGymCaseError as error:
-                        recorded = self._record_failure(claim, runtime_id, error.kind)
-                        key = "failed" if recorded else "discarded"
-                        counts[key] = counts.get(key, 0) + 1
-                        if error.kind in BROWSERGYM_STOP_ERRORS:
-                            break
-                        continue
-                    evidence = _case_evidence(case, observation)
-                    one = replace(snapshot.suite, cases=(case,))
-                    report = _identity(snapshot.dataset, snapshot.plan, one, runtime, [evidence])
-                    _verify_trace(snapshot.dataset, snapshot.plan, one, report, images)
-                    committed = self._commit(claim, runtime_id, evidence, images)
-                except BaseException:
-                    self._release_claim(claim.position, claim.token)
-                    raise
-                counts["completed" if committed else "discarded"] += 1
+                        state, stopped = self._execute_claim(snapshot, claim, execute)
+                    except BaseException:
+                        self._release_claim(claim.position, claim.token)
+                        raise
+                    counts[state] = counts.get(state, 0) + 1
+                    if stopped:
+                        break
+        except _WorkerStopped:
+            counts["discarded"] = counts["claimed"] - counts["completed"] - counts.get("failed", 0)
         return counts
 
     def status(self):
