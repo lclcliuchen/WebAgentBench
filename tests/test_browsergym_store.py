@@ -6,6 +6,8 @@ from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
+from threading import Barrier, Event
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from test_browsergym import _FIXTURE, _cutoff_trace, _inputs
@@ -239,6 +241,61 @@ class BrowserGymStoreTests(unittest.TestCase):
         self.store.connection.execute("UPDATE case_controls SET control_id = 'changed'")
         with self.assertRaisesRegex(ValueError, "sealed history"):
             self.store.verify()
+
+    @unittest.skipUnless(os.name == "posix", "worker process groups require POSIX")
+    def test_parallel_workers_obey_one_total_limit_and_use_distinct_claims(self):
+        original = self.suite.cases[0]
+        third = replace(original, case_id="third-cutoff", seed=original.seed + 2)
+        self.suite = replace(self.suite, cases=(*self.suite.cases, third))
+        self.initialize()
+        pair = Barrier(2)
+
+        def execute(position, case_id, add_image):
+            pair.wait(timeout=5)
+            return self.execute(self.suite.cases[position], add_image)
+
+        @contextmanager
+        def worker(path, workload, seconds, stop):
+            self.assertEqual(seconds, 60)
+            yield SimpleNamespace(version="test-core", execute=execute)
+
+        with patch("agentlab.browsergym_store._BrowserGymWorker", worker):
+            receipt = self.store.run(workers=2, limit=2)
+        self.assertEqual(receipt, {"claimed": 2, "completed": 2, "discarded": 0})
+        self.assertCountEqual(self.executed, [case.case_id for case in self.suite.cases[:2]])
+        self.assertEqual(self.store.status()["queued"], 1)
+        self.assertEqual(self.store.run()["completed"], 1)
+        self.assertEqual(self.store.export().suite.id, self.suite.id)
+
+    @unittest.skipUnless(os.name == "posix", "worker process groups require POSIX")
+    def test_parallel_workers_attempt_a_failed_job_once_per_invocation(self):
+        self.initialize()
+        failure_committed = Event()
+        record = BrowserGymRunStore._record_failure
+
+        def record_failure(store, claim, runtime, kind):
+            saved = record(store, claim, runtime, kind)
+            failure_committed.set()
+            return saved
+
+        def execute(position, case_id, add_image):
+            if position == 1:
+                raise _BrowserGymCaseError("deadline", "Browser deadline")
+            self.assertTrue(failure_committed.wait(5))
+            return self.execute(self.suite.cases[position], add_image)
+
+        @contextmanager
+        def worker(path, workload, seconds, stop):
+            yield SimpleNamespace(version="test-core", execute=execute)
+
+        with (
+            patch("agentlab.browsergym_store._BrowserGymWorker", worker),
+            patch.object(BrowserGymRunStore, "_record_failure", record_failure),
+        ):
+            receipt = self.store.run(workers=2, retry_failed=True)
+        self.assertEqual(receipt, {"claimed": 2, "completed": 1, "discarded": 0, "failed": 1})
+        self.assertEqual(self.store.verify()["failure_records"], 1)
+        self.assertEqual(self.store.run(retry_failed=True)["completed"], 1)
 
     def test_rejects_tampered_attempt_state_even_before_starting_browser(self):
         self.initialize()

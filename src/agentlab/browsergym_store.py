@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from sqlite3 import Connection
+from threading import Event
 
 from .benchmark import BenchmarkDataset
 from .browser import _MAX_FILE_BYTES, _MAX_FILES, _MAX_TOTAL_BYTES, BrowserPlan
@@ -19,6 +20,11 @@ from .browsergym import (
     _Images,
     _verify_packages,
     _verify_trace,
+)
+from .browsergym_coordinator import (
+    DEFAULT_BROWSERGYM_PARALLEL_DEADLINE_SECONDS,
+    MAX_BROWSERGYM_WORKERS,
+    _LocalWorkers,
 )
 from .browsergym_runtime import (
     BROWSERGYM_CASE_FAILURES,
@@ -149,8 +155,11 @@ class _Claim:
 class _LeaseWatch:
     connection: Connection
     claim: _Claim | None = None
+    stop: Event | None = None
 
     def is_set(self):
+        if self.stop is not None and self.stop.is_set():
+            return True
         if self.claim is None:
             return False
         row = self.connection.execute(
@@ -417,12 +426,18 @@ class BrowserGymRunStore(_LeasedStore):
                 )
         return runtime_id
 
-    def _claim_next(self, suite, lease_seconds, *, after=-1, attempt_limit=1):
+    def _claim_next(self, suite, lease_seconds, *, after=-1, attempt_limit=1, skipped=()):
+        exclusions = (
+            f"AND cases.position NOT IN ({', '.join('?' for _ in skipped)}) " if skipped else ""
+        )
         with self._transaction(write=True):
             now = _now_ms()
             row = self.connection.execute(
-                "SELECT cases.position, case_id " + _READY + "ORDER BY position LIMIT 1",
-                (now, after, attempt_limit),
+                "SELECT cases.position, case_id "
+                + _READY
+                + exclusions
+                + "ORDER BY position LIMIT 1",
+                (now, after, attempt_limit, *skipped),
             ).fetchone()
             if row is None:
                 return None
@@ -486,9 +501,9 @@ class BrowserGymRunStore(_LeasedStore):
         return True
 
     @contextmanager
-    def _session(self, snapshot, worker_timeout):
+    def _session(self, snapshot, worker_timeout, stop=None):
         if worker_timeout is not None:
-            watch = _LeaseWatch(self.connection)
+            watch = _LeaseWatch(self.connection, stop=stop)
             with _BrowserGymWorker(
                 self._path, snapshot.workload_id, worker_timeout, watch
             ) as worker:
@@ -534,8 +549,9 @@ class BrowserGymRunStore(_LeasedStore):
         retry_failed=False,
         max_attempts=DEFAULT_BROWSERGYM_ATTEMPTS,
         worker_timeout=None,
+        workers=1,
     ):
-        """Run available cases with one local browser and optionally retry execution failures."""
+        """Run available cases with a shared claim limit and bounded local browser workers."""
         if limit is not None and (type(limit) is not int or limit < 0):
             raise ValueError("BrowserGym worker limit must be a nonnegative integer")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 86_400:
@@ -546,8 +562,30 @@ class BrowserGymRunStore(_LeasedStore):
             raise ValueError(
                 f"BrowserGym attempt limit must be an integer from 1 to {_MAX_ATTEMPTS}"
             )
+        if type(workers) is not int or not 1 <= workers <= MAX_BROWSERGYM_WORKERS:
+            raise ValueError(
+                f"BrowserGym workers must be an integer from 1 to {MAX_BROWSERGYM_WORKERS}"
+            )
+        if workers > 1 and worker_timeout is None:
+            worker_timeout = DEFAULT_BROWSERGYM_PARALLEL_DEADLINE_SECONDS
         _validate_worker_timeout(worker_timeout)
-        attempt_limit = max_attempts if retry_failed else 1
+        options = {
+            "lease_seconds": lease_seconds,
+            "worker_timeout": worker_timeout,
+            "attempt_limit": max_attempts if retry_failed else 1,
+        }
+        if workers == 1 or limit in (0, 1):
+            return self._run_available(limit=limit, **options)
+
+        group = _LocalWorkers(workers, limit)
+
+        def worker():
+            with BrowserGymRunStore(self._path) as lane:
+                return lane._run_available(limit=None, group=group, **options)
+
+        return group.run(worker)
+
+    def _run_available(self, *, limit, lease_seconds, worker_timeout, attempt_limit, group=None):
         counts = {"claimed": 0, "completed": 0, "discarded": 0}
         with self._transaction(write=True):
             snapshot = self._load_snapshot()
@@ -568,14 +606,26 @@ class BrowserGymRunStore(_LeasedStore):
         if packages != snapshot.packages:
             raise ValueError("BrowserGym worker package versions differ from the sealed workload")
         try:
-            with self._session(snapshot, worker_timeout) as (version, execute):
+            with self._session(snapshot, worker_timeout, group.stop if group else None) as (
+                version,
+                execute,
+            ):
                 runtime_id = self._bind_chromium(snapshot.workload_id, version)
                 snapshot = replace(snapshot, chromium=version, runtime_id=runtime_id)
                 after = -1
                 while limit is None or counts["claimed"] < limit:
-                    claim = self._claim_next(
-                        snapshot.suite, lease_seconds, after=after, attempt_limit=attempt_limit
-                    )
+                    if group is None:
+                        claim = self._claim_next(
+                            snapshot.suite, lease_seconds, after=after, attempt_limit=attempt_limit
+                        )
+                    else:
+                        claim = group.claim(
+                            self._claim_next,
+                            snapshot.suite,
+                            lease_seconds,
+                            after=after,
+                            attempt_limit=attempt_limit,
+                        )
                     if claim is None:
                         break
                     after = claim.position
