@@ -59,6 +59,37 @@ and logs `worker_deadline`. A child that closes its connection early records
 `worker_exited`. A later worker starts with fresh browser state. Verified
 cases keep their existing outcomes and restart uses the original seed.
 
+## Coordinate and cancel jobs on one machine
+
+`--workers 2` starts at most two supervised Chromium processes on POSIX. They
+use separate SQLite connections to the same local queue. The claim limit covers
+both workers and each job is attempted at most once per invocation. When you
+omit `--worker-timeout`, a two-worker run uses a 60-second deadline per startup
+and case.
+
+```sh
+agentlab benchmark browsergym-init examples/browsergym/dataset.json \
+  examples/browsergym/plan.json examples/browsergym/suite.json parallel.db
+agentlab benchmark browsergym-jobs parallel.db
+job_id=$(agentlab benchmark browsergym-jobs parallel.db | python -c \
+  'import json, sys; print(next(item["job_id"] for item in json.load(sys.stdin)["jobs"] if item["case_id"] == "stock-limit-success"))')
+agentlab benchmark browsergym-cancel parallel.db "$job_id"
+agentlab benchmark browsergym-work parallel.db --workers 2 --limit 2
+agentlab benchmark browsergym-requeue parallel.db "$job_id"
+agentlab benchmark browsergym-work parallel.db --workers 2
+```
+
+The job ID binds the position and case to the sealed workload. Cancelling a job
+revokes its lease and records a control event. A supervised worker sees the
+revocation, terminates its child, and discards that attempt. Other workers can
+continue. A worker running in the same process discards any late result when
+its case returns. Requeue uses the original seed, and a job with an earlier
+execution failure still follows `--retry-failed`.
+
+`browsergym-jobs` shows each state and last control event. `browsergym-verify`
+checks the control history and counts its events. The complete benchmark archive
+contains committed case evidence in suite order.
+
 Export requires every planned case by default. Use `--allow-partial` to export
 the completed cases from a queue with at least one recorded outcome. The
 portable archive preserves suite order. Successes, incorrect actions,

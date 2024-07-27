@@ -73,6 +73,7 @@ from .browsergym_comparison import (
     compare_browsergym_traces,
     verify_browsergym_comparison,
 )
+from .browsergym_coordinator import MAX_BROWSERGYM_WORKERS
 from .browsergym_feedback import (
     BrowserGymFeedback,
     BrowserGymFeedbackRun,
@@ -832,6 +833,9 @@ _BROWSERGYM_STORE_COMMANDS = {
     "browsergym-study-init": "seal a matched BrowserGym policy study into a durable queue",
     "browsergym-work": "run available BrowserGym cases through local Chromium",
     "browsergym-status": "read BrowserGym queue progress and lease state",
+    "browsergym-jobs": "list sealed BrowserGym job IDs and their current state",
+    "browsergym-cancel": "cancel an unfinished BrowserGym job by its sealed ID",
+    "browsergym-requeue": "return a cancelled BrowserGym job to the queue",
     "browsergym-verify": "verify the sealed workload and recorded BrowserGym evidence",
     "browsergym-export": "write the complete portable BrowserGym trace",
 }
@@ -853,8 +857,13 @@ def _add_browsergym_store_commands(commands):
             command.add_argument(
                 "--worker-timeout", type=int, metavar="SECONDS", help="supervise Chromium on POSIX"
             )
+            command.add_argument(
+                "--workers", type=int, choices=range(1, MAX_BROWSERGYM_WORKERS + 1), default=1
+            )
             command.add_argument("--retry-failed", action="store_true")
             command.add_argument("--max-attempts", type=int, default=DEFAULT_BROWSERGYM_ATTEMPTS)
+        if name in ("browsergym-cancel", "browsergym-requeue"):
+            command.add_argument("job_id")
         if name == "browsergym-export":
             command.add_argument("output", type=Path)
             command.add_argument("--allow-partial", action="store_true")
@@ -901,7 +910,8 @@ def _browsergym_store(args):
             status["study_id"] = study.id
         return status
 
-    with BrowserGymRunStore(args.store, readonly=command != "browsergym-work") as store:
+    mutating = command in ("browsergym-work", "browsergym-cancel", "browsergym-requeue")
+    with BrowserGymRunStore(args.store, readonly=not mutating) as store:
         if command == "browsergym-work":
             return store.run(
                 limit=args.limit,
@@ -909,9 +919,15 @@ def _browsergym_store(args):
                 retry_failed=args.retry_failed,
                 max_attempts=args.max_attempts,
                 worker_timeout=args.worker_timeout,
+                workers=args.workers,
             )
         if command == "browsergym-status":
             return store.status()
+        if command == "browsergym-jobs":
+            return store.jobs()
+        if command in ("browsergym-cancel", "browsergym-requeue"):
+            control = store.cancel if command == "browsergym-cancel" else store.requeue
+            return {"job_id": args.job_id, "changed": control(args.job_id)}
         if command == "browsergym-verify":
             return store.verify()
         _require_visual_output(
