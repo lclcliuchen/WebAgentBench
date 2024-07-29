@@ -83,6 +83,39 @@ class BrowserGymWorkerProtocolTests(unittest.TestCase):
     "requires BrowserGym and POSIX process groups",
 )
 class BrowserGymWorkerLiveTests(unittest.TestCase):
+    def test_parallel_protocol_failure_stops_a_stalled_peer_without_losing_jobs(self):
+        dataset, plan, suite = _inputs()
+        suite = replace(suite, cases=suite.cases[:2])
+        reference = run_browsergym_suite(dataset, plan, suite)
+        execute = _BrowserGymWorker.execute
+        stalled = Event()
+        children = []
+
+        def abort_batch(worker, position, case_id, add_image):
+            children.append(worker._process)
+            if position == 0:
+                os.kill(worker._process.pid, signal.SIGSTOP)
+                stalled.set()
+                return execute(worker, position, case_id, add_image)
+            self.assertTrue(stalled.wait(10))
+            raise ValueError("BrowserGym worker recorded a different case")
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "study.db"
+            with BrowserGymRunStore(database, create=True) as store:
+                store.initialize(dataset, plan, suite)
+                with (
+                    patch.object(_BrowserGymWorker, "execute", abort_batch),
+                    self.assertRaisesRegex(ValueError, "recorded a different case"),
+                ):
+                    store.run(workers=2, worker_timeout=20)
+                self.assertEqual(len(children), 2)
+                self.assertTrue(all(child.poll() == -signal.SIGKILL for child in children))
+                self.assertEqual(store.status()["queued"], 2)
+                self.assertEqual(store.verify()["failure_records"], 0)
+                self.assertEqual(store.run(workers=2, worker_timeout=15)["completed"], 2)
+                self.assertEqual(store.export().id, reference.id)
+
     def test_cancelling_a_live_lease_terminates_its_child_and_requeue_recovers_trace(self):
         dataset, plan, suite = _inputs()
         suite = replace(suite, cases=suite.cases[:2])
