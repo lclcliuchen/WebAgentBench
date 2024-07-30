@@ -141,6 +141,16 @@ def _seed_direction(differences, confidence):
     return result
 
 
+def _holm_adjust(probabilities):
+    available = sorted((value, name) for name, value in probabilities.items() if value is not None)
+    adjusted = dict.fromkeys(probabilities)
+    maximum = 0.0
+    for position, (value, name) in enumerate(available):
+        maximum = min(1.0, max(maximum, (len(probabilities) - position) * value))
+        adjusted[name] = maximum
+    return adjusted
+
+
 def _result(case, view, missing_status):
     if view is None:
         return {"status": missing_status}

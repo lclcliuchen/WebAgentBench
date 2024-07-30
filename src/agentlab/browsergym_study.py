@@ -163,6 +163,22 @@ def _completed(trace):
     return {case.case_id for case in trace.suite.cases} if trace is not None else set()
 
 
+def _checked_study_source(study, trace, *, allow_partial=False):
+    if not isinstance(study, BrowserGymStudy) or not isinstance(trace, BrowserGymTrace):
+        raise ValueError("BrowserGym study analysis requires a study and a verified trace")
+    study = BrowserGymStudy.from_dict(study.to_dict())
+    verified = _validated_evidence(trace)
+    schedule = study.schedule()
+    if not allow_partial and verified.suite.id != schedule.id:
+        raise ValueError("BrowserGym trace does not match the complete study schedule")
+    archived = verified.to_dict()
+    records = {row["id"]: row for row in archived["cases"]}
+    scheduled = tuple(case for case in schedule.cases if case.case_id in records)
+    if verified.suite.plan_id != schedule.plan_id or verified.suite.cases != scheduled:
+        raise ValueError("BrowserGym trace cases differ from the sealed study schedule")
+    return study, verified, records, archived["runtime"]
+
+
 def compare_browsergym_study(
     study: BrowserGymStudy,
     trace: BrowserGymTrace,
@@ -189,20 +205,13 @@ def compare_browsergym_study(
     if type(details) is not bool or type(allow_partial) is not bool:
         raise ValueError("BrowserGym study details and partial options must be boolean")
     confidence = _confidence(confidence)
-    study = BrowserGymStudy.from_dict(study.to_dict())
-    verified = _validated_evidence(trace)
-    schedule = study.schedule()
-    if not allow_partial and verified.suite.id != schedule.id:
-        raise ValueError("BrowserGym trace does not match the complete study schedule")
-    archived = verified.to_dict()
+    study, verified, records, runtime = _checked_study_source(
+        study, trace, allow_partial=allow_partial
+    )
     study_id = study.id
-    records = {row["id"]: row for row in archived["cases"]}
-    scheduled = tuple(case for case in schedule.cases if case.case_id in records)
-    if verified.suite.plan_id != schedule.plan_id or verified.suite.cases != scheduled:
-        raise ValueError("BrowserGym trace cases differ from the sealed study schedule")
 
     def arm_trace(arm, suite, include=None):
-        return _arm_trace(study_id, arm, suite, verified, records, archived["runtime"], include)
+        return _arm_trace(study_id, arm, suite, verified, records, runtime, include)
 
     traces = {
         arm: arm_trace(arm, suite)

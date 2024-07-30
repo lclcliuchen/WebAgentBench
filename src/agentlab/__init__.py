@@ -72,6 +72,10 @@ from .browsergym_feedback import (
     run_browsergym_feedback,
     save_browsergym_review_png,
 )
+from .browsergym_inference import (
+    analyze_browsergym_study,
+    verify_browsergym_study_inference,
+)
 from .browsergym_model import (
     BrowserGymModelRun,
     replay_browsergym_model,
@@ -154,6 +158,7 @@ __all__ = [
     "Trial",
     "VisualTargetGeometry",
     "analyze_browser_study",
+    "analyze_browsergym_study",
     "audit_miniwob_registry",
     "browser_study_cases",
     "browsergym_review",
@@ -195,6 +200,7 @@ __all__ = [
     "verify_browsergym_comparison",
     "verify_browsergym_model_comparison",
     "verify_browsergym_study",
+    "verify_browsergym_study_inference",
     "verify_miniwob_comparison",
     "write_browser_report",
     "write_browsergym_review_ui",

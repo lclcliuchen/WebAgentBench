@@ -8,6 +8,7 @@ from .browser_study_analysis import (
     _MAX_ANALYSIS_BYTES,
     _by_dataset,
     _confidence,
+    _holm_adjust,
     _population,
     _source_snapshot,
     _summarize,
@@ -66,17 +67,9 @@ def _cohort(baseline, candidates, arms):
 
 
 def _adjust_directions(comparisons):
-    available = sorted(
-        (value, name)
-        for name, item in comparisons.items()
-        if (value := item["matched"]["seed_direction"]["exact_p"]) is not None
+    return _holm_adjust(
+        {name: item["matched"]["seed_direction"]["exact_p"] for name, item in comparisons.items()}
     )
-    adjusted = dict.fromkeys(comparisons)
-    maximum = 0.0
-    for position, (value, name) in enumerate(available):
-        maximum = min(1.0, max(maximum, (len(comparisons) - position) * value))
-        adjusted[name] = maximum
-    return adjusted
 
 
 def _rank(comparisons):
