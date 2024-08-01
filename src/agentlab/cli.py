@@ -82,6 +82,10 @@ from .browsergym_feedback import (
     run_browsergym_feedback,
     save_browsergym_review_png,
 )
+from .browsergym_inference import (
+    analyze_browsergym_study,
+    verify_browsergym_study_inference,
+)
 from .browsergym_model import (
     BrowserGymModelRun,
     replay_browsergym_model,
@@ -869,13 +873,21 @@ def _add_browsergym_store_commands(commands):
             command.add_argument("--allow-partial", action="store_true")
     report = commands.add_parser("browsergym-study-report", help="compare verified study policies")
     verify = commands.add_parser("browsergym-study-verify", help="recompute a saved study report")
-    for command in (report, verify):
+    inference = commands.add_parser(
+        "browsergym-study-infer", help="test paired policy effects on the common reset cohort"
+    )
+    verify_inference = commands.add_parser(
+        "browsergym-study-verify-inference", help="recompute saved paired study inference"
+    )
+    for command in (report, verify, inference, verify_inference):
         command.add_argument("study", type=Path)
         command.add_argument("archive", type=Path)
-    report.add_argument("--confidence", type=float, default=0.95)
-    report.add_argument("--details", action="store_true")
+    for command in (report, inference):
+        command.add_argument("--confidence", type=float, default=0.95)
+        command.add_argument("--details", action="store_true")
     report.add_argument("--allow-partial", action="store_true")
-    verify.add_argument("report", type=Path)
+    for command in (verify, verify_inference):
+        command.add_argument("report", type=Path)
 
 
 def _browsergym_database_paths(path):
@@ -1198,11 +1210,22 @@ def _benchmark(args):
         return replay_browsergym_trace(BrowserGymTrace.load(args.archive), rerun=args.rerun)
     if command in _BROWSERGYM_STORE_COMMANDS:
         return _browsergym_store(args)
-    if command in ("browsergym-study-report", "browsergym-study-verify"):
+    if command in (
+        "browsergym-study-report",
+        "browsergym-study-verify",
+        "browsergym-study-infer",
+        "browsergym-study-verify-inference",
+    ):
         study = BrowserGymStudy.load(args.study)
         trace = BrowserGymTrace.load(args.archive)
         if command == "browsergym-study-verify":
             return verify_browsergym_study(study, trace, _read_json(args.report))
+        if command == "browsergym-study-verify-inference":
+            return verify_browsergym_study_inference(study, trace, _read_json(args.report))
+        if command == "browsergym-study-infer":
+            return analyze_browsergym_study(
+                study, trace, confidence=args.confidence, details=args.details
+            )
         return compare_browsergym_study(
             study,
             trace,

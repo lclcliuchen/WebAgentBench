@@ -39,6 +39,10 @@ transitions, action-count changes, and the direction of change across distinct
 seeds. Report generation and verification run offline with the study
 definition and portable archive.
 
+For statistical comparisons across every declared variant, use the
+[common-cohort inference workflow](browsergym-inference.md). It binds the test
+family to the complete trace and accounts for repeated tasks within a seed.
+
 To inspect progress after some cases finish, export the completed evidence and
 compare the pairs with observations from both arms.
 

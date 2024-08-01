@@ -1,6 +1,11 @@
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from fractions import Fraction
+from io import StringIO
 from itertools import product
+from pathlib import Path
 
 from test_browsergym_study import _archive
 
@@ -12,9 +17,42 @@ from agentlab import (
 from agentlab.browsergym import _case_evidence, _identity, _Images, _verify_trace
 from agentlab.browsergym_inference import _sign_flip_p
 from agentlab.browsergym_study import _scheduled_id
+from agentlab.cli import main
 
 
 class BrowserGymInferenceTests(unittest.TestCase):
+    def test_cli_exports_and_verifies_inference_with_local_artifacts(self):
+        study, trace = _archive()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            definition = root / "study.json"
+            definition.write_text(json.dumps(study.to_dict()), encoding="utf-8")
+            archive = root / "trace.json"
+            trace.save(archive)
+            with redirect_stdout(StringIO()) as received:
+                main(
+                    [
+                        "benchmark",
+                        "browsergym-study-infer",
+                        str(definition),
+                        str(archive),
+                        "--details",
+                    ]
+                )
+            report = root / "inference.json"
+            report.write_text(received.getvalue(), encoding="utf-8")
+            with redirect_stdout(StringIO()) as verified:
+                main(
+                    [
+                        "benchmark",
+                        "browsergym-study-verify-inference",
+                        str(definition),
+                        str(archive),
+                        str(report),
+                    ]
+                )
+            self.assertEqual(json.loads(verified.getvalue())["study_id"], study.id)
+
     def test_exact_sign_flip_matches_direct_enumeration_with_unequal_seed_effects(self):
         for values in ((), (0, 0), (1, 0, 1), (1, Fraction(1, 2), Fraction(-1, 2))):
             with self.subTest(values=values):
