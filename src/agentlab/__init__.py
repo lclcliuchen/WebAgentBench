@@ -92,6 +92,7 @@ from .browsergym_policy_eval import (
     replay_browsergym_policy_evaluation,
 )
 from .browsergym_policy_fit import BrowserGymPolicyFit, BrowserGymPolicyFitSpec
+from .browsergym_protocol import BrowserGymProtocol
 from .browsergym_review_ui import write_browsergym_review_ui
 from .browsergym_store import BrowserGymRunStore
 from .browsergym_study import (
@@ -136,6 +137,7 @@ __all__ = [
     "BrowserGymRunStore",
     "BrowserGymStudy",
     "BrowserGymPolicy",
+    "BrowserGymProtocol",
     "BrowserGymModelRun",
     "BrowserGymPolicyEvaluation",
     "BrowserGymPolicyFit",
