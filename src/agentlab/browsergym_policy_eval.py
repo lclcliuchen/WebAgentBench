@@ -9,6 +9,7 @@ from .browsergym import (
     _MAX_ARCHIVE_BYTES,
     BrowserGymTrace,
     _archive_document,
+    _reset_id,
     _restore_bundle,
     _validated_evidence,
     _write_archive,
@@ -17,7 +18,6 @@ from .browsergym import (
 from .browsergym_policy_fit import (
     BrowserGymPolicyFit,
     _action_contract,
-    _reset_id,
     _task,
     _task_contract,
     _verified_fit,

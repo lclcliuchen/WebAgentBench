@@ -93,6 +93,10 @@ from .browsergym_policy_eval import (
 )
 from .browsergym_policy_fit import BrowserGymPolicyFit, BrowserGymPolicyFitSpec
 from .browsergym_protocol import BrowserGymProtocol
+from .browsergym_protocol_audit import (
+    audit_browsergym_protocol,
+    verify_browsergym_protocol_audit,
+)
 from .browsergym_review_ui import write_browsergym_review_ui
 from .browsergym_store import BrowserGymRunStore
 from .browsergym_study import (
@@ -162,6 +166,7 @@ __all__ = [
     "analyze_browser_study",
     "analyze_browsergym_study",
     "audit_miniwob_registry",
+    "audit_browsergym_protocol",
     "browser_study_cases",
     "browsergym_review",
     "capture_browser_visual",
@@ -201,6 +206,7 @@ __all__ = [
     "verify_browser_variants",
     "verify_browsergym_comparison",
     "verify_browsergym_model_comparison",
+    "verify_browsergym_protocol_audit",
     "verify_browsergym_study",
     "verify_browsergym_study_inference",
     "verify_miniwob_comparison",

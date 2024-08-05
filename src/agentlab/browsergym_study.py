@@ -179,6 +179,13 @@ def _checked_study_source(study, trace, *, allow_partial=False):
     return study, verified, records, archived["runtime"]
 
 
+def _recorded_cases(study, records):
+    arms = (study.baseline, *(name for name, _ in study.variants))
+    study_id = study.id
+    for case in study.cohort.cases:
+        yield case, {arm: records[_scheduled_id(study_id, arm, case.case_id)] for arm in arms}
+
+
 def compare_browsergym_study(
     study: BrowserGymStudy,
     trace: BrowserGymTrace,

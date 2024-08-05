@@ -6,7 +6,7 @@ from fractions import Fraction
 from .browser_study_analysis import _confidence, _holm_adjust
 from .browsergym import BrowserGymTrace
 from .browsergym_comparison import _matched_stats, _outcome, _passed
-from .browsergym_study import BrowserGymStudy, _checked_study_source, _scheduled_id
+from .browsergym_study import BrowserGymStudy, _checked_study_source, _recorded_cases
 from .model import fingerprint, json_text
 
 _FORMAT = "agentlab.browsergym-study-inference.v1"
@@ -35,12 +35,9 @@ def _seed_effects(pairs):
 
 
 def _cohort(study, trace, records):
-    arms = (study.baseline, *(name for name, _ in study.variants))
     dataset = {case.id: case for case in trace.dataset.cases}
-    study_id = study.id
     rows = []
-    for case in study.cohort.cases:
-        observed = {arm: records[_scheduled_id(study_id, arm, case.case_id)] for arm in arms}
+    for case, observed in _recorded_cases(study, records):
         resets = {arm: fingerprint(row["reset"]) for arm, row in observed.items()}
         rows.append(
             {
@@ -49,7 +46,7 @@ def _cohort(study, trace, records):
                 "seed": case.seed,
                 "reset_ids": resets,
                 "reset_mismatches": [
-                    arm for arm in arms[1:] if resets[arm] != resets[study.baseline]
+                    arm for arm in resets if resets[arm] != resets[study.baseline]
                 ],
                 "outcomes": {
                     arm: _outcome(row, dataset[case.task_id]) for arm, row in observed.items()

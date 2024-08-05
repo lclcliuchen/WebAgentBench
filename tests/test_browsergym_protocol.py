@@ -1,9 +1,52 @@
 import unittest
 from pathlib import Path
 
-from agentlab import BrowserGymProtocol, BrowserGymStudy, BrowserPlan
+from test_browsergym import _cutoff_trace
+
+from agentlab import (
+    BrowserGymProtocol,
+    BrowserGymStudy,
+    BrowserPlan,
+    audit_browsergym_protocol,
+    verify_browsergym_protocol_audit,
+)
+from agentlab.browsergym import _case_evidence, _identity, _Images, _verify_trace
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "examples" / "browsergym"
+
+
+def _audit_inputs():
+    source = _cutoff_trace()
+    case = source.suite.cases[0].to_dict()
+    protocol = BrowserGymProtocol.from_dict(
+        {
+            "schema_version": 1,
+            "name": "reset-overlap",
+            "plan_id": source.plan.id,
+            "baseline": "fixed",
+            "tasks": [{key: value for key, value in case.items() if key not in ("id", "seed")}],
+            "seeds": {"development": [3], "evaluation": [4, 5, 6]},
+            "variants": {"unchanged": {"tasks": {}}},
+        }
+    )
+    original = source.to_dict()
+    row = original["cases"][0]
+    digest = row["reset"]["image_id"]
+    images = _Images()
+    images.add(digest, source.png(digest))
+
+    def build(phase):
+        suite = protocol.study(phase).schedule()
+        cases = []
+        for member in suite.cases:
+            initial = row["reset"]
+            if member.seed in (5, 6):
+                initial = {**initial, "values": {**initial["values"], "requested": 2}}
+            cases.append(_case_evidence(member, {"reset": initial, "steps": row["steps"]}))
+        report = _identity(source.dataset, source.plan, suite, original["runtime"], cases)
+        return _verify_trace(source.dataset, source.plan, suite, report, images)
+
+    return protocol, build("development"), build("evaluation")
 
 
 class BrowserGymProtocolTests(unittest.TestCase):
@@ -49,3 +92,33 @@ class BrowserGymProtocolTests(unittest.TestCase):
         self.assertNotEqual(reference.study("evaluation").id, other.study("evaluation").id)
         with self.assertRaisesRegex(ValueError, "development or evaluation"):
             other.study("training")
+
+    def test_audit_detects_semantic_overlap_despite_distinct_seeds(self):
+        protocol, development, evaluation = _audit_inputs()
+        report = audit_browsergym_protocol(protocol, development, evaluation, details=True)
+        self.assertEqual(
+            report["overlap"],
+            {
+                "development_task_states": 1,
+                "evaluation_task_states": 2,
+                "evaluation_cases_with_development_match": 1,
+                "evaluation_cases_novel_to_development": 2,
+                "evaluation_cases_repeated_at_other_evaluation_seeds": 2,
+            },
+        )
+        first, second, third = report["cases"]["evaluation"]
+        self.assertEqual(first["development_matches"], {"fixed": [3], "unchanged": [3]})
+        self.assertEqual(second["other_evaluation_seeds"], {"fixed": [6], "unchanged": [6]})
+        self.assertEqual(third["other_evaluation_seeds"], {"fixed": [5], "unchanged": [5]})
+        self.assertEqual(
+            verify_browsergym_protocol_audit(protocol, development, evaluation, report)["audit_id"],
+            report["audit_id"],
+        )
+        report["overlap"]["evaluation_cases_novel_to_development"] = 3
+        with self.assertRaisesRegex(ValueError, "differs from recomputed"):
+            verify_browsergym_protocol_audit(protocol, development, evaluation, report)
+
+    def test_audit_rejects_swapped_phases(self):
+        protocol, development, evaluation = _audit_inputs()
+        with self.assertRaisesRegex(ValueError, "development trace is invalid"):
+            audit_browsergym_protocol(protocol, evaluation, development)

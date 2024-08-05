@@ -110,6 +110,12 @@ def _identity(dataset, plan, suite, runtime, cases):
     return {**report, "trace_id": fingerprint(report)}
 
 
+def _reset_id(observation):
+    return fingerprint(
+        {name: observation[name] for name in ("values", "status", "answer", "accessibility")}
+    )
+
+
 def _verify_observation(task, documents, observation, images, referenced):
     _fields(
         observation,

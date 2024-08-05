@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .benchmark import _answer
 from .browser_episode import _list, _name
-from .browsergym import _write_archive
+from .browsergym import _reset_id, _write_archive
 from .browsergym_feedback import (
     _OPEN_ENDS,
     BrowserGymFeedbackRun,
@@ -41,12 +41,6 @@ def _task_contract(task):
 
 def _action_contract(case):
     return case.to_dict()["actions"]
-
-
-def _reset_id(observation):
-    return fingerprint(
-        {name: observation[name] for name in ("values", "status", "answer", "accessibility")}
-    )
 
 
 def _points(row, case):
