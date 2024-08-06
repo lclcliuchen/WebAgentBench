@@ -1,4 +1,8 @@
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 
 from test_browsergym import _cutoff_trace
@@ -11,6 +15,7 @@ from agentlab import (
     verify_browsergym_protocol_audit,
 )
 from agentlab.browsergym import _case_evidence, _identity, _Images, _verify_trace
+from agentlab.cli import main
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "examples" / "browsergym"
 
@@ -122,3 +127,28 @@ class BrowserGymProtocolTests(unittest.TestCase):
         protocol, development, evaluation = _audit_inputs()
         with self.assertRaisesRegex(ValueError, "development trace is invalid"):
             audit_browsergym_protocol(protocol, evaluation, development)
+
+    def test_cli_compiles_audit_phases_and_verifies_both_archives(self):
+        protocol, development, evaluation = _audit_inputs()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            definition = root / "protocol.json"
+            definition.write_text(json.dumps(protocol.to_dict()), encoding="utf-8")
+            before, after = root / "development.json", root / "evaluation.json"
+            development.save(before)
+            evaluation.save(after)
+
+            def command(name, *args):
+                with redirect_stdout(StringIO()) as received:
+                    main(["benchmark", name, str(definition), *map(str, args)])
+                return json.loads(received.getvalue())
+
+            generated = command("browsergym-protocol-compile", "evaluation")
+            self.assertEqual(
+                BrowserGymStudy.from_dict(generated).schedule().id, evaluation.suite.id
+            )
+            audit = command("browsergym-protocol-audit", before, after, "--details")
+            report = root / "audit.json"
+            report.write_text(json.dumps(audit), encoding="utf-8")
+            result = command("browsergym-protocol-verify-audit", before, after, report)
+            self.assertEqual(result["audit_id"], audit["audit_id"])

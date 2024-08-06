@@ -359,6 +359,8 @@ Use a [matched BrowserGym study](docs/browsergym-study.md) to run several
 policies on identical task seeds in one recoverable queue. The bundled study
 compares fixed scripts, observation rules, and an omitted-confirmation control.
 Its report verifies the recorded resets and includes results for each pair.
+A [seeded protocol](docs/browsergym-protocol.md) builds development and
+evaluation studies from shared templates and audits observed reset reuse.
 
 #### Review and correct a BrowserGym decision locally
 

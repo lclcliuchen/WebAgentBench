@@ -42,6 +42,8 @@ definition and portable archive.
 For statistical comparisons across every declared variant, use the
 [common-cohort inference workflow](browsergym-inference.md). It binds the test
 family to the complete trace and accounts for repeated tasks within a seed.
+A [seeded experiment protocol](browsergym-protocol.md) builds matched studies
+from the same task templates and audits what the phases actually observed.
 
 To inspect progress after some cases finish, export the completed evidence and
 compare the pairs with observations from both arms.

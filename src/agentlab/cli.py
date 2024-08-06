@@ -106,6 +106,11 @@ from .browsergym_policy_fit import (
     BrowserGymPolicyFit,
     BrowserGymPolicyFitSpec,
 )
+from .browsergym_protocol import BROWSERGYM_PROTOCOL_PHASES, BrowserGymProtocol
+from .browsergym_protocol_audit import (
+    audit_browsergym_protocol,
+    verify_browsergym_protocol_audit,
+)
 from .browsergym_review_ui import (
     DEFAULT_BROWSERGYM_REVIEW_UI_BYTES,
     write_browsergym_review_ui,
@@ -408,6 +413,7 @@ def _parser():
     browsergym_replay.add_argument("archive", type=Path)
     browsergym_replay.add_argument("--rerun", action="store_true")
     _add_browsergym_store_commands(benchmark_commands)
+    _add_browsergym_protocol_commands(benchmark_commands)
     _add_browsergym_model_commands(benchmark_commands)
     browsergym_review_args = benchmark_commands.add_parser(
         "browsergym-review", help="inspect verified BrowserGym observations and label templates"
@@ -890,6 +896,25 @@ def _add_browsergym_store_commands(commands):
         command.add_argument("report", type=Path)
 
 
+def _add_browsergym_protocol_commands(commands):
+    compile_study = commands.add_parser(
+        "browsergym-protocol-compile", help="compile a sealed development or evaluation study"
+    )
+    compile_study.add_argument("protocol", type=Path)
+    compile_study.add_argument("phase", choices=BROWSERGYM_PROTOCOL_PHASES)
+    audit = commands.add_parser(
+        "browsergym-protocol-audit", help="check observed reset overlap across protocol phases"
+    )
+    verify = commands.add_parser(
+        "browsergym-protocol-verify-audit", help="recompute a saved protocol reset audit"
+    )
+    for command in (audit, verify):
+        for field in ("protocol", "development", "evaluation"):
+            command.add_argument(field, type=Path)
+    audit.add_argument("--details", action="store_true")
+    verify.add_argument("report", type=Path)
+
+
 def _browsergym_database_paths(path):
     database = path.resolve()
     return (
@@ -1210,6 +1235,17 @@ def _benchmark(args):
         return replay_browsergym_trace(BrowserGymTrace.load(args.archive), rerun=args.rerun)
     if command in _BROWSERGYM_STORE_COMMANDS:
         return _browsergym_store(args)
+    if command == "browsergym-protocol-compile":
+        return BrowserGymProtocol.load(args.protocol).study(args.phase).to_dict()
+    if command in ("browsergym-protocol-audit", "browsergym-protocol-verify-audit"):
+        protocol = BrowserGymProtocol.load(args.protocol)
+        development = BrowserGymTrace.load(args.development)
+        evaluation = BrowserGymTrace.load(args.evaluation)
+        if command == "browsergym-protocol-verify-audit":
+            return verify_browsergym_protocol_audit(
+                protocol, development, evaluation, _read_json(args.report)
+            )
+        return audit_browsergym_protocol(protocol, development, evaluation, details=args.details)
     if command in (
         "browsergym-study-report",
         "browsergym-study-verify",
