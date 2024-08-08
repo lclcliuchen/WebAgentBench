@@ -32,3 +32,19 @@ successes and the omitted-confirmation policy loses one. Their two-sided
 paired probabilities are 0.5 and 1.0, with adjusted probabilities of 1.0
 for both. Use `browsergym-study-report --allow-partial` to inspect an unfinished
 queue while retaining its missing-case diagnostics.
+
+## Export the cases for independent analysis
+
+```sh
+agentlab benchmark browsergym-study-export-cases examples/browsergym/study.json \
+  policies-trace.json policy-cases.jsonl
+agentlab benchmark browsergym-study-verify-cases examples/browsergym/study.json \
+  policies-trace.json policy-cases.jsonl
+```
+
+The JSON Lines table has one row per case and arm. Every row names the
+predeclared seed, original case, scheduled case, and native trace. Keep
+`common_cohort` rows to reproduce the inference. Rows also retain native rewards,
+termination and cutoff flags, dataset grades, action counts, and reset mismatch
+diagnostics. Verification rebuilds the table from the study and complete
+trace and returns its SHA-256 checksum.

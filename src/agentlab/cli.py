@@ -69,6 +69,10 @@ from .browsergym import (
     replay_browsergym_trace,
     run_browsergym_suite,
 )
+from .browsergym_case_table import (
+    verify_browsergym_study_cases,
+    write_browsergym_study_cases,
+)
 from .browsergym_comparison import (
     compare_browsergym_traces,
     verify_browsergym_comparison,
@@ -894,6 +898,13 @@ def _add_browsergym_store_commands(commands):
     report.add_argument("--allow-partial", action="store_true")
     for command in (verify, verify_inference):
         command.add_argument("report", type=Path)
+    for name, help_text in (
+        ("browsergym-study-export-cases", "export verified study outcomes as JSON Lines"),
+        ("browsergym-study-verify-cases", "recompute and check a study outcome table"),
+    ):
+        command = commands.add_parser(name, help=help_text)
+        for field in ("study", "archive", "table"):
+            command.add_argument(field, type=Path)
 
 
 def _add_browsergym_protocol_commands(commands):
@@ -1246,6 +1257,15 @@ def _benchmark(args):
                 protocol, development, evaluation, _read_json(args.report)
             )
         return audit_browsergym_protocol(protocol, development, evaluation, details=args.details)
+    if command in ("browsergym-study-export-cases", "browsergym-study-verify-cases"):
+        study = BrowserGymStudy.load(args.study)
+        trace = BrowserGymTrace.load(args.archive)
+        if command == "browsergym-study-export-cases":
+            _require_visual_output(
+                args.table, (args.study, args.archive), label="BrowserGym study case table"
+            )
+            return write_browsergym_study_cases(study, trace, args.table)
+        return verify_browsergym_study_cases(study, trace, args.table)
     if command in (
         "browsergym-study-report",
         "browsergym-study-verify",

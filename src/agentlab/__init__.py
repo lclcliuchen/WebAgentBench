@@ -60,6 +60,10 @@ from .browsergym import (
     replay_browsergym_trace,
     run_browsergym_suite,
 )
+from .browsergym_case_table import (
+    verify_browsergym_study_cases,
+    write_browsergym_study_cases,
+)
 from .browsergym_comparison import (
     compare_browsergym_traces,
     verify_browsergym_comparison,
@@ -208,10 +212,12 @@ __all__ = [
     "verify_browsergym_model_comparison",
     "verify_browsergym_protocol_audit",
     "verify_browsergym_study",
+    "verify_browsergym_study_cases",
     "verify_browsergym_study_inference",
     "verify_miniwob_comparison",
     "write_browser_report",
     "write_browsergym_review_ui",
+    "write_browsergym_study_cases",
     "write_browser_study_archive",
     "write_browser_visual_report",
 ]
