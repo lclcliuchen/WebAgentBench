@@ -9,6 +9,7 @@ from threading import Event
 from .benchmark import BenchmarkDataset
 from .browser import _MAX_FILE_BYTES, _MAX_FILES, _MAX_TOTAL_BYTES, BrowserPlan
 from .browser_report import _validated_plan
+from .browser_store import _validate_shard
 from .browser_worker import _validate_worker_timeout, _WorkerStopped
 from .browsergym import (
     _MAX_ARCHIVE_BYTES,
@@ -18,6 +19,7 @@ from .browsergym import (
     _case_evidence,
     _identity,
     _Images,
+    _select_evidence,
     _verify_packages,
     _verify_trace,
 )
@@ -97,6 +99,7 @@ _READY = (
     "AND (SELECT COUNT(*) FROM case_failures WHERE case_failures.position = cases.position) < ? "
     "AND COALESCE((SELECT transition FROM case_controls WHERE case_controls.position = cases.position "
     "ORDER BY sequence DESC LIMIT 1), 'requeued') = 'requeued' "
+    "AND cases.position % ? = ? "
 )
 
 
@@ -426,10 +429,13 @@ class BrowserGymRunStore(_LeasedStore):
                 )
         return runtime_id
 
-    def _claim_next(self, suite, lease_seconds, *, after=-1, attempt_limit=1, skipped=()):
+    def _claim_next(
+        self, suite, lease_seconds, *, after=-1, attempt_limit=1, skipped=(), shard=(0, 1)
+    ):
         exclusions = (
             f"AND cases.position NOT IN ({', '.join('?' for _ in skipped)}) " if skipped else ""
         )
+        index, count = shard
         with self._transaction(write=True):
             now = _now_ms()
             row = self.connection.execute(
@@ -437,7 +443,7 @@ class BrowserGymRunStore(_LeasedStore):
                 + _READY
                 + exclusions
                 + "ORDER BY position LIMIT 1",
-                (now, after, attempt_limit, *skipped),
+                (now, after, attempt_limit, count, index, *skipped),
             ).fetchone()
             if row is None:
                 return None
@@ -550,6 +556,7 @@ class BrowserGymRunStore(_LeasedStore):
         max_attempts=DEFAULT_BROWSERGYM_ATTEMPTS,
         worker_timeout=None,
         workers=1,
+        shard=(0, 1),
     ):
         """Run available cases with a shared claim limit and bounded local browser workers."""
         if limit is not None and (type(limit) is not int or limit < 0):
@@ -566,6 +573,7 @@ class BrowserGymRunStore(_LeasedStore):
             raise ValueError(
                 f"BrowserGym workers must be an integer from 1 to {MAX_BROWSERGYM_WORKERS}"
             )
+        shard = _validate_shard(shard)
         if workers > 1 and worker_timeout is None:
             worker_timeout = DEFAULT_BROWSERGYM_PARALLEL_DEADLINE_SECONDS
         _validate_worker_timeout(worker_timeout)
@@ -573,6 +581,7 @@ class BrowserGymRunStore(_LeasedStore):
             "lease_seconds": lease_seconds,
             "worker_timeout": worker_timeout,
             "attempt_limit": max_attempts if retry_failed else 1,
+            "shard": shard,
         }
         if workers == 1 or limit in (0, 1):
             return self._run_available(limit=limit, **options)
@@ -585,8 +594,11 @@ class BrowserGymRunStore(_LeasedStore):
 
         return group.run(worker)
 
-    def _run_available(self, *, limit, lease_seconds, worker_timeout, attempt_limit, group=None):
+    def _run_available(
+        self, *, limit, lease_seconds, worker_timeout, attempt_limit, shard, group=None
+    ):
         counts = {"claimed": 0, "completed": 0, "discarded": 0}
+        index, count = shard
         with self._transaction(write=True):
             snapshot = self._load_snapshot()
             self._check_queue(snapshot.suite)
@@ -597,7 +609,7 @@ class BrowserGymRunStore(_LeasedStore):
             self._upgrade()
             if (
                 self.connection.execute(
-                    "SELECT 1 " + _READY + "LIMIT 1", (_now_ms(), -1, attempt_limit)
+                    "SELECT 1 " + _READY + "LIMIT 1", (_now_ms(), -1, attempt_limit, count, index)
                 ).fetchone()
                 is None
             ):
@@ -616,7 +628,11 @@ class BrowserGymRunStore(_LeasedStore):
                 while limit is None or counts["claimed"] < limit:
                     if group is None:
                         claim = self._claim_next(
-                            snapshot.suite, lease_seconds, after=after, attempt_limit=attempt_limit
+                            snapshot.suite,
+                            lease_seconds,
+                            after=after,
+                            attempt_limit=attempt_limit,
+                            shard=shard,
                         )
                     else:
                         claim = group.claim(
@@ -625,6 +641,7 @@ class BrowserGymRunStore(_LeasedStore):
                             lease_seconds,
                             after=after,
                             attempt_limit=attempt_limit,
+                            shard=shard,
                         )
                     if claim is None:
                         break
@@ -703,6 +720,29 @@ class BrowserGymRunStore(_LeasedStore):
             jobs = self._jobs(snapshot, self._failures(snapshot), self._controls(snapshot))
         return {"workload_id": snapshot.workload_id, "jobs": jobs}
 
+    def partitions(self, count):
+        """Describe the nonempty positional shards of the sealed job schedule."""
+        _, count = _validate_shard((0, count))
+        with self._transaction():
+            snapshot = self._load_snapshot()
+            self._check_queue(snapshot.suite)
+        partitions = [[] for _ in range(min(count, len(snapshot.suite.cases)))]
+        for position, case in enumerate(snapshot.suite.cases):
+            partitions[position % count].append(
+                {
+                    "job_id": _job_id(snapshot.workload_id, position, case.case_id),
+                    "case_id": case.case_id,
+                    "task_id": case.task_id,
+                    "seed": case.seed,
+                }
+            )
+        return {
+            "workload_id": snapshot.workload_id,
+            "suite_id": snapshot.suite.id,
+            "partition_count": count,
+            "partitions": [{"index": index, "jobs": jobs} for index, jobs in enumerate(partitions)],
+        }
+
     def _verified_trace(self, snapshot):
         self._check_queue(snapshot.suite)
         self._image_count()
@@ -756,12 +796,16 @@ class BrowserGymRunStore(_LeasedStore):
             "control_events": sum(entry["sequence"] for entry in controls.values()),
         }
 
-    def export(self, *, allow_partial=False) -> BrowserGymTrace:
-        """Reconstruct the portable trace of all completed cases in suite order."""
+    def export(self, *, allow_partial=False, shard=(0, 1)) -> BrowserGymTrace:
+        """Reconstruct the portable trace of recorded cases in a selected shard."""
         if type(allow_partial) is not bool:
             raise ValueError("BrowserGym partial export selection must be boolean")
+        index, count = _validate_shard(shard)
         with self._transaction():
             snapshot = self._load_snapshot()
+            planned = snapshot.suite.cases[index::count]
+            if not planned:
+                raise ValueError("BrowserGym shard contains no planned cases")
             self._failures(snapshot)
             self._controls(snapshot)
             trace = self._verified_trace(snapshot)
@@ -769,6 +813,14 @@ class BrowserGymRunStore(_LeasedStore):
                 raise ValueError(
                     "BrowserGym store still has pending cases and no completed evidence"
                 )
+            if shard != (0, 1):
+                completed = {case.case_id for case in trace.suite.cases}
+                selected = tuple(case for case in planned if case.case_id in completed)
+                if not selected:
+                    raise ValueError("BrowserGym shard has no completed evidence")
+                if not allow_partial and len(selected) != len(planned):
+                    raise ValueError("BrowserGym shard still has pending cases")
+                return _select_evidence(trace, replace(snapshot.suite, cases=selected))
             if not allow_partial and trace.suite.id != snapshot.suite.id:
                 raise ValueError("BrowserGym store still has pending cases")
         return trace

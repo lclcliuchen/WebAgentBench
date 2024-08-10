@@ -397,6 +397,23 @@ def _validated_evidence(evidence):
     return _verify_trace(dataset, plan, suite, evidence.to_dict(), images)
 
 
+def _select_evidence(trace, suite):
+    archived = trace.to_dict()
+    records = {row["id"]: row for row in archived["cases"]}
+    selected = [records[case.case_id] for case in suite.cases]
+    image_ids = {
+        observation["image_id"]
+        for row in selected
+        for observation in (row["reset"], *(step["observation"] for step in row["steps"]))
+    }
+    images = _Images()
+    for image_id, data in trace._images:
+        if image_id in image_ids:
+            images.add(image_id, data)
+    report = _identity(trace.dataset, trace.plan, suite, archived["runtime"], selected)
+    return _verify_trace(trace.dataset, trace.plan, suite, report, images)
+
+
 def _save(trace, path):
     verified = _validated_evidence(trace)
     _write_archive(path, _archive_document(verified), _MAX_ARCHIVE_BYTES, "BrowserGym archive")

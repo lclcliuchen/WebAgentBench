@@ -260,12 +260,35 @@ class BrowserGymStoreTests(unittest.TestCase):
             yield SimpleNamespace(version="test-core", execute=execute)
 
         with patch("agentlab.browsergym_store._BrowserGymWorker", worker):
-            receipt = self.store.run(workers=2, limit=2)
+            receipt = self.store.run(workers=2, limit=2, shard=(0, 2))
         self.assertEqual(receipt, {"claimed": 2, "completed": 2, "discarded": 0})
-        self.assertCountEqual(self.executed, [case.case_id for case in self.suite.cases[:2]])
+        self.assertCountEqual(self.executed, [case.case_id for case in self.suite.cases[::2]])
         self.assertEqual(self.store.status()["queued"], 1)
         self.assertEqual(self.store.run()["completed"], 1)
         self.assertEqual(self.store.export().suite.id, self.suite.id)
+
+    def test_positional_shard_runs_and_exports_only_its_declared_jobs(self):
+        self.initialize()
+        first, second = self.suite.cases
+        initial = self.store.partitions(2)
+        self.assertEqual(initial["suite_id"], self.suite.id)
+        self.assertEqual(
+            [group["jobs"][0]["case_id"] for group in initial["partitions"]],
+            [first.case_id, second.case_id],
+        )
+        self.assertEqual(self.store.partitions(3)["partitions"], initial["partitions"])
+        self.assertEqual(self.store.run(shard=(2, 3))["claimed"], 0)
+        self.assertEqual(self.store.run(shard=(1, 2))["completed"], 1)
+        self.assertEqual(self.store.export(shard=(1, 2)).suite.cases, (second,))
+        self.assertEqual(self.store.partitions(2), initial)
+        with self.assertRaisesRegex(ValueError, "no completed evidence"):
+            self.store.export(shard=(0, 2), allow_partial=True)
+        with self.assertRaisesRegex(ValueError, "no planned cases"):
+            self.store.export(shard=(2, 3), allow_partial=True)
+        with self.assertRaisesRegex(ValueError, "Shard requires"):
+            self.store.run(shard=(2, 2))
+        self.assertEqual(self.store.run(shard=(0, 2))["completed"], 1)
+        self.assertEqual(self.store.export().suite.cases, (first, second))
 
     @unittest.skipUnless(os.name == "posix", "worker process groups require POSIX")
     def test_parallel_workers_attempt_a_failed_job_once_per_invocation(self):

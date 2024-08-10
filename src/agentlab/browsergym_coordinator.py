@@ -16,7 +16,7 @@ class _LocalWorkers:
         self._positions = []
         self._lock = Lock()
 
-    def claim(self, claim_next, suite, lease_seconds, *, after, attempt_limit):
+    def claim(self, claim_next, suite, lease_seconds, *, after, attempt_limit, shard):
         with self._lock:
             if self.stop.is_set() or (
                 self.limit is not None and len(self._positions) >= self.limit
@@ -28,6 +28,7 @@ class _LocalWorkers:
                 after=after,
                 attempt_limit=attempt_limit,
                 skipped=tuple(self._positions),
+                shard=shard,
             )
             if claim is not None:
                 self._positions.append(claim.position)
