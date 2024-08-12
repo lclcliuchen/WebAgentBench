@@ -80,6 +80,7 @@ from .browsergym_inference import (
     analyze_browsergym_study,
     verify_browsergym_study_inference,
 )
+from .browsergym_merge import merge_browsergym_traces
 from .browsergym_model import (
     BrowserGymModelRun,
     replay_browsergym_model,
@@ -188,6 +189,7 @@ __all__ = [
     "evaluate_browsergym_policy_fit",
     "load_browser_study_analysis",
     "merge_browser_study_archives",
+    "merge_browsergym_traces",
     "replay_browser_trace",
     "replay_browser_policy",
     "replay_browser_visual",
