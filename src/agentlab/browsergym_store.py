@@ -20,6 +20,7 @@ from .browsergym import (
     _identity,
     _Images,
     _select_evidence,
+    _validated_evidence,
     _verify_packages,
     _verify_trace,
 )
@@ -28,6 +29,7 @@ from .browsergym_coordinator import (
     MAX_BROWSERGYM_WORKERS,
     _LocalWorkers,
 )
+from .browsergym_merge import _require_suite_subset
 from .browsergym_runtime import (
     BROWSERGYM_CASE_FAILURES,
     _BrowserGymCaseError,
@@ -411,22 +413,25 @@ class BrowserGymRunStore(_LeasedStore):
         return count
 
     def _bind_chromium(self, workload_id, chromium):
-        runtime_id = _runtime_id(workload_id, chromium)
         with self._transaction(write=True):
-            row = self.connection.execute(
-                "SELECT workload_id, chromium, runtime_id FROM workload WHERE id = 1"
-            ).fetchone()
-            if row is None or row["workload_id"] != workload_id:
-                raise ValueError("BrowserGym store workload changed")
-            if row["chromium"] is None and row["runtime_id"] is None:
-                self.connection.execute(
-                    "UPDATE workload SET chromium = ?, runtime_id = ? WHERE id = 1",
-                    (chromium, runtime_id),
-                )
-            elif (row["chromium"], row["runtime_id"]) != (chromium, runtime_id):
-                raise ValueError(
-                    f"BrowserGym store requires Chromium {row['chromium']} but worker uses {chromium}"
-                )
+            return self._record_runtime(workload_id, chromium)
+
+    def _record_runtime(self, workload_id, chromium):
+        runtime_id = _runtime_id(workload_id, chromium)
+        row = self.connection.execute(
+            "SELECT workload_id, chromium, runtime_id FROM workload WHERE id = 1"
+        ).fetchone()
+        if row is None or row["workload_id"] != workload_id:
+            raise ValueError("BrowserGym store workload changed")
+        if row["chromium"] is None and row["runtime_id"] is None:
+            self.connection.execute(
+                "UPDATE workload SET chromium = ?, runtime_id = ? WHERE id = 1",
+                (chromium, runtime_id),
+            )
+        elif (row["chromium"], row["runtime_id"]) != (chromium, runtime_id):
+            raise ValueError(
+                f"BrowserGym store requires Chromium {row['chromium']} but received {chromium}"
+            )
         return runtime_id
 
     def _claim_next(
@@ -481,30 +486,95 @@ class BrowserGymRunStore(_LeasedStore):
         with self._transaction(write=True):
             if not self._delete_claim(claim.position, claim.token):
                 return False
-            changed = self.connection.execute(
-                "UPDATE cases SET evidence = ?, evidence_id = ? "
-                "WHERE position = ? AND case_id = ? AND evidence IS NULL "
-                "AND ? = (SELECT runtime_id FROM workload WHERE id = 1)",
-                (
-                    json_text(evidence),
-                    _evidence_id(runtime_id, claim.position, evidence),
-                    claim.position,
-                    claim.case_id,
-                    runtime_id,
-                ),
-            ).rowcount
-            if changed != 1:
-                raise ValueError("BrowserGym store case or runtime changed during the claim")
-            for digest, data in images.pngs.items():
-                prior = self.connection.execute(
-                    "SELECT content FROM images WHERE digest = ?", (digest,)
-                ).fetchone()
-                if prior is None:
-                    self.connection.execute("INSERT INTO images VALUES (?, ?)", (digest, data))
-                elif prior["content"] != data:
-                    raise ValueError("BrowserGym store image differs from its recorded checksum")
-            self._image_count()
+            self._store_evidence(claim.position, claim.case_id, runtime_id, evidence)
+            self._store_images(images.pngs.items())
         return True
+
+    def _store_evidence(self, position, case_id, runtime_id, evidence):
+        changed = self.connection.execute(
+            "UPDATE cases SET evidence = ?, evidence_id = ? "
+            "WHERE position = ? AND case_id = ? AND evidence IS NULL "
+            "AND ? = (SELECT runtime_id FROM workload WHERE id = 1)",
+            (
+                json_text(evidence),
+                _evidence_id(runtime_id, position, evidence),
+                position,
+                case_id,
+                runtime_id,
+            ),
+        ).rowcount
+        if changed != 1:
+            raise ValueError("BrowserGym store case or runtime changed before publishing evidence")
+
+    def _store_images(self, images):
+        for digest, data in images:
+            prior = self.connection.execute(
+                "SELECT content FROM images WHERE digest = ?", (digest,)
+            ).fetchone()
+            if prior is None:
+                self.connection.execute("INSERT INTO images VALUES (?, ?)", (digest, data))
+            elif prior["content"] != data:
+                raise ValueError("BrowserGym store image differs from its recorded checksum")
+        self._image_count()
+
+    def import_trace(self, trace: BrowserGymTrace) -> dict:
+        """Retain verified trace cases and return the remaining jobs to normal scheduling."""
+        if not isinstance(trace, BrowserGymTrace):
+            raise ValueError("BrowserGym trace import requires a portable trace")
+        incoming = _validated_evidence(trace)
+        report = incoming.to_dict()
+        runtime = report["runtime"]
+        counts = {
+            "source_trace_id": incoming.id,
+            "imported": 0,
+            "already_recorded": 0,
+            "revoked_leases": 0,
+        }
+        with self._transaction(write=True):
+            snapshot = self._load_snapshot()
+            self._check_queue(snapshot.suite)
+            self._failures(snapshot)
+            controls = self._controls(snapshot)
+            _require_suite_subset(snapshot.suite, incoming)
+            if (
+                incoming.dataset.id != snapshot.dataset.id
+                or runtime["packages"] != snapshot.packages
+            ):
+                raise ValueError(
+                    "BrowserGym trace import requires the sealed dataset and package versions"
+                )
+            version = runtime["chromium"]
+            runtime_id = self._record_runtime(snapshot.workload_id, version)
+            jobs = {
+                row["case_id"]: row
+                for row in self.connection.execute(
+                    "SELECT position, case_id, evidence, evidence_id FROM cases"
+                )
+            }
+            for evidence in report["cases"]:
+                case_id = evidence["id"]
+                job = jobs[case_id]
+                position = job["position"]
+                if job["evidence"] is not None:
+                    if (
+                        json_text(evidence) != job["evidence"]
+                        or _evidence_id(runtime_id, position, evidence) != job["evidence_id"]
+                    ):
+                        raise ValueError(
+                            f"BrowserGym imported evidence conflicts for case {case_id!r}"
+                        )
+                    counts["already_recorded"] += 1
+                    continue
+                if controls.get(position, {}).get("transition") == "cancelled":
+                    raise ValueError(f"BrowserGym cannot import a cancelled case {case_id!r}")
+                counts["revoked_leases"] += self.connection.execute(
+                    "DELETE FROM worker_leases WHERE position = ?", (position,)
+                ).rowcount
+                self._store_evidence(position, case_id, runtime_id, evidence)
+                counts["imported"] += 1
+            self._store_images(incoming._images)
+            self._verified_trace(replace(snapshot, chromium=version, runtime_id=runtime_id))
+        return counts
 
     @contextmanager
     def _session(self, snapshot, worker_timeout, stop=None):
