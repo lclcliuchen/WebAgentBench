@@ -189,41 +189,58 @@ class BrowserGymRunStore(_LeasedStore):
         plan = _validated_plan(dataset, plan)
         suite = BrowserGymSuite.from_dict(suite.to_dict())
         suite.require_plan(plan)
-        definition = _definition(dataset, plan, suite, _check_dependencies())
+        packages = _check_dependencies()
+        with self._transaction(write=True):
+            return self._initialize_workload(dataset, plan, suite, packages)
+
+    def _initialize_workload(self, dataset, plan, suite, packages):
+        definition = _definition(dataset, plan, suite, packages)
         workload_id = fingerprint(definition)
         payload = json_text(definition)
         if len(payload.encode("utf-8")) > _MAX_ARCHIVE_BYTES:
             raise ValueError("BrowserGym store workload exceeds its byte budget")
-        with self._transaction(write=True):
-            identity = self._format()
-            if identity in _FORMATS:
-                if self._load_snapshot().workload_id != workload_id:
-                    raise ValueError("BrowserGym store already contains a different workload")
-                self._upgrade()
-                return False
-            if (
-                identity != (0, 0)
-                or self.connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
-                is not None
-            ):
-                raise ValueError("The file is not an empty or supported AgentLab BrowserGym store")
-            for statement in _SCHEMA:
-                self.connection.execute(statement)
-            self.connection.execute(
-                "INSERT INTO workload (id, definition, workload_id) VALUES (1, ?, ?)",
-                (payload, workload_id),
-            )
-            self.connection.executemany(
-                "INSERT INTO fixtures VALUES (?, ?)",
-                ((fixture.path, fixture.body) for fixture in plan.fixtures),
-            )
-            self.connection.executemany(
-                "INSERT INTO cases (position, case_id) VALUES (?, ?)",
-                ((position, case.case_id) for position, case in enumerate(suite.cases)),
-            )
-            self.connection.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
-            self.connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+        identity = self._format()
+        if identity in _FORMATS:
+            if self._load_snapshot().workload_id != workload_id:
+                raise ValueError("BrowserGym store already contains a different workload")
+            self._upgrade()
+            return False
+        if (
+            identity != (0, 0)
+            or self.connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone() is not None
+        ):
+            raise ValueError("The file is not an empty or supported AgentLab BrowserGym store")
+        for statement in _SCHEMA:
+            self.connection.execute(statement)
+        self.connection.execute(
+            "INSERT INTO workload (id, definition, workload_id) VALUES (1, ?, ?)",
+            (payload, workload_id),
+        )
+        self.connection.executemany(
+            "INSERT INTO fixtures VALUES (?, ?)",
+            ((fixture.path, fixture.body) for fixture in plan.fixtures),
+        )
+        self.connection.executemany(
+            "INSERT INTO cases (position, case_id) VALUES (?, ?)",
+            ((position, case.case_id) for position, case in enumerate(suite.cases)),
+        )
+        self.connection.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
+        self.connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
         return True
+
+    def initialize_from_trace(self, suite: BrowserGymSuite, trace: BrowserGymTrace) -> dict:
+        """Restore a sealed queue from the full suite and portable trace fixture bytes."""
+        if not isinstance(suite, BrowserGymSuite) or not isinstance(trace, BrowserGymTrace):
+            raise ValueError("BrowserGym queue recovery requires a suite and a portable trace")
+        suite = BrowserGymSuite.from_dict(suite.to_dict())
+        verified = _validated_evidence(trace)
+        suite.require_plan(verified.plan)
+        report = verified.to_dict()
+        with self._transaction(write=True):
+            created = self._initialize_workload(
+                verified.dataset, verified.plan, suite, report["runtime"]["packages"]
+            )
+            return {"created": created, **self._import_verified(verified, report)}
 
     def _upgrade(self):
         version = self._format()[1]
@@ -523,57 +540,55 @@ class BrowserGymRunStore(_LeasedStore):
             raise ValueError("BrowserGym trace import requires a portable trace")
         incoming = _validated_evidence(trace)
         report = incoming.to_dict()
+        with self._transaction(write=True):
+            return self._import_verified(incoming, report)
+
+    def _import_verified(self, incoming, report):
         runtime = report["runtime"]
         counts = {
-            "source_trace_id": incoming.id,
+            "source_trace_id": report["trace_id"],
             "imported": 0,
             "already_recorded": 0,
             "revoked_leases": 0,
         }
-        with self._transaction(write=True):
-            snapshot = self._load_snapshot()
-            self._check_queue(snapshot.suite)
-            self._failures(snapshot)
-            controls = self._controls(snapshot)
-            _require_suite_subset(snapshot.suite, incoming)
-            if (
-                incoming.dataset.id != snapshot.dataset.id
-                or runtime["packages"] != snapshot.packages
-            ):
-                raise ValueError(
-                    "BrowserGym trace import requires the sealed dataset and package versions"
-                )
-            version = runtime["chromium"]
-            runtime_id = self._record_runtime(snapshot.workload_id, version)
-            jobs = {
-                row["case_id"]: row
-                for row in self.connection.execute(
-                    "SELECT position, case_id, evidence, evidence_id FROM cases"
-                )
-            }
-            for evidence in report["cases"]:
-                case_id = evidence["id"]
-                job = jobs[case_id]
-                position = job["position"]
-                if job["evidence"] is not None:
-                    if (
-                        json_text(evidence) != job["evidence"]
-                        or _evidence_id(runtime_id, position, evidence) != job["evidence_id"]
-                    ):
-                        raise ValueError(
-                            f"BrowserGym imported evidence conflicts for case {case_id!r}"
-                        )
-                    counts["already_recorded"] += 1
-                    continue
-                if controls.get(position, {}).get("transition") == "cancelled":
-                    raise ValueError(f"BrowserGym cannot import a cancelled case {case_id!r}")
-                counts["revoked_leases"] += self.connection.execute(
-                    "DELETE FROM worker_leases WHERE position = ?", (position,)
-                ).rowcount
-                self._store_evidence(position, case_id, runtime_id, evidence)
-                counts["imported"] += 1
-            self._store_images(incoming._images)
-            self._verified_trace(replace(snapshot, chromium=version, runtime_id=runtime_id))
+        snapshot = self._load_snapshot()
+        self._check_queue(snapshot.suite)
+        self._failures(snapshot)
+        controls = self._controls(snapshot)
+        _require_suite_subset(snapshot.suite, incoming)
+        if incoming.dataset.id != snapshot.dataset.id or runtime["packages"] != snapshot.packages:
+            raise ValueError(
+                "BrowserGym trace import requires the sealed dataset and package versions"
+            )
+        version = runtime["chromium"]
+        runtime_id = self._record_runtime(snapshot.workload_id, version)
+        jobs = {
+            row["case_id"]: row
+            for row in self.connection.execute(
+                "SELECT position, case_id, evidence, evidence_id FROM cases"
+            )
+        }
+        for evidence in report["cases"]:
+            case_id = evidence["id"]
+            job = jobs[case_id]
+            position = job["position"]
+            if job["evidence"] is not None:
+                if (
+                    json_text(evidence) != job["evidence"]
+                    or _evidence_id(runtime_id, position, evidence) != job["evidence_id"]
+                ):
+                    raise ValueError(f"BrowserGym imported evidence conflicts for case {case_id!r}")
+                counts["already_recorded"] += 1
+                continue
+            if controls.get(position, {}).get("transition") == "cancelled":
+                raise ValueError(f"BrowserGym cannot import a cancelled case {case_id!r}")
+            counts["revoked_leases"] += self.connection.execute(
+                "DELETE FROM worker_leases WHERE position = ?", (position,)
+            ).rowcount
+            self._store_evidence(position, case_id, runtime_id, evidence)
+            counts["imported"] += 1
+        self._store_images(incoming._images)
+        self._verified_trace(replace(snapshot, chromium=version, runtime_id=runtime_id))
         return counts
 
     @contextmanager

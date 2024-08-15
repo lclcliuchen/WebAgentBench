@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -63,3 +64,36 @@ class BrowserGymImportTests(unittest.TestCase):
         self.assertEqual(self.store.import_trace(self.reference)["imported"], 2)
         self.assertEqual(self.store.verify()["control_events"], 2)
         self.assertEqual(self.store.export(), self.reference)
+
+    def test_rebuilds_the_queue_from_portable_fixture_bytes_without_local_runtime(self):
+        first, _ = self.parts
+        path = self.database.with_name("restored.db")
+        with (
+            patch(
+                "agentlab.browsergym_store._check_dependencies",
+                side_effect=AssertionError(
+                    "restoring evidence should not inspect the local browser"
+                ),
+            ),
+            BrowserGymRunStore(path, create=True) as restored,
+        ):
+            result = restored.initialize_from_trace(self.reference.suite, first)
+            self.assertTrue(result["created"])
+            self.assertEqual(result["imported"], 1)
+            self.assertEqual(restored.partitions(2), self.store.partitions(2))
+            self.assertEqual(restored.status()["queued"], 1)
+            self.assertEqual(restored.export(allow_partial=True), first)
+            retried = restored.initialize_from_trace(self.reference.suite, first)
+            self.assertFalse(retried["created"])
+            self.assertEqual(retried["already_recorded"], 1)
+
+    def test_bad_restore_leaves_the_new_database_empty_for_retry(self):
+        suite = self.reference.suite
+        first, _ = self.parts
+        wrong = replace(suite.cases[0], seed=suite.cases[0].seed + 1)
+        mismatch = replace(suite, cases=(wrong, suite.cases[1]))
+        with BrowserGymRunStore(self.database.with_name("fresh.db"), create=True) as restored:
+            with self.assertRaisesRegex(ValueError, "case order or contract"):
+                restored.initialize_from_trace(mismatch, first)
+            self.assertEqual(restored._format(), (0, 0))
+            self.assertTrue(restored.initialize_from_trace(suite, first)["created"])
