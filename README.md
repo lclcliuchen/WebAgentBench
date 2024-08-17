@@ -311,6 +311,9 @@ For longer suites, the [durable BrowserGym queue](docs/browsergym-queue.md)
 seals the inputs and retains each verified case as it finishes. Resume an
 interrupted worker from the SQLite store and export an archive that opens with
 the same replay and comparison commands.
+Use the [shard and recovery commands](docs/browsergym-shards.md) to distribute
+one suite across separate queues, merge trace fragments, and restore missing
+work from an archive.
 
 The [keyboard intake suite](docs/browsergym-keyboard.md) runs Enter and Escape
 against a local form. It verifies accepted and rejected references, cancellation,

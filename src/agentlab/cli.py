@@ -90,6 +90,7 @@ from .browsergym_inference import (
     analyze_browsergym_study,
     verify_browsergym_study_inference,
 )
+from .browsergym_merge import merge_browsergym_traces
 from .browsergym_model import (
     BrowserGymModelRun,
     replay_browsergym_model,
@@ -848,10 +849,12 @@ _BROWSERGYM_STORE_COMMANDS = {
     "browsergym-work": "run available BrowserGym cases through local Chromium",
     "browsergym-status": "read BrowserGym queue progress and lease state",
     "browsergym-jobs": "list sealed BrowserGym job IDs and their current state",
+    "browsergym-partitions": "list the nonempty shards of the sealed BrowserGym schedule",
     "browsergym-cancel": "cancel an unfinished BrowserGym job by its sealed ID",
     "browsergym-requeue": "return a cancelled BrowserGym job to the queue",
     "browsergym-verify": "verify the sealed workload and recorded BrowserGym evidence",
     "browsergym-export": "write the complete portable BrowserGym trace",
+    "browsergym-import": "retain verified BrowserGym case evidence in an existing queue",
 }
 
 
@@ -876,11 +879,27 @@ def _add_browsergym_store_commands(commands):
             )
             command.add_argument("--retry-failed", action="store_true")
             command.add_argument("--max-attempts", type=int, default=DEFAULT_BROWSERGYM_ATTEMPTS)
+        if name in ("browsergym-work", "browsergym-export"):
+            command.add_argument("--shard", type=_shard, default=(0, 1), metavar="INDEX/COUNT")
+        if name == "browsergym-partitions":
+            command.add_argument("--count", type=int, required=True)
         if name in ("browsergym-cancel", "browsergym-requeue"):
             command.add_argument("job_id")
         if name == "browsergym-export":
             command.add_argument("output", type=Path)
             command.add_argument("--allow-partial", action="store_true")
+        if name == "browsergym-import":
+            command.add_argument("archive", type=Path)
+    recovery = commands.add_parser(
+        "browsergym-restore", help="rebuild a queue from its suite and a portable trace"
+    )
+    for field in ("suite", "archive", "store"):
+        recovery.add_argument(field, type=Path)
+    merge = commands.add_parser("browsergym-merge", help="assemble compatible BrowserGym traces")
+    merge.add_argument("suite", type=Path)
+    merge.add_argument("output", type=Path)
+    merge.add_argument("archives", type=Path, nargs="+")
+    merge.add_argument("--allow-partial", action="store_true")
     report = commands.add_parser("browsergym-study-report", help="compare verified study policies")
     verify = commands.add_parser("browsergym-study-verify", help="recompute a saved study report")
     inference = commands.add_parser(
@@ -958,7 +977,12 @@ def _browsergym_store(args):
             status["study_id"] = study.id
         return status
 
-    mutating = command in ("browsergym-work", "browsergym-cancel", "browsergym-requeue")
+    mutating = command in (
+        "browsergym-work",
+        "browsergym-cancel",
+        "browsergym-requeue",
+        "browsergym-import",
+    )
     with BrowserGymRunStore(args.store, readonly=not mutating) as store:
         if command == "browsergym-work":
             return store.run(
@@ -968,20 +992,25 @@ def _browsergym_store(args):
                 max_attempts=args.max_attempts,
                 worker_timeout=args.worker_timeout,
                 workers=args.workers,
+                shard=args.shard,
             )
         if command == "browsergym-status":
             return store.status()
         if command == "browsergym-jobs":
             return store.jobs()
+        if command == "browsergym-partitions":
+            return store.partitions(args.count)
         if command in ("browsergym-cancel", "browsergym-requeue"):
             control = store.cancel if command == "browsergym-cancel" else store.requeue
             return {"job_id": args.job_id, "changed": control(args.job_id)}
         if command == "browsergym-verify":
             return store.verify()
+        if command == "browsergym-import":
+            return store.import_trace(BrowserGymTrace.load(args.archive))
         _require_visual_output(
             args.output, _browsergym_database_paths(args.store), label="BrowserGym trace"
         )
-        trace = store.export(allow_partial=args.allow_partial)
+        trace = store.export(allow_partial=args.allow_partial, shard=args.shard)
     trace.save(args.output)
     return {"trace_id": trace.id, "cases": len(trace.suite.cases)}
 
@@ -1246,6 +1275,25 @@ def _benchmark(args):
         return replay_browsergym_trace(BrowserGymTrace.load(args.archive), rerun=args.rerun)
     if command in _BROWSERGYM_STORE_COMMANDS:
         return _browsergym_store(args)
+    if command == "browsergym-restore":
+        for path in _browsergym_database_paths(args.store):
+            _require_visual_output(path, (args.suite, args.archive), label="BrowserGym store")
+        suite = BrowserGymSuite.load(args.suite)
+        trace = BrowserGymTrace.load(args.archive)
+        with BrowserGymRunStore(args.store, create=True) as store:
+            return store.initialize_from_trace(suite, trace)
+    if command == "browsergym-merge":
+        _require_visual_output(
+            args.output, (args.suite, *args.archives), label="BrowserGym merged trace"
+        )
+        suite = BrowserGymSuite.load(args.suite)
+        merged = merge_browsergym_traces(
+            suite,
+            (BrowserGymTrace.load(path) for path in args.archives),
+            allow_partial=args.allow_partial,
+        )
+        merged.save(args.output)
+        return {"trace_id": merged.id, "cases": len(merged.suite.cases)}
     if command == "browsergym-protocol-compile":
         return BrowserGymProtocol.load(args.protocol).study(args.phase).to_dict()
     if command in ("browsergym-protocol-audit", "browsergym-protocol-verify-audit"):
