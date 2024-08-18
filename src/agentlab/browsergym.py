@@ -340,12 +340,7 @@ def _load(path):
     return _restore_bundle(_read_json(path, _MAX_ARCHIVE_BYTES))
 
 
-def _restore_bundle(bundle):
-    _fields(
-        bundle,
-        {"dataset", "plan", "suite", "fixtures", "images", "trace"},
-        "Portable BrowserGym archive",
-    )
+def _restore_inputs(bundle):
     dataset = BenchmarkDataset.from_dict(bundle["dataset"])
     suite = BrowserGymSuite.from_dict(bundle["suite"])
     document = bundle["plan"]
@@ -374,6 +369,16 @@ def _restore_bundle(bundle):
     for name, value in (("dataset", dataset), ("plan", plan), ("suite", suite)):
         if json_text(bundle[name]) != json_text(value.to_dict()):
             raise ValueError(f"BrowserGym archive {name} is not canonical")
+    return dataset, plan, suite
+
+
+def _restore_bundle(bundle):
+    _fields(
+        bundle,
+        {"dataset", "plan", "suite", "fixtures", "images", "trace"},
+        "Portable BrowserGym archive",
+    )
+    dataset, plan, suite = _restore_inputs(bundle)
     images = _Images()
     for digest, body in _asset_map(
         bundle["images"],

@@ -109,6 +109,7 @@ from .browsergym_study import (
     compare_browsergym_study,
     verify_browsergym_study,
 )
+from .browsergym_workload import BrowserGymWorkload
 from .comparison import compare_experiments
 from .miniwob import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
@@ -143,6 +144,7 @@ __all__ = [
     "BrowserVisualSpec",
     "BrowserGymSuite",
     "BrowserGymTrace",
+    "BrowserGymWorkload",
     "BrowserGymRunStore",
     "BrowserGymStudy",
     "BrowserGymPolicy",

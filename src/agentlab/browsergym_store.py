@@ -43,6 +43,7 @@ from .browsergym_worker import (
     _BrowserGymWorker,
     _job_id,
 )
+from .browsergym_workload import BrowserGymWorkload, _definition
 from .model import _fields, _label, fingerprint, json_text, load_json
 from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
 
@@ -103,15 +104,6 @@ _READY = (
     "ORDER BY sequence DESC LIMIT 1), 'requeued') = 'requeued' "
     "AND cases.position % ? = ? "
 )
-
-
-def _definition(dataset, plan, suite, packages):
-    return {
-        "dataset": dataset.to_dict(),
-        "plan": plan.to_dict(),
-        "suite": suite.to_dict(),
-        "packages": packages,
-    }
 
 
 def _runtime_id(workload_id, chromium):
@@ -241,6 +233,27 @@ class BrowserGymRunStore(_LeasedStore):
                 verified.dataset, verified.plan, suite, report["runtime"]["packages"]
             )
             return {"created": created, **self._import_verified(verified, report)}
+
+    def workload(self) -> BrowserGymWorkload:
+        """Read the portably sealed inputs for dispatching this queue elsewhere."""
+        with self._transaction():
+            snapshot = self._load_snapshot()
+            self._check_queue(snapshot.suite)
+        return BrowserGymWorkload.from_inputs(
+            snapshot.dataset, snapshot.plan, snapshot.suite, snapshot.packages
+        )
+
+    def initialize_from_workload(self, workload: BrowserGymWorkload) -> bool:
+        """Create an empty execution queue from a verified offline workload package."""
+        if not isinstance(workload, BrowserGymWorkload):
+            raise ValueError("BrowserGym workload setup requires a portable workload")
+        sealed = workload.from_inputs(
+            workload.dataset, workload.plan, workload.suite, workload.packages
+        )
+        with self._transaction(write=True):
+            return self._initialize_workload(
+                sealed.dataset, sealed.plan, sealed.suite, sealed.packages
+            )
 
     def _upgrade(self):
         version = self._format()[1]
