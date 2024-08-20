@@ -131,6 +131,7 @@ from .browsergym_study import (
     verify_browsergym_study,
 )
 from .browsergym_suite import _read_json
+from .browsergym_workload import BrowserGymWorkload
 from .miniwob import MiniWoBSuite, load_miniwob_trace, replay_miniwob, run_miniwob
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_registry import audit_miniwob_registry
@@ -850,6 +851,7 @@ _BROWSERGYM_STORE_COMMANDS = {
     "browsergym-status": "read BrowserGym queue progress and lease state",
     "browsergym-jobs": "list sealed BrowserGym job IDs and their current state",
     "browsergym-partitions": "list the nonempty shards of the sealed BrowserGym schedule",
+    "browsergym-pack": "write a portable package with the sealed workload and fixture bytes",
     "browsergym-cancel": "cancel an unfinished BrowserGym job by its sealed ID",
     "browsergym-requeue": "return a cancelled BrowserGym job to the queue",
     "browsergym-verify": "verify the sealed workload and recorded BrowserGym evidence",
@@ -883,6 +885,8 @@ def _add_browsergym_store_commands(commands):
             command.add_argument("--shard", type=_shard, default=(0, 1), metavar="INDEX/COUNT")
         if name == "browsergym-partitions":
             command.add_argument("--count", type=int, required=True)
+        if name == "browsergym-pack":
+            command.add_argument("output", type=Path)
         if name in ("browsergym-cancel", "browsergym-requeue"):
             command.add_argument("job_id")
         if name == "browsergym-export":
@@ -895,6 +899,11 @@ def _add_browsergym_store_commands(commands):
     )
     for field in ("suite", "archive", "store"):
         recovery.add_argument(field, type=Path)
+    unpack = commands.add_parser(
+        "browsergym-unpack", help="initialize a worker queue from a pre-run workload package"
+    )
+    unpack.add_argument("package", type=Path)
+    unpack.add_argument("store", type=Path)
     merge = commands.add_parser("browsergym-merge", help="assemble compatible BrowserGym traces")
     merge.add_argument("suite", type=Path)
     merge.add_argument("output", type=Path)
@@ -1000,6 +1009,19 @@ def _browsergym_store(args):
             return store.jobs()
         if command == "browsergym-partitions":
             return store.partitions(args.count)
+        if command == "browsergym-pack":
+            _require_visual_output(
+                args.output,
+                _browsergym_database_paths(args.store),
+                label="BrowserGym workload package",
+            )
+            workload = store.workload()
+            workload.save(args.output)
+            return {
+                "workload_id": workload.id,
+                "suite_id": workload.suite.id,
+                "cases": len(workload.suite.cases),
+            }
         if command in ("browsergym-cancel", "browsergym-requeue"):
             control = store.cancel if command == "browsergym-cancel" else store.requeue
             return {"job_id": args.job_id, "changed": control(args.job_id)}
@@ -1282,6 +1304,13 @@ def _benchmark(args):
         trace = BrowserGymTrace.load(args.archive)
         with BrowserGymRunStore(args.store, create=True) as store:
             return store.initialize_from_trace(suite, trace)
+    if command == "browsergym-unpack":
+        for path in _browsergym_database_paths(args.store):
+            _require_visual_output(path, (args.package,), label="BrowserGym store")
+        workload = BrowserGymWorkload.load(args.package)
+        with BrowserGymRunStore(args.store, create=True) as store:
+            created = store.initialize_from_workload(workload)
+            return {"created": created, **store.status()}
     if command == "browsergym-merge":
         _require_visual_output(
             args.output, (args.suite, *args.archives), label="BrowserGym merged trace"

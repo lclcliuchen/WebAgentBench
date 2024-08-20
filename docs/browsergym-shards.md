@@ -1,18 +1,21 @@
 # Run BrowserGym shards and recover from portable evidence
 
-Give each worker the same dataset, fixture plan, and suite. Each queue holds
-the full sealed workload. A positional shard selects case positions modulo
-the shard count. Keep the same shard index and count when restarting a worker.
-Each worker can retain its own SQLite file.
+Pack the dataset, fixture bytes, suite, and package versions before dispatch.
+Every worker can initialize its own SQLite queue from that package. A
+positional shard selects case positions modulo the shard count. Keep the
+same shard index and count when restarting a worker.
 
 ```sh
 dataset=examples/browsergym/dataset.json
 plan=examples/browsergym/plan.json
 suite=examples/browsergym/suite.json
 
+agentlab benchmark browsergym-init "$dataset" "$plan" "$suite" dispatch.db
+agentlab benchmark browsergym-pack dispatch.db workload.json
+
 for index in 0 1
 do
-  agentlab benchmark browsergym-init "$dataset" "$plan" "$suite" "part-$index.db"
+  agentlab benchmark browsergym-unpack workload.json "part-$index.db"
   agentlab benchmark browsergym-partitions "part-$index.db" --count 2
   agentlab benchmark browsergym-work "part-$index.db" --shard "$index/2"
   agentlab benchmark browsergym-export "part-$index.db" "part-$index.json" --shard "$index/2"
@@ -23,6 +26,8 @@ agentlab benchmark browsergym-replay merged.json
 ```
 
 Partitions expose the workload ID and each assigned case, seed, and job ID.
+Packing and unpacking work with the base package. Execution uses the versions
+recorded in the package and binds the Chromium version on the first run.
 Export succeeds when the chosen shard finishes. Use `--allow-partial` to
 checkpoint recorded cases before the shard completes. Merge verifies the
 plan, case contracts, package and browser versions, screenshots, and outcome
