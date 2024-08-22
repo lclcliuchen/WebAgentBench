@@ -12,7 +12,7 @@ from test_browsergym import _cutoff_trace, _inputs
 
 from agentlab import BrowserGymRunStore, run_browsergym_suite
 from agentlab.browser_worker import _WorkerUnavailable
-from agentlab.browsergym import _encoded, _Images
+from agentlab.browsergym import _encoded, _Images, _select_evidence
 from agentlab.browsergym_runtime import _BrowserGymCaseError
 from agentlab.browsergym_worker import _BrowserGymWorker
 
@@ -83,6 +83,46 @@ class BrowserGymWorkerProtocolTests(unittest.TestCase):
     "requires BrowserGym and POSIX process groups",
 )
 class BrowserGymWorkerLiveTests(unittest.TestCase):
+    def test_import_publishes_verified_keyboard_case_and_terminates_its_stale_worker(self):
+        fixtures = Path(__file__).resolve().parents[1] / "examples" / "browsergym" / "keyboard"
+        dataset, plan, suite = _inputs(fixtures)
+        suite = replace(suite, cases=(suite.cases[0], suite.cases[2]))
+        reference = run_browsergym_suite(dataset, plan, suite)
+        arrived = _select_evidence(reference, replace(suite, cases=suite.cases[:1]))
+        execute = _BrowserGymWorker.execute
+        ready = Event()
+        children = []
+
+        def freeze(worker, position, case_id, add_image):
+            children.append(worker._process)
+            os.kill(worker._process.pid, signal.SIGSTOP)
+            ready.set()
+            return execute(worker, position, case_id, add_image)
+
+        def work(database):
+            with BrowserGymRunStore(database) as worker:
+                return worker.run(worker_timeout=15)
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "keyboard.db"
+            with BrowserGymRunStore(database, create=True) as operator:
+                operator.initialize(dataset, plan, suite)
+                with (
+                    ThreadPoolExecutor(max_workers=1) as workers,
+                    patch.object(_BrowserGymWorker, "execute", freeze),
+                ):
+                    pending = workers.submit(work, database)
+                    self.assertTrue(ready.wait(10))
+                    imported = operator.import_trace(arrived)
+                    self.assertEqual((imported["imported"], imported["revoked_leases"]), (1, 1))
+                    self.assertEqual(
+                        pending.result(timeout=5), {"claimed": 1, "completed": 0, "discarded": 1}
+                    )
+                self.assertEqual(children[0].poll(), -signal.SIGKILL)
+                self.assertEqual(operator.verify()["failure_records"], 0)
+                self.assertEqual(operator.run(worker_timeout=15)["completed"], 1)
+                self.assertEqual(operator.export(), reference)
+
     def test_parallel_protocol_failure_stops_a_stalled_peer_without_losing_jobs(self):
         dataset, plan, suite = _inputs()
         suite = replace(suite, cases=suite.cases[:2])
