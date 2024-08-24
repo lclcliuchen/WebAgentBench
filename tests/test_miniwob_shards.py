@@ -1,0 +1,124 @@
+import copy
+import unittest
+
+from agentlab import (
+    MiniWoBSuite,
+    merge_miniwob_traces,
+    partition_miniwob_suite,
+    replay_miniwob,
+)
+from agentlab.miniwob import _FIXED_DEPENDENCIES, _episode_summary, _report
+from agentlab.model import json_text
+
+RUNTIME = {**_FIXED_DEPENDENCIES, "numpy": "2.5.5", "chromium": "160.0.8195.19"}
+
+
+def _suite():
+    return MiniWoBSuite.from_dict(
+        {
+            "schema_version": 1,
+            "name": "official-inputs",
+            "cases": [
+                {
+                    "id": identifier,
+                    "task": task,
+                    "seed": seed,
+                    "max_actions": 1,
+                    "timeout_ms": 5000,
+                    "policy": {"type": "script", "actions": [{"type": "click", "label": "A"}]},
+                }
+                for identifier, task, seed in (
+                    ("gamma", "click-link", 42),
+                    ("alpha", "click-button", 73),
+                    ("beta", "click-button", 42),
+                )
+            ],
+        }
+    )
+
+
+def _trace(suite, *, outcomes=None, runtime=RUNTIME):
+    records = []
+    for case in suite.cases:
+        raw = (outcomes or {}).get(case.identifier, 1.0)
+        goal = "Click the named control."
+        initial = {
+            "labels": ["A", "B"],
+            "checked": [],
+            "value": None,
+            "reward": 0.0,
+            "raw_reward": 0.0,
+            "terminated": False,
+        }
+        if raw is None:
+            records.append(_episode_summary(case, goal, initial, [], "timeout"))
+            continue
+        after = dict(initial, reward=float(raw > 0), raw_reward=raw, terminated=True)
+        step = {"action": {"type": "click", "label": "A"}, "after": after}
+        records.append(_episode_summary(case, goal, initial, [step], "terminated"))
+    return _report(suite, runtime, records)
+
+
+class MiniWoBShardTests(unittest.TestCase):
+    def test_shards_keep_canonical_order_case_contracts_and_required_assets(self):
+        suite = _suite()
+        even = partition_miniwob_suite(suite, (0, 2))
+        odd = partition_miniwob_suite(suite, (1, 2))
+        self.assertEqual(even.cases, suite.cases[::2])
+        self.assertEqual(odd.cases, suite.cases[1::2])
+        self.assertEqual(even.name, odd.name)
+        self.assertEqual(even.assets, suite.assets)
+        self.assertNotIn("miniwob/click-link.html", odd.assets)
+        self.assertEqual(partition_miniwob_suite(suite, (0, 1)).id, suite.id)
+        for shard in ((0, 4), (3, 3), (-1, 2), (False, 1)):
+            with self.subTest(shard=shard), self.assertRaises(ValueError):
+                partition_miniwob_suite(suite, shard)
+
+    def test_merge_reconstructs_serial_record_and_retains_negative_and_cutoff(self):
+        suite = _suite()
+        outcomes = {"beta": -1.0, "gamma": None}
+        parts = [
+            _trace(partition_miniwob_suite(suite, (index, 2)), outcomes=outcomes)
+            for index in range(2)
+        ]
+        merged = merge_miniwob_traces(suite, (parts[1], parts[0], parts[1]))
+        self.assertEqual(json_text(merged), json_text(_trace(suite, outcomes=outcomes)))
+        self.assertEqual(replay_miniwob(suite, merged)["successes"], 1)
+        self.assertEqual(merged["tasks"]["click-link"]["truncated"], 1)
+        self.assertEqual(merged["episodes"][1]["raw_reward"], -1.0)
+        with self.assertRaisesRegex(ValueError, "missing planned cases: beta"):
+            merge_miniwob_traces(suite, parts[:1])
+
+    def test_verified_duplicate_must_have_identical_outcome_and_runtime(self):
+        suite = _suite()
+        first = partition_miniwob_suite(suite, (0, 2))
+        second = partition_miniwob_suite(suite, (1, 2))
+        with self.assertRaisesRegex(ValueError, "conflict for case 'alpha'"):
+            merge_miniwob_traces(suite, (_trace(suite), _trace(first, outcomes={"alpha": -1})))
+        bumped = _trace(second, runtime={**RUNTIME, "chromium": "161.0"})
+        with self.assertRaisesRegex(ValueError, "share the recorded runtime"):
+            merge_miniwob_traces(suite, (_trace(first), bumped))
+
+    def test_forged_metadata_reordering_and_unplanned_cases_are_rejected(self):
+        suite = _suite()
+        subset = partition_miniwob_suite(suite, (0, 2))
+        changed = subset.to_dict()
+        changed["cases"][0]["seed"] = 1729
+        wrong_seed = _trace(MiniWoBSuite.from_dict(changed))
+        with self.assertRaises(ValueError):
+            merge_miniwob_traces(suite, (wrong_seed,))
+        original = _trace(subset)
+        for change in ("assets", "metrics", "order", "duplicate", "unknown"):
+            altered = copy.deepcopy(original)
+            if change == "assets":
+                altered["assets"].pop("miniwob/click-link.html")
+            elif change == "metrics":
+                altered["metrics"]["successes"] = 0
+            elif change == "order":
+                altered["episodes"].reverse()
+            elif change == "duplicate":
+                altered["episodes"][1]["id"] = "alpha"
+            else:
+                altered["episodes"][1]["id"] = "other"
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                merge_miniwob_traces(suite, (_trace(suite), altered))

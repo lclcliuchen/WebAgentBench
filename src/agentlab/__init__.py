@@ -114,6 +114,7 @@ from .comparison import compare_experiments
 from .miniwob import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_registry import audit_miniwob_registry
+from .miniwob_shards import merge_miniwob_traces, partition_miniwob_suite
 from .miniwob_store import MiniWoBRunStore
 from .model import Plan, Sample, Trial
 from .store import ExperimentStore
@@ -192,6 +193,8 @@ __all__ = [
     "load_browser_study_analysis",
     "merge_browser_study_archives",
     "merge_browsergym_traces",
+    "merge_miniwob_traces",
+    "partition_miniwob_suite",
     "replay_browser_trace",
     "replay_browser_policy",
     "replay_browser_visual",
