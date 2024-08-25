@@ -1,5 +1,10 @@
 import copy
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
 
 from agentlab import (
     MiniWoBSuite,
@@ -7,6 +12,7 @@ from agentlab import (
     partition_miniwob_suite,
     replay_miniwob,
 )
+from agentlab.cli import main
 from agentlab.miniwob import _FIXED_DEPENDENCIES, _episode_summary, _report
 from agentlab.model import json_text
 
@@ -122,3 +128,46 @@ class MiniWoBShardTests(unittest.TestCase):
                 altered["episodes"][1]["id"] = "other"
             with self.subTest(change=change), self.assertRaises(ValueError):
                 merge_miniwob_traces(suite, (_trace(suite), altered))
+
+
+class MiniWoBShardCliTests(unittest.TestCase):
+    def test_cli_merges_and_replays_without_assets(self):
+        suite = _suite()
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            manifest, target = root / "suite.json", root / "merged.json"
+            manifest.write_text(json_text(suite.to_dict()), encoding="ascii")
+            fragments = []
+            for index in range(2):
+                with redirect_stdout(StringIO()) as stream:
+                    main(["benchmark", "miniwob-shard", str(manifest), f"{index}/2"])
+                subset = MiniWoBSuite.from_dict(json.loads(stream.getvalue()))
+                path = root / f"part-{index}.json"
+                path.write_text(json_text(_trace(subset)), encoding="ascii")
+                fragments.append(str(path))
+            with redirect_stdout(StringIO()) as stream:
+                main(["benchmark", "miniwob-merge", str(manifest), str(target), *fragments[::-1]])
+            expected = _trace(suite)
+            self.assertEqual(target.read_text(encoding="ascii"), json_text(expected) + "\n")
+            self.assertEqual(json.loads(stream.getvalue())["run_id"], expected["run_id"])
+            with redirect_stdout(StringIO()) as stream:
+                main(["benchmark", "miniwob-replay", str(manifest), str(target)])
+            self.assertEqual(json.loads(stream.getvalue())["episodes"], 3)
+
+    def test_failed_merge_preserves_existing_output_and_input_files(self):
+        suite = _suite()
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            manifest, target, fragment = (root / name for name in ("suite", "target", "fragment"))
+            manifest.write_text(json_text(suite.to_dict()), encoding="ascii")
+            part = json_text(_trace(partition_miniwob_suite(suite, (0, 2))))
+            fragment.write_text(part, encoding="ascii")
+            target.write_text("previous result", encoding="ascii")
+            for output, expected in ((target, "missing planned cases"), (fragment, "its inputs")):
+                argv = ["benchmark", "miniwob-merge", str(manifest), str(output), str(fragment)]
+                with redirect_stderr(StringIO()) as stream, self.assertRaises(SystemExit) as error:
+                    main(argv)
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn(expected, stream.getvalue())
+            self.assertEqual(target.read_text(encoding="ascii"), "previous result")
+            self.assertEqual(fragment.read_text(encoding="ascii"), part)

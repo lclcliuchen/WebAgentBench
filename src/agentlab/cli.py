@@ -66,6 +66,7 @@ from .browser_visual_report import (
 from .browsergym import (
     BrowserGymSuite,
     BrowserGymTrace,
+    _write_archive_bytes,
     replay_browsergym_trace,
     run_browsergym_suite,
 )
@@ -132,9 +133,16 @@ from .browsergym_study import (
 )
 from .browsergym_suite import _read_json
 from .browsergym_workload import BrowserGymWorkload
-from .miniwob import MiniWoBSuite, load_miniwob_trace, replay_miniwob, run_miniwob
+from .miniwob import (
+    _RUN_BYTES,
+    MiniWoBSuite,
+    load_miniwob_trace,
+    replay_miniwob,
+    run_miniwob,
+)
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_registry import audit_miniwob_registry
+from .miniwob_shards import merge_miniwob_traces, partition_miniwob_suite
 from .miniwob_store import DEFAULT_MINIWOB_LEASE_SECONDS, MiniWoBRunStore
 from .model import Plan, json_text, load_json
 from .store import STATES, ExperimentStore
@@ -641,6 +649,17 @@ def _parser():
     miniwob_export.add_argument(
         "--suite", action="store_true", help="export the original suite manifest"
     )
+    miniwob_shard = benchmark_commands.add_parser(
+        "miniwob-shard", help="export a positional subset of a MiniWoB suite"
+    )
+    miniwob_shard.add_argument("suite", type=Path)
+    miniwob_shard.add_argument("shard", type=_shard, metavar="INDEX/COUNT")
+    miniwob_merge = benchmark_commands.add_parser(
+        "miniwob-merge", help="assemble complete verified MiniWoB traces"
+    )
+    miniwob_merge.add_argument("suite", type=Path)
+    miniwob_merge.add_argument("output", type=Path)
+    miniwob_merge.add_argument("fragments", type=Path, nargs="+")
     return parser
 
 
@@ -1447,6 +1466,18 @@ def _benchmark(args):
         with MiniWoBRunStore(args.store, create=True) as store:
             created = store.initialize(suite, args.assets)
             return {"created": created, **store.status()}
+    if command == "miniwob-shard":
+        return partition_miniwob_suite(MiniWoBSuite.load(args.suite), args.shard).to_dict()
+    if command == "miniwob-merge":
+        _require_visual_output(
+            args.output, (args.suite, *args.fragments), label="MiniWoB merged trace"
+        )
+        merged = merge_miniwob_traces(
+            MiniWoBSuite.load(args.suite), (load_miniwob_trace(path) for path in args.fragments)
+        )
+        data = (json_text(merged) + "\n").encode("ascii")
+        _write_archive_bytes(args.output, data, _RUN_BYTES, "MiniWoB merged trace")
+        return {"run_id": merged["run_id"], "episodes": len(merged["episodes"])}
     if command in ("miniwob-work", "miniwob-status", "miniwob-verify", "miniwob-export"):
         with MiniWoBRunStore(args.store, readonly=command != "miniwob-work") as store:
             if command == "miniwob-work":
