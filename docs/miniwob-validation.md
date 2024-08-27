@@ -172,6 +172,39 @@ canonical order, ready for replay and comparison. In Python, open
 `MiniWoBRunStore(path)` and call `run(limit=...)`, `status()`, `verify()`, or
 `export()`.
 
+## Dispatch separate MiniWoB shards
+
+Use one manifest and a fixed shard count to give separate workers disjoint
+case lists. The zero-based case position in canonical case-ID order, modulo
+the count, selects the shard. Each generated manifest retains the original
+suite name, task, seed, policy, and budgets. Supply the pinned fixture root
+and the same runtime versions to each worker.
+
+```sh
+mkdir -p scratch/miniwob-shards
+for index in 0 1; do
+  shard="scratch/miniwob-shards/part-$index"
+  agentlab benchmark miniwob-shard examples/miniwob/suite.json "$index/2" > "$shard.json"
+  agentlab benchmark miniwob-init "$shard.json" "$shard.sqlite" --assets "$MINIWOB_HTML"
+  agentlab benchmark miniwob-work "$shard.sqlite" --limit 2
+  agentlab benchmark miniwob-work "$shard.sqlite"
+  agentlab benchmark miniwob-export "$shard.sqlite" > "$shard.trace.json"
+done
+agentlab benchmark miniwob-merge examples/miniwob/suite.json scratch/merged-miniwob.json \
+  scratch/miniwob-shards/part-1.trace.json scratch/miniwob-shards/part-0.trace.json
+agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/merged-miniwob.json
+```
+
+After database initialization, a replacement worker can resume from the
+same SQLite file using its sealed fixtures. As each shard finishes, keep
+its exported trace with the original full manifest. `miniwob-merge` verifies
+each trace against the declared cases, checks the runtime and fixture hashes,
+and restores the original suite order. An identical retransmission is safe.
+Missing cases, conflicting outcomes, and changed runtimes fail before the
+output is replaced. Merge and structural replay require only the Python
+standard library. In Python, use `partition_miniwob_suite(suite, (index, count))`
+and `merge_miniwob_traces(suite, fragments)`.
+
 ## Compare matched runs
 
 Compare two saved run records with their original suite manifests. Structural
