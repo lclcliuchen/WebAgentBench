@@ -1,4 +1,4 @@
-"""Wait for a displayed quote in the pinned market simulation."""
+"""Wait for a generated quote in the pinned stock-market fixture."""
 
 import re
 
@@ -54,5 +54,5 @@ def _verify_market_transition(frame, observed):
         or observed.raw_reward not in (-1, 1)
         or observed.context != frame.context
     ):
-        raise ValueError("MiniWoB did not record a terminal result for the simulated quote")
+        raise ValueError("MiniWoB market fixture did not record a terminal result for its quote")
     return True

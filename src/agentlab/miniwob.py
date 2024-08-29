@@ -241,13 +241,13 @@ class MiniWoBAction:
             label = _text(data["label"], "MiniWoB airport field")
             return cls(kind, label, field_text=_flight_query(label, data["text"]))
         if kind == "buy-below":
-            _fields(data, {"type", "cents"}, "MiniWoB simulated quote limit")
+            _fields(data, {"type", "cents"}, "MiniWoB market fixture quote limit")
             return cls(kind, number=_market_cents(data["cents"]))
         if kind == "list-mock-files":
-            _fields(data, {"type"}, "MiniWoB simulated file listing")
+            _fields(data, {"type"}, "MiniWoB terminal fixture file listing")
             return cls(kind)
         if kind == "remove-mock-file":
-            _fields(data, {"type", "name"}, "MiniWoB simulated file removal")
+            _fields(data, {"type", "name"}, "MiniWoB terminal fixture file removal")
             return cls(kind, _validate_mock_file(data["name"]))
         if kind == "format-text":
             _fields(data, {"type", "label", "text"}, "MiniWoB editor formatting")
@@ -758,7 +758,7 @@ class _Frame:
                 spec.context_mode == "market-quote"
                 and re.fullmatch(r"[A-Z]{3}", context[0]) is None
             ):
-                raise ValueError("Invalid MiniWoB simulated market symbol")
+                raise ValueError("Invalid MiniWoB market fixture symbol")
             if (
                 spec.context_mode == "transformed-text"
                 and re.fullmatch(r"[A-Za-z0-9]{3,5}", context[0]) is None

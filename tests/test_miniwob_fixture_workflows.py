@@ -146,7 +146,7 @@ class MiniWoBFixtureWorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "dietary tag"):
             _frame(task, expected, labels)
 
-    def test_simulated_file_selection_uses_the_prior_listing(self):
+    def test_terminal_fixture_file_selection_uses_the_prior_listing(self):
         task = "terminal"
         context = ("Files", "alpha", "beta.tar.gz", "gamma.txt")
         frame = _frame(task, context)
@@ -157,7 +157,7 @@ class MiniWoBFixtureWorkflowTests(unittest.TestCase):
         self.assertEqual(_action_positions(frame, action, TASKS[task]), ())
         self.assertIsNone(_action_positions(_frame(task, ("Ready",)), action, TASKS[task]))
         result = _frame(task, ("Removal", "beta.tar.gz", *context[1:]), raw=-1, done=True)
-        with self.assertRaisesRegex(ValueError, "requested simulated removal"):
+        with self.assertRaisesRegex(ValueError, "requested file removal"):
             _verify_transition(task, TASKS[task], frame, action, result, ())
         with self.assertRaisesRegex(ValueError, "file listing"):
             _frame(task, ("Files", "alpha", "alpha", "beta.tar.gz"))

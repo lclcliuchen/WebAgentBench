@@ -1,4 +1,4 @@
-"""Drive the pinned terminal fixture through its simulated keyboard controls."""
+"""Use browser keyboard input with the pinned terminal widget's generated file list."""
 
 import re
 
@@ -9,7 +9,7 @@ _MOCK_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}(?:\.[A-Za-z0-9]{1,8}){0
 
 def _validate_mock_file(name):
     if not isinstance(name, str) or _MOCK_FILE.fullmatch(name) is None:
-        raise ValueError("MiniWoB expects a basename from the simulated file list")
+        raise ValueError("MiniWoB expects a basename from the terminal fixture's file list")
     return name
 
 
@@ -37,12 +37,12 @@ def _validate_terminal_frame(context):
         return
     if state == "Removal" and data:
         if data[0] not in data[1:]:
-            raise ValueError("MiniWoB simulation did not list the removed entry")
+            raise ValueError("MiniWoB terminal fixture did not list the removed entry")
         data = data[1:]
     elif state != "Files":
-        raise ValueError("Invalid MiniWoB simulated terminal view")
+        raise ValueError("Invalid MiniWoB terminal fixture view")
     if not 3 <= len(data) <= 5 or sorted(set(data)) != data:
-        raise ValueError("Invalid MiniWoB simulated file listing")
+        raise ValueError("Invalid MiniWoB terminal fixture file listing")
     for name in data:
         _validate_mock_file(name)
 
@@ -95,11 +95,11 @@ def _verify_terminal_transition(frame, action, observed):
             or observed.terminated
             or (frame.context[0] == "Files" and observed.context != frame.context)
         ):
-            raise ValueError("MiniWoB terminal did not present a simulated file listing")
+            raise ValueError("MiniWoB terminal fixture did not present its file listing")
     elif (
         observed.context != ("Removal", action.value, *frame.context[1:])
         or not observed.terminated
         or observed.raw_reward not in (-1, 1)
     ):
-        raise ValueError("MiniWoB terminal did not record the requested simulated removal")
+        raise ValueError("MiniWoB terminal fixture did not record the requested file removal")
     return True
