@@ -14,7 +14,7 @@ from agentlab.miniwob import _FIXED_DEPENDENCIES, _episode_summary, _report
 PACKAGES = {**_FIXED_DEPENDENCIES, "numpy": "2.5.5"}
 RUNTIME = {**PACKAGES, "chromium": "160.0.8195.19"}
 FIXTURE = "miniwob/click-button.html"
-BODY = b"sealed local bytes for the simulated test session"
+BODY = b"sealed local bytes for the queue test fixture"
 
 
 def _case(identifier, seed, *, task="click-button", max_actions=1, policy=None):
@@ -34,7 +34,7 @@ def _suite(cases):
     )
 
 
-def _simulated_episode(case):
+def _episode_fixture(case):
     initial = {
         "labels": ["A", "B"],
         "checked": [],
@@ -61,7 +61,7 @@ def _simulated_episode(case):
 def _session(routes, packages):
     if packages != PACKAGES or [route[0] for route in routes.values()] != [BODY]:
         raise ValueError("Fake session received the wrong sealed inputs")
-    yield RUNTIME, _simulated_episode
+    yield RUNTIME, _episode_fixture
 
 
 class MiniWoBStoreTests(unittest.TestCase):
@@ -123,7 +123,7 @@ class MiniWoBStoreTests(unittest.TestCase):
             self.assertEqual(store.verify()["completed"], 3)
             self.assertEqual(
                 complete,
-                _report(original, RUNTIME, [_simulated_episode(case) for case in original.cases]),
+                _report(original, RUNTIME, [_episode_fixture(case) for case in original.cases]),
             )
             self.assertEqual([row["raw_reward"] for row in complete["episodes"]], [1.0, -1.0, 0.0])
             self.assertEqual(replay_miniwob(original, complete)["successes"], 1)
@@ -142,7 +142,7 @@ class MiniWoBStoreTests(unittest.TestCase):
 
             @contextmanager
             def different_chromium(*args):
-                yield {**RUNTIME, "chromium": "161.0"}, _simulated_episode
+                yield {**RUNTIME, "chromium": "161.0"}, _episode_fixture
 
             self.browser.side_effect = different_chromium
             with self.assertRaisesRegex(ValueError, "requires Chromium"):
@@ -161,7 +161,7 @@ class MiniWoBStoreTests(unittest.TestCase):
                 replacement = next_worker._claim_next(self.suite, 1)
                 self.assertEqual(early.position, replacement.position)
                 self.assertNotEqual(early.token, replacement.token)
-                episode = _simulated_episode(self.suite.cases[early.position])
+                episode = _episode_fixture(self.suite.cases[early.position])
                 self.assertFalse(first._commit(early, runtime_id, episode))
                 self.assertEqual(first.status()["leased"], 1)
                 self.assertTrue(next_worker._commit(replacement, runtime_id, episode))
@@ -174,7 +174,7 @@ class MiniWoBStoreTests(unittest.TestCase):
             @contextmanager
             def invalid(*args):
                 def execute(case):
-                    episode = _simulated_episode(case)
+                    episode = _episode_fixture(case)
                     episode["id"] = "different-id"
                     return episode
 

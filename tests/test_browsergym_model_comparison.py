@@ -66,7 +66,7 @@ def _usage(side, case_id):
     return _TokenUsage(10, 2, 2) if side == "baseline" else _TokenUsage(11, 4, 1)
 
 
-def _simulated_run(
+def _model_run_fixture(
     side, dataset, plan, source, *, max_calls=128, max_case_calls=16, include_seed=True
 ):
     settings = _ModelSettings(max_calls, max_case_calls, False)
@@ -138,8 +138,8 @@ class _LocalModel:
 class BrowserGymModelComparisonTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.baseline = _simulated_run("baseline", *_suite_cases("baseline"))
-        cls.candidate = _simulated_run("candidate", *_suite_cases("candidate"))
+        cls.baseline = _model_run_fixture("baseline", *_suite_cases("baseline"))
+        cls.candidate = _model_run_fixture("candidate", *_suite_cases("candidate"))
 
     def test_quality_and_cost_share_the_same_complete_case_mask(self):
         report = compare_browsergym_model_runs(self.baseline, self.candidate)
@@ -245,18 +245,18 @@ class BrowserGymModelComparisonTests(unittest.TestCase):
     def test_different_fixtures_or_effective_call_budgets_are_not_paired(self):
         dataset, plan, suite = _suite_cases("baseline")
         source = replace(suite, cases=(suite.cases[-1],))
-        before = _simulated_run("baseline", dataset, plan, source)
-        after = _simulated_run("candidate", dataset, plan, source, max_case_calls=2)
+        before = _model_run_fixture("baseline", dataset, plan, source)
+        after = _model_run_fixture("candidate", dataset, plan, source, max_case_calls=2)
         together = compare_browsergym_model_runs(before, after)
         self.assertEqual(together["coverage"]["native_matched_cases"], 1)
         self.assertEqual(together["coverage"]["matched_cases"], 0)
         self.assertEqual(together["cases"][0]["exclusion"], "effective_model_call_limit_changed")
         self.assertIsNone(together["matched_usage"]["delta"])
-        different_reset = _simulated_run("candidate", dataset, plan, source, include_seed=False)
+        different_reset = _model_run_fixture("candidate", dataset, plan, source, include_seed=False)
         changed = compare_browsergym_model_runs(before, different_reset)
         self.assertEqual(changed["coverage"]["exclusion_reasons"], {"reset_changed": 1})
         other = BrowserPlan.load(_FIXTURE / "plan.json")
-        changed = _simulated_run("candidate", *_suite_cases("candidate", plan=other))
+        changed = _model_run_fixture("candidate", *_suite_cases("candidate", plan=other))
         with self.assertRaisesRegex(ValueError, "matching plan_id values"):
             compare_browsergym_model_runs(self.baseline, changed)
 
@@ -282,8 +282,8 @@ class BrowserGymModelComparisonTests(unittest.TestCase):
     def test_run_order_and_total_call_budget_have_visible_pairing_effects(self):
         dataset, plan, suite = _suite_cases("baseline")
         both = replace(suite, cases=suite.cases[:2])
-        before = _simulated_run("baseline", dataset, plan, both, max_calls=3)
-        after = _simulated_run("candidate", dataset, plan, both, max_calls=3)
+        before = _model_run_fixture("baseline", dataset, plan, both, max_calls=3)
+        after = _model_run_fixture("candidate", dataset, plan, both, max_calls=3)
         report = compare_browsergym_model_runs(before, after)
         self.assertEqual(report["coverage"]["matched_cases"], 2)
         self.assertEqual(report["coverage"]["matched_without_inference"], 1)
@@ -293,7 +293,7 @@ class BrowserGymModelComparisonTests(unittest.TestCase):
             self.assertEqual(exhausted[arm]["usage"]["token_coverage"], "no_calls")
 
         one = replace(suite, cases=(suite.cases[1],))
-        shorter = _simulated_run("candidate", dataset, plan, one, max_calls=3)
+        shorter = _model_run_fixture("candidate", dataset, plan, one, max_calls=3)
         report = compare_browsergym_model_runs(before, shorter)
         self.assertEqual(report["coverage"]["native_matched_cases"], 1)
         self.assertEqual(report["coverage"]["matched_cases"], 0)
