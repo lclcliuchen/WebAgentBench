@@ -614,7 +614,7 @@ The optional MiniWoB adapter calls BrowserGym 0.14.2's task setup and validator 
 | Ordering, games, and numeric widgets | `ascending-numbers`, `drag-items`, `drag-items-grid`, `drag-sort-numbers`, `find-greatest`, `generate-number`, `guess-number`, `hot-cold`, `number-checkboxes`, `odd-or-even`, `simple-algebra`, `simple-arithmetic`, `tic-tac-toe`, `use-slider`, `use-slider-2`, `use-spinner`, `visual-addition` |
 | Synthetic inbox and feed | `email-inbox`, `email-inbox-delete`, `email-inbox-forward`, `email-inbox-forward-nl`, `email-inbox-forward-nl-turk`, `email-inbox-important`, `email-inbox-nl-turk`, `email-inbox-noscroll`, `email-inbox-reply`, `email-inbox-star-reply`, `social-media`, `social-media-all`, `social-media-some` |
 | Contact, agreement, and travel fixtures | `book-flight`, `book-flight-nodelay`, `buy-ticket`, `phone-book`, `sign-agreement` |
-| Synthetic forms and local simulations | `enter-password`, `login-user`, `login-user-popup`, `order-food`, `stock-market`, `terminal`, `text-transform` |
+| Generated form values and offline widgets | `enter-password`, `login-user`, `login-user-popup`, `order-food`, `stock-market`, `terminal`, `text-transform` |
 
 Install `.[miniwob]` in a separate Python 3.11 or 3.12 environment. The pinned BrowserGym release uses Playwright 1.44, so this extra and the regular `.[browser]` extra use separate environments. Point `--assets` at the official repository's `miniwob/html` directory at commit `7fd85d71a4b60325c6585396ec4f48377d049838`. [Pinned MiniWoB++ source](https://github.com/Farama-Foundation/miniwob-plusplus/tree/7fd85d71a4b60325c6585396ec4f48377d049838)
 
@@ -667,7 +667,7 @@ Each rule has an `action`. Actions and observations are constrained to each task
 | `post-control` | zero-based `post` and control `label` | Click a control on one post in the synthetic feed |
 | `format-text` | format `label` and exact visible `text` | Apply a supported editor toolbar style to one word or the full visible paragraph |
 | `flight-query` | `label` of `From` or `To`, bounded `text` | Enter an airport search and read the rendered suggestion list |
-| `buy-below` | upper limit `cents` | Click Buy in the simulated market when a displayed quote meets the fixture's inclusive limit |
+| `buy-below` | upper limit `cents` | Click the market fixture's Buy control when a generated quote meets the inclusive limit |
 | `list-mock-files` | none | List names in the terminal widget's generated file set |
 | `remove-mock-file` | exact observed `name` | Remove one basename from the terminal widget's generated file set |
 | `drag` | task-specific `direction` | Drag the declared shape left, right, up, down, or into the larger box |
@@ -688,7 +688,7 @@ The workflow suite draws a digit from its rendered reference, pages through synt
 
 The interaction suite uses generated messages, posts, and contact cards inside the offline fixtures. It records a matching inbox row, the visible draft and star state, the selected post controls, the agreement form after scrolling, and the displayed ticket prices and durations. Phone-book rewards retain the official partial score for choosing the wrong field on the requested contact. [Local interaction suite](examples/miniwob/interaction-suite.json)
 
-The fixture workflow suite exercises airport suggestions, calendar selection, menu quantities, generated form values, and the terminal widget's generated file set. Its market cases record the stable symbol, action limit, and official reward while the fixture updates quotes on a timer. A flight's duration is displayed to the minute, so equally short displayed results are resolved in page order. The suite includes rejected form submissions, a declined simulated purchase, and episodes that stop at their action limit. [Fixture workflow suite](examples/miniwob/fixture-workflows-suite.json)
+The fixture workflow suite exercises airport suggestions, calendar selection, menu quantities, generated form values, and the terminal widget's generated file set. The offline market widget updates generated quotes on a timer. The trace captures the symbol, action limit, and validator reward. A flight's duration is displayed to the minute, so equally short displayed results are resolved in page order. The suite includes rejected form inputs, a negative reward for accepting a quote above the task's target, and episodes that stop at their action limit. [Fixture workflow suite](examples/miniwob/fixture-workflows-suite.json)
 
 The trace records the original goal, observations, completed actions, binary and raw task rewards, and whether BrowserGym ended the episode or the local budget or policy stopped it. Replay recomputes each action from the preceding observation and checks the trace and asset identities. Live replay repeats the cases and compares the full trace on the recorded runtime versions. In Python, use `run_miniwob(MiniWoBSuite.load(path), assets)` and `replay_miniwob(suite, trace)`.
 
