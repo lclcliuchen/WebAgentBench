@@ -43,6 +43,12 @@ def _fragment_cases(trace, planned):
     return tuple(case for identifier, case in planned.items() if identifier in included)
 
 
+def _replay_fragment(suite, trace):
+    planned = {case.identifier: case for case in suite.cases}
+    subset = replace(suite, cases=_fragment_cases(trace, planned))
+    replay_miniwob(subset, trace)
+
+
 def merge_miniwob_traces(suite: MiniWoBSuite, fragments: Iterable[dict]) -> dict:
     """Assemble compatible fragments into a regular, complete MiniWoB trace.
 
@@ -57,13 +63,12 @@ def merge_miniwob_traces(suite: MiniWoBSuite, fragments: Iterable[dict]) -> dict
         ValueError: A fragment is missing, invalid, incompatible, or contradicts another.
     """
     suite = MiniWoBSuite.from_dict(suite.to_dict())
-    planned = {case.identifier: case for case in suite.cases}
+    planned = tuple(case.identifier for case in suite.cases)
     runtime, records, evidence_bytes = None, {}, 0
     for number, trace in enumerate(fragments, 1):
         if number > 2 * _MAX_CASES:
             raise ValueError("MiniWoB trace merge has too many fragments")
-        subset = replace(suite, cases=_fragment_cases(trace, planned))
-        replay_miniwob(subset, trace)
+        _replay_fragment(suite, trace)
         if runtime is None:
             runtime = trace["runtime"]
         elif trace["runtime"] != runtime:

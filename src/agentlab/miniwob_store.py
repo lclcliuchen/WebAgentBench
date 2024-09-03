@@ -17,6 +17,7 @@ from .miniwob import (
     _validate_recorded_runtime,
     _verify_episode,
 )
+from .miniwob_shards import _replay_fragment
 from .model import _fields, fingerprint, json_text, load_json
 from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
 
@@ -191,22 +192,25 @@ class MiniWoBRunStore(_LeasedStore):
             raise ValueError("MiniWoB store has a lease outside the pending cases")
 
     def _bind_runtime(self, workload_id, chromium):
-        runtime_id = _runtime_id(workload_id, chromium)
         with self._transaction(write=True):
-            row = self.connection.execute(
-                "SELECT workload_id, chromium, runtime_id FROM workload WHERE id = 1"
-            ).fetchone()
-            if row is None or row["workload_id"] != workload_id:
-                raise ValueError("MiniWoB store workload changed")
-            if row["chromium"] is None and row["runtime_id"] is None:
-                self.connection.execute(
-                    "UPDATE workload SET chromium = ?, runtime_id = ? WHERE id = 1",
-                    (chromium, runtime_id),
-                )
-            elif (row["chromium"], row["runtime_id"]) != (chromium, runtime_id):
-                raise ValueError(
-                    f"MiniWoB store requires Chromium {row['chromium']} but worker uses {chromium}"
-                )
+            return self._record_runtime(workload_id, chromium)
+
+    def _record_runtime(self, workload_id, chromium):
+        runtime_id = _runtime_id(workload_id, chromium)
+        row = self.connection.execute(
+            "SELECT workload_id, chromium, runtime_id FROM workload WHERE id = 1"
+        ).fetchone()
+        if row is None or row["workload_id"] != workload_id:
+            raise ValueError("MiniWoB store workload changed")
+        if row["chromium"] is None and row["runtime_id"] is None:
+            self.connection.execute(
+                "UPDATE workload SET chromium = ?, runtime_id = ? WHERE id = 1",
+                (chromium, runtime_id),
+            )
+        elif (row["chromium"], row["runtime_id"]) != (chromium, runtime_id):
+            raise ValueError(
+                f"MiniWoB store requires Chromium {row['chromium']} but received {chromium}"
+            )
         return runtime_id
 
     def _claim_next(self, suite, lease_seconds):
@@ -227,21 +231,76 @@ class MiniWoBRunStore(_LeasedStore):
         with self._transaction(write=True):
             if not self._delete_claim(claim.position, claim.token):
                 return False
-            changed = self.connection.execute(
-                "UPDATE cases SET episode = ?, episode_id = ? "
-                "WHERE position = ? AND case_id = ? AND episode IS NULL "
-                "AND ? = (SELECT runtime_id FROM workload WHERE id = 1)",
-                (
-                    json_text(episode),
-                    _episode_id(runtime_id, claim.position, episode),
-                    claim.position,
-                    claim.case_id,
-                    runtime_id,
-                ),
-            ).rowcount
-            if changed != 1:
-                raise ValueError("MiniWoB store case or runtime changed during the claim")
+            self._store_episode(claim.position, claim.case_id, runtime_id, episode)
         return True
+
+    def _store_episode(self, position, identifier, runtime_id, episode):
+        changed = self.connection.execute(
+            "UPDATE cases SET episode = ?, episode_id = ? "
+            "WHERE position = ? AND case_id = ? AND episode IS NULL "
+            "AND ? = (SELECT runtime_id FROM workload WHERE id = 1)",
+            (
+                json_text(episode),
+                _episode_id(runtime_id, position, episode),
+                position,
+                identifier,
+                runtime_id,
+            ),
+        ).rowcount
+        if changed != 1:
+            raise ValueError("MiniWoB store case or runtime changed before publishing an episode")
+
+    def import_trace(self, trace: dict) -> dict:
+        """Retain verified results from the original suite or one of its subsets.
+
+        Args:
+            trace: Decoded trace from the sealed suite under its recorded runtime.
+
+        Returns:
+            Source run ID and counts of new results, repeated results, and revoked claims.
+
+        Raises:
+            ValueError: The trace disagrees with the sealed workload or recorded outcomes.
+        """
+        with self._transaction():
+            expected = self._load_snapshot()
+        _replay_fragment(expected.suite, trace)
+        runtime = trace["runtime"]
+        if any(runtime[key] != value for key, value in expected.packages.items()):
+            raise ValueError("MiniWoB trace package versions differ from the sealed workload")
+        counts = {
+            "source_run_id": trace["run_id"],
+            "imported": 0,
+            "already_recorded": 0,
+            "revoked_leases": 0,
+        }
+        positions = {
+            case.identifier: position for position, case in enumerate(expected.suite.cases)
+        }
+        with self._transaction(write=True):
+            snapshot = self._load_snapshot()
+            if snapshot.workload_id != expected.workload_id:
+                raise ValueError("MiniWoB store workload changed before importing results")
+            self._fixtures(snapshot.suite)
+            existing = {episode["id"]: episode for episode in self._verified_episodes(snapshot)}
+            runtime_id = self._record_runtime(snapshot.workload_id, runtime["chromium"])
+            for episode in trace["episodes"]:
+                identifier = episode["id"]
+                if identifier in existing:
+                    if json_text(episode) != json_text(existing[identifier]):
+                        raise ValueError(
+                            f"MiniWoB imported episode conflicts for case {identifier!r}"
+                        )
+                    counts["already_recorded"] += 1
+                    continue
+                position = positions[identifier]
+                counts["revoked_leases"] += self.connection.execute(
+                    "DELETE FROM worker_leases WHERE position = ?", (position,)
+                ).rowcount
+                self._store_episode(position, identifier, runtime_id, episode)
+                counts["imported"] += 1
+            self._check_episode_size()
+        return counts
 
     def run(self, *, limit=None, lease_seconds=DEFAULT_MINIWOB_LEASE_SECONDS):
         """Execute available cases in one browser and publish only verified complete episodes."""
@@ -307,13 +366,16 @@ class MiniWoBRunStore(_LeasedStore):
             **counts,
         }
 
-    def _verified_episodes(self, snapshot):
-        self._check_queue(snapshot.suite)
+    def _check_episode_size(self):
         size = self.connection.execute(
             "SELECT COALESCE(SUM(LENGTH(CAST(episode AS BLOB))), 0) FROM cases"
         ).fetchone()[0]
         if size > _RUN_BYTES:
             raise ValueError("MiniWoB store episodes exceed the supported trace size")
+
+    def _verified_episodes(self, snapshot):
+        self._check_queue(snapshot.suite)
+        self._check_episode_size()
         verified = []
         for position, body, saved in self.connection.execute(
             "SELECT position, episode, episode_id FROM cases ORDER BY position"

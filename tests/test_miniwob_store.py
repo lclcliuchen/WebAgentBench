@@ -4,11 +4,18 @@ import sys
 import tempfile
 import unittest
 from contextlib import contextmanager
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import PropertyMock, patch
 
-from agentlab import MiniWoBRunStore, MiniWoBSuite, replay_miniwob, run_miniwob
+from agentlab import (
+    MiniWoBRunStore,
+    MiniWoBSuite,
+    partition_miniwob_suite,
+    replay_miniwob,
+    run_miniwob,
+)
 from agentlab.miniwob import _FIXED_DEPENDENCIES, _episode_summary, _report
 
 PACKAGES = {**_FIXED_DEPENDENCIES, "numpy": "2.5.5"}
@@ -166,6 +173,83 @@ class MiniWoBStoreTests(unittest.TestCase):
                 self.assertEqual(first.status()["leased"], 1)
                 self.assertTrue(next_worker._commit(replacement, runtime_id, episode))
                 self.assertEqual(first.status()["completed"], 1)
+
+    def test_import_skips_retained_cases_and_fences_the_running_worker(self):
+        subset = partition_miniwob_suite(self.suite, (0, 2))
+        incoming = _report(subset, RUNTIME, [_episode_fixture(case) for case in subset.cases])
+        self.assets.rename(self.root / "moved-assets")
+        with MiniWoBRunStore(self.path) as worker, MiniWoBRunStore(self.path) as dispatch:
+            snapshot = worker._load_snapshot()
+            runtime_id = worker._bind_runtime(snapshot.workload_id, RUNTIME["chromium"])
+            claim = worker._claim_next(snapshot.suite, 60)
+            receipt = dispatch.import_trace(incoming)
+            self.assertEqual(
+                receipt,
+                {
+                    "source_run_id": incoming["run_id"],
+                    "imported": 2,
+                    "already_recorded": 0,
+                    "revoked_leases": 1,
+                },
+            )
+            self.assertFalse(worker._commit(claim, runtime_id, incoming["episodes"][0]))
+            repeated = dispatch.import_trace(incoming)
+            self.assertEqual(
+                repeated, dict(receipt, imported=0, already_recorded=2, revoked_leases=0)
+            )
+            self.assertEqual(dispatch.verify()["completed"], 2)
+            self.browser.assert_not_called()
+            resumed = worker.run()
+            self.assertEqual(resumed, {"claimed": 1, "completed": 1, "discarded": 0})
+            expected = _report(
+                self.suite, RUNTIME, [_episode_fixture(case) for case in self.suite.cases]
+            )
+            self.assertEqual(worker.export(), expected)
+
+    def test_conflicting_import_rolls_back_new_results_and_lease_revocation(self):
+        subset = partition_miniwob_suite(self.suite, (1, 2))
+        prior = _episode_fixture(subset.cases[0])
+        with MiniWoBRunStore(self.path) as store:
+            self.assertEqual(store.import_trace(_report(subset, RUNTIME, [prior]))["imported"], 1)
+            claim = store._claim_next(self.suite, 60)
+            before = store.status()
+            alternate = _episode_fixture(subset.cases[0])
+            alternate.update(reward=1.0, raw_reward=1.0)
+            alternate["steps"][0]["after"].update(reward=1.0, raw_reward=1.0)
+            first = _episode_fixture(self.suite.cases[0])
+            included = replace(self.suite, cases=self.suite.cases[:2])
+            incoming = _report(included, RUNTIME, [first, alternate])
+            replay_miniwob(included, incoming)
+            with self.assertRaisesRegex(ValueError, "conflicts for case '02-negative'"):
+                store.import_trace(incoming)
+            self.assertEqual(store.status(), before)
+            runtime_id = store._load_snapshot().runtime_id
+            self.assertTrue(store._commit(claim, runtime_id, first))
+            self.assertEqual(store.verify()["completed"], 2)
+
+    def test_import_refuses_changed_runtime_forged_receipt_or_damaged_assets(self):
+        subset = partition_miniwob_suite(self.suite, (1, 2))
+        episode = _episode_fixture(subset.cases[0])
+        with MiniWoBRunStore(self.path) as store:
+            original = store.status()
+            wrong_packages = _report(subset, {**RUNTIME, "numpy": "2.4.0"}, [episode])
+            with self.assertRaisesRegex(ValueError, "package versions differ"):
+                store.import_trace(wrong_packages)
+            forged = _report(subset, RUNTIME, [episode])
+            forged["run_id"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                store.import_trace(forged)
+            self.assertEqual(store.status(), original)
+            store.connection.execute("UPDATE fixtures SET content = ?", (b"damaged",))
+            with self.assertRaisesRegex(ValueError, "asset checksum"):
+                store.import_trace(_report(subset, RUNTIME, [episode]))
+            self.assertEqual(store.status(), original)
+            store.connection.execute("UPDATE fixtures SET content = ?", (BODY,))
+            store._bind_runtime(original["workload_id"], RUNTIME["chromium"])
+            wrong_chromium = _report(subset, {**RUNTIME, "chromium": "161.0"}, [episode])
+            with self.assertRaisesRegex(ValueError, "requires Chromium"):
+                store.import_trace(wrong_chromium)
+            self.assertEqual(store.verify()["completed"], 0)
 
     def test_invalid_worker_episode_never_commits_and_releases_its_lease(self):
         with MiniWoBRunStore(self.path) as store:
