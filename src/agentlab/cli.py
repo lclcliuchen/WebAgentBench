@@ -660,6 +660,11 @@ def _parser():
     miniwob_merge.add_argument("suite", type=Path)
     miniwob_merge.add_argument("output", type=Path)
     miniwob_merge.add_argument("fragments", type=Path, nargs="+")
+    miniwob_import = benchmark_commands.add_parser(
+        "miniwob-import", help="retain verified episodes in an existing MiniWoB store"
+    )
+    miniwob_import.add_argument("store", type=Path)
+    miniwob_import.add_argument("trace", type=Path)
     return parser
 
 
@@ -1478,6 +1483,10 @@ def _benchmark(args):
         data = (json_text(merged) + "\n").encode("ascii")
         _write_archive_bytes(args.output, data, _RUN_BYTES, "MiniWoB merged trace")
         return {"run_id": merged["run_id"], "episodes": len(merged["episodes"])}
+    if command == "miniwob-import":
+        trace = load_miniwob_trace(args.trace)
+        with MiniWoBRunStore(args.store) as store:
+            return store.import_trace(trace)
     if command in ("miniwob-work", "miniwob-status", "miniwob-verify", "miniwob-export"):
         with MiniWoBRunStore(args.store, readonly=command != "miniwob-work") as store:
             if command == "miniwob-work":

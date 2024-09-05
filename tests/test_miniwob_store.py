@@ -1,11 +1,13 @@
+import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from dataclasses import replace
 from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 from unittest.mock import PropertyMock, patch
 
@@ -16,7 +18,9 @@ from agentlab import (
     replay_miniwob,
     run_miniwob,
 )
+from agentlab.cli import main
 from agentlab.miniwob import _FIXED_DEPENDENCIES, _episode_summary, _report
+from agentlab.model import json_text
 
 PACKAGES = {**_FIXED_DEPENDENCIES, "numpy": "2.5.5"}
 RUNTIME = {**PACKAGES, "chromium": "160.0.8195.19"}
@@ -250,6 +254,27 @@ class MiniWoBStoreTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "requires Chromium"):
                 store.import_trace(wrong_chromium)
             self.assertEqual(store.verify()["completed"], 0)
+
+    def test_cli_import_persists_verified_shard_without_opening_a_browser(self):
+        subset = partition_miniwob_suite(self.suite, (0, 2))
+        incoming = _report(subset, RUNTIME, [_episode_fixture(case) for case in subset.cases])
+        fragment = self.root / "fragment.json"
+        fragment.write_text(json_text(incoming), encoding="ascii")
+        with redirect_stdout(StringIO()) as stream:
+            main(["benchmark", "miniwob-import", str(self.path), str(fragment)])
+        self.assertEqual(
+            json.loads(stream.getvalue()),
+            {
+                "source_run_id": incoming["run_id"],
+                "imported": 2,
+                "already_recorded": 0,
+                "revoked_leases": 0,
+            },
+        )
+        with MiniWoBRunStore(self.path, readonly=True) as store:
+            self.assertEqual(store.verify()["completed"], 2)
+            self.assertEqual(store.status()["runtime"], RUNTIME)
+        self.browser.assert_not_called()
 
     def test_invalid_worker_episode_never_commits_and_releases_its_lease(self):
         with MiniWoBRunStore(self.path) as store:
