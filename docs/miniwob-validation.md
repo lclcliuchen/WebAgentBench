@@ -205,6 +205,26 @@ output is replaced. Merge and structural replay require only the Python
 standard library. In Python, use `partition_miniwob_suite(suite, (index, count))`
 and `merge_miniwob_traces(suite, fragments)`.
 
+To finish a partially completed split in a single queue, initialize it from
+the full suite and import the available traces. The import checks the
+fixture bytes and runtime, retains results atomically, and revokes any old
+claim for an imported case. A late worker result from that claim is discarded.
+Identical results already in the queue are counted separately. Use the normal
+worker command to claim the outstanding cases.
+
+```sh
+agentlab benchmark miniwob-init examples/miniwob/suite.json scratch/recover.sqlite \
+  --assets "$MINIWOB_HTML"
+agentlab benchmark miniwob-import scratch/recover.sqlite scratch/miniwob-shards/part-0.trace.json
+agentlab benchmark miniwob-work scratch/recover.sqlite
+agentlab benchmark miniwob-export scratch/recover.sqlite > scratch/recovered-miniwob.json
+agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/recovered-miniwob.json
+```
+
+After initialization, import and export can run with the Python standard
+library. In Python, call `MiniWoBRunStore.import_trace(trace)` with the decoded
+trace.
+
 ## Compare matched runs
 
 Compare two saved run records with their original suite manifests. Structural
