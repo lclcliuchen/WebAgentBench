@@ -3,14 +3,12 @@
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from sqlite3 import Connection
-from threading import Event
 
 from .benchmark import BenchmarkDataset
 from .browser import _MAX_FILE_BYTES, _MAX_FILES, _MAX_TOTAL_BYTES, BrowserPlan
 from .browser_report import _validated_plan
 from .browser_store import _validate_shard
-from .browser_worker import _validate_worker_timeout, _WorkerStopped
+from .browser_worker import _LeaseWatch, _validate_worker_timeout, _WorkerStopped
 from .browsergym import (
     _MAX_ARCHIVE_BYTES,
     _MAX_IMAGE_BYTES,
@@ -146,24 +144,6 @@ class _Claim:
     position: int
     case_id: str
     token: str
-
-
-@dataclass
-class _LeaseWatch:
-    connection: Connection
-    claim: _Claim | None = None
-    stop: Event | None = None
-
-    def is_set(self):
-        if self.stop is not None and self.stop.is_set():
-            return True
-        if self.claim is None:
-            return False
-        row = self.connection.execute(
-            "SELECT 1 FROM worker_leases WHERE position = ? AND token = ?",
-            (self.claim.position, self.claim.token),
-        ).fetchone()
-        return row is None
 
 
 class BrowserGymRunStore(_LeasedStore):
@@ -613,13 +593,8 @@ class BrowserGymRunStore(_LeasedStore):
             ) as worker:
 
                 def execute_case(claim, add_image):
-                    watch.claim = claim
-                    try:
-                        if watch.is_set():
-                            raise _WorkerStopped
+                    with watch.claim(claim.position, claim.token):
                         return worker.execute(claim.position, claim.case_id, add_image)
-                    finally:
-                        watch.claim = None
 
                 yield worker.version, execute_case
             return

@@ -4,9 +4,12 @@ import os
 import signal
 import subprocess
 import sys
-from contextlib import suppress
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
 from pathlib import Path
 from selectors import EVENT_READ, DefaultSelector
+from sqlite3 import Connection
+from threading import Event
 from time import monotonic
 
 from .browser import BrowserOutcome, _open_chromium
@@ -35,6 +38,33 @@ class _WorkerUnavailable(ValueError):
     def __init__(self, kind, message):
         super().__init__(message)
         self.kind = kind
+
+
+@dataclass
+class _LeaseWatch:
+    connection: Connection
+    stop: Event | None = None
+    _lease: tuple[int, str] | None = field(default=None, init=False)
+
+    def is_set(self):
+        if self.stop is not None and self.stop.is_set():
+            return True
+        if self._lease is None:
+            return False
+        row = self.connection.execute(
+            "SELECT 1 FROM worker_leases WHERE position = ? AND token = ?", self._lease
+        ).fetchone()
+        return row is None
+
+    @contextmanager
+    def claim(self, position, token):
+        self._lease = (position, token)
+        try:
+            if self.is_set():
+                raise _WorkerStopped
+            yield
+        finally:
+            self._lease = None
 
 
 def _validate_worker_timeout(seconds):
