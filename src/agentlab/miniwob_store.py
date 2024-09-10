@@ -1,9 +1,11 @@
 """Durable work queues and canonical exports for pinned MiniWoB fixtures."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from .browser import _MAX_FILE_BYTES, _MAX_TOTAL_BYTES
+from .browser_worker import _LeaseWatch, _validate_worker_timeout, _WorkerStopped
 from .miniwob import (
     _ORIGIN,
     _RUN_BYTES,
@@ -18,6 +20,7 @@ from .miniwob import (
     _verify_episode,
 )
 from .miniwob_shards import _replay_fragment
+from .miniwob_worker import _MiniWoBWorker
 from .model import _fields, fingerprint, json_text, load_json
 from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
 
@@ -87,6 +90,10 @@ class _Claim:
 
 class MiniWoBRunStore(_LeasedStore):
     """A sealed local queue for one official MiniWoB suite and runtime."""
+
+    def __init__(self, path: Path, *, readonly=False, create=False):
+        self._path = Path(path).resolve()
+        super().__init__(self._path, readonly=readonly, create=create)
 
     def initialize(self, suite: MiniWoBSuite, assets: Path) -> bool:
         """Snapshot the suite, official fixture bytes, package versions, and pending cases."""
@@ -302,12 +309,45 @@ class MiniWoBRunStore(_LeasedStore):
             self._check_episode_size()
         return counts
 
-    def run(self, *, limit=None, lease_seconds=DEFAULT_MINIWOB_LEASE_SECONDS):
-        """Execute available cases in one browser and publish only verified complete episodes."""
+    @contextmanager
+    def _session(self, snapshot, fixtures, worker_timeout):
+        if worker_timeout is None:
+            with _open_miniwob(fixtures, snapshot.packages) as (runtime, execute):
+
+                def execute_claim(claim):
+                    return execute(snapshot.suite.cases[claim.position])
+
+                yield runtime["chromium"], execute_claim
+            return
+        watch = _LeaseWatch(self.connection)
+        with _MiniWoBWorker(self._path, snapshot.workload_id, worker_timeout, watch) as worker:
+
+            def execute_claim(claim):
+                with watch.claim(claim.position, claim.token):
+                    return worker.execute(claim.position, claim.case_id)
+
+            yield worker.version, execute_claim
+
+    def run(self, *, limit=None, lease_seconds=DEFAULT_MINIWOB_LEASE_SECONDS, worker_timeout=None):
+        """Execute available cases and publish verified complete episodes.
+
+        Args:
+            limit: Maximum case claims for this invocation.
+            lease_seconds: Duration of each claim before another worker can reclaim it.
+            worker_timeout: Optional POSIX subprocess deadline for startup and each case.
+
+        Returns:
+            Counts of claims, published episodes, and discarded claims.
+
+        Raises:
+            ValueError: The queue, browser result, or worker configuration is invalid.
+            BaseException: An interruption propagated after releasing the active claim.
+        """
         if limit is not None and (type(limit) is not int or limit < 0):
             raise ValueError("MiniWoB worker limit must be a nonnegative integer")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 86_400:
             raise ValueError("MiniWoB lease duration must be an integer from 1 to 86400 seconds")
+        _validate_worker_timeout(worker_timeout)
         counts = {"claimed": 0, "completed": 0, "discarded": 0}
         with self._transaction():
             snapshot = self._load_snapshot()
@@ -320,26 +360,28 @@ class MiniWoBRunStore(_LeasedStore):
                 is None
             ):
                 return counts
-            fixtures = self._fixtures(snapshot.suite)
-        packages = _runtime_versions()
-        if packages != snapshot.packages:
+            fixtures = self._fixtures(snapshot.suite) if worker_timeout is None else None
+        if _runtime_versions() != snapshot.packages:
             raise ValueError("MiniWoB worker package versions differ from the sealed workload")
-        with _open_miniwob(fixtures, packages) as (runtime, execute):
-            runtime_id = self._bind_runtime(snapshot.workload_id, runtime["chromium"])
-            while limit is None or counts["claimed"] < limit:
-                claim = self._claim_next(snapshot.suite, lease_seconds)
-                if claim is None:
-                    break
-                counts["claimed"] += 1
-                case = snapshot.suite.cases[claim.position]
-                try:
-                    episode = execute(case)
-                    _verify_episode(case, episode)
-                    committed = self._commit(claim, runtime_id, episode)
-                except BaseException:
-                    self._release_claim(claim.position, claim.token)
-                    raise
-                counts["completed" if committed else "discarded"] += 1
+        try:
+            with self._session(snapshot, fixtures, worker_timeout) as (chromium, execute):
+                runtime_id = self._bind_runtime(snapshot.workload_id, chromium)
+                while limit is None or counts["claimed"] < limit:
+                    claim = self._claim_next(snapshot.suite, lease_seconds)
+                    if claim is None:
+                        break
+                    counts["claimed"] += 1
+                    case = snapshot.suite.cases[claim.position]
+                    try:
+                        episode = execute(claim)
+                        _verify_episode(case, episode)
+                        committed = self._commit(claim, runtime_id, episode)
+                    except BaseException:
+                        self._release_claim(claim.position, claim.token)
+                        raise
+                    counts["completed" if committed else "discarded"] += 1
+        except _WorkerStopped:
+            counts["discarded"] = counts["claimed"] - counts["completed"]
         return counts
 
     def status(self):
