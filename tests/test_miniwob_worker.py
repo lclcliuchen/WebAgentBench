@@ -1,7 +1,13 @@
+import os
+import signal
+import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
+from agentlab import MiniWoBRunStore, MiniWoBSuite, partition_miniwob_suite, run_miniwob
 from agentlab.browser_store import _job_id
 from agentlab.browser_worker import _WorkerUnavailable
 from agentlab.miniwob_worker import _MiniWoBWorker
@@ -29,3 +35,88 @@ class MiniWoBWorkerProtocolTests(unittest.TestCase):
             ):
                 worker.execute(0, "click-button-42")
             self.assertEqual(error.exception.kind, kind)
+
+
+@unittest.skipUnless(
+    os.name == "posix" and os.environ.get("AGENTLAB_MINIWOB_ASSETS"),
+    "requires pinned official MiniWoB and POSIX process groups",
+)
+class OfficialMiniWoBWorkerTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory(prefix="miniwob-supervised-")
+        self.addCleanup(scratch.cleanup)
+        self.store = Path(scratch.name) / "run.sqlite"
+        self.assets = Path(os.environ["AGENTLAB_MINIWOB_ASSETS"])
+        starter = Path(__file__).resolve().parents[1] / "examples/miniwob/suite.json"
+        manifest = MiniWoBSuite.load(starter).to_dict()
+        selected = {"button", "sequence-budget", "text-failure"}
+        manifest["cases"] = [case for case in manifest["cases"] if case["id"] in selected]
+        self.suite = MiniWoBSuite.from_dict(manifest)
+        with MiniWoBRunStore(self.store, create=True) as store:
+            store.initialize(self.suite, self.assets)
+
+    def test_deadline_kills_owned_process_and_resumes_after_a_retained_episode(self):
+        expected = run_miniwob(self.suite, self.assets)
+        execute = _MiniWoBWorker.execute
+        stopped = []
+
+        def stall_after_first(worker, position, case_id):
+            if position == 1:
+                worker.seconds = 1
+                stopped.append(worker._process)
+                os.kill(worker._process.pid, signal.SIGSTOP)
+            return execute(worker, position, case_id)
+
+        with (
+            MiniWoBRunStore(self.store) as store,
+            patch.object(_MiniWoBWorker, "execute", stall_after_first),
+            self.assertRaisesRegex(_WorkerUnavailable, "sequence-budget.*deadline") as error,
+        ):
+            store.run(worker_timeout=15)
+        self.assertEqual(error.exception.kind, "deadline")
+        self.assertEqual([worker.poll() for worker in stopped], [-signal.SIGKILL])
+        with MiniWoBRunStore(self.store) as store:
+            status = store.status()
+            self.assertEqual((status["completed"], status["queued"], status["leased"]), (1, 2, 0))
+            self.assertEqual(store.run(worker_timeout=15)["completed"], 2)
+            self.assertEqual(store.export(), expected)
+        self.assertEqual(
+            [row["reason"] for row in expected["episodes"]],
+            ["terminated", "step_limit", "terminated"],
+        )
+        self.assertEqual([row["raw_reward"] for row in expected["episodes"]], [1.0, 0.0, -1.0])
+
+    def test_import_revokes_a_live_claim_and_terminates_its_browser_worker(self):
+        expected = run_miniwob(self.suite, self.assets)
+        first = partition_miniwob_suite(self.suite, (0, 3))
+        evidence = run_miniwob(first, self.assets)
+        execute = _MiniWoBWorker.execute
+        ready = Event()
+        stopped = []
+
+        def pause_first(worker, position, case_id):
+            stopped.append(worker._process)
+            os.kill(worker._process.pid, signal.SIGSTOP)
+            ready.set()
+            return execute(worker, position, case_id)
+
+        def run_worker():
+            with MiniWoBRunStore(self.store) as worker:
+                return worker.run(worker_timeout=15)
+
+        with (
+            patch.object(_MiniWoBWorker, "execute", pause_first),
+            ThreadPoolExecutor(max_workers=1) as executor,
+            MiniWoBRunStore(self.store) as operator,
+        ):
+            pending = executor.submit(run_worker)
+            self.assertTrue(ready.wait(10))
+            imported = operator.import_trace(evidence)
+            self.assertEqual((imported["imported"], imported["revoked_leases"]), (1, 1))
+            self.assertEqual(
+                pending.result(timeout=8), {"claimed": 1, "completed": 0, "discarded": 1}
+            )
+            self.assertEqual([worker.poll() for worker in stopped], [-signal.SIGKILL])
+        with MiniWoBRunStore(self.store) as resumed:
+            self.assertEqual(resumed.run(worker_timeout=15)["completed"], 2)
+            self.assertEqual(resumed.export(), expected)
