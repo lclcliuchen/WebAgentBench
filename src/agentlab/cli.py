@@ -634,6 +634,9 @@ def _parser():
     miniwob_work.add_argument(
         "--lease-seconds", type=_nonnegative, default=DEFAULT_MINIWOB_LEASE_SECONDS
     )
+    miniwob_work.add_argument(
+        "--worker-timeout", type=int, metavar="SECONDS", help="supervise Chromium on POSIX"
+    )
     miniwob_status = benchmark_commands.add_parser(
         "miniwob-status", help="inspect a MiniWoB store's progress"
     )
@@ -1490,7 +1493,11 @@ def _benchmark(args):
     if command in ("miniwob-work", "miniwob-status", "miniwob-verify", "miniwob-export"):
         with MiniWoBRunStore(args.store, readonly=command != "miniwob-work") as store:
             if command == "miniwob-work":
-                return store.run(limit=args.limit, lease_seconds=args.lease_seconds)
+                return store.run(
+                    limit=args.limit,
+                    lease_seconds=args.lease_seconds,
+                    worker_timeout=args.worker_timeout,
+                )
             if command == "miniwob-status":
                 return store.status()
             if command == "miniwob-verify":

@@ -276,6 +276,28 @@ class MiniWoBStoreTests(unittest.TestCase):
             self.assertEqual(store.status()["runtime"], RUNTIME)
         self.browser.assert_not_called()
 
+    def test_cli_passes_the_claim_budget_and_process_deadline_to_the_store(self):
+        with (
+            patch.object(MiniWoBRunStore, "run", return_value={"claimed": 1}) as run,
+            redirect_stdout(StringIO()) as stream,
+        ):
+            main(
+                [
+                    "benchmark",
+                    "miniwob-work",
+                    str(self.path),
+                    "--limit",
+                    "1",
+                    "--lease-seconds",
+                    "20",
+                    "--worker-timeout",
+                    "10",
+                ]
+            )
+        run.assert_called_once_with(limit=1, lease_seconds=20, worker_timeout=10)
+        self.assertEqual(json.loads(stream.getvalue()), {"claimed": 1})
+        self.browser.assert_not_called()
+
     def test_invalid_worker_episode_never_commits_and_releases_its_lease(self):
         with MiniWoBRunStore(self.path) as store:
             self.assertEqual(store.run(limit=1)["completed"], 1)
