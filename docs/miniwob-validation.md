@@ -172,6 +172,26 @@ canonical order, ready for replay and comparison. In Python, open
 `MiniWoBRunStore(path)` and call `run(limit=...)`, `status()`, `verify()`, or
 `export()`.
 
+## Supervise a local MiniWoB worker
+
+On POSIX, `--worker-timeout` runs one Chromium worker in a separate process
+group. The timeout applies to startup and separately to each case. A worker
+that exits or exceeds this limit is stopped and its current claim is released.
+Use `miniwob-status` to inspect the retained cases, then run the worker again
+to resume the pending case. The supervision deadline is independent of each
+official task's action and time budgets. Choose a deadline that allows the
+task's full budget plus browser overhead.
+
+```sh
+agentlab benchmark miniwob-work scratch/miniwob.sqlite --worker-timeout 30
+agentlab benchmark miniwob-status scratch/miniwob.sqlite
+```
+
+The same option is available through `MiniWoBRunStore.run(worker_timeout=30)`.
+When a verified import supersedes an active claim, the supervisor stops that
+worker and the imported episode remains the completed result. Completed traces use
+the same replay commands for either backend.
+
 ## Dispatch separate MiniWoB shards
 
 Use one manifest and a fixed shard count to give separate workers disjoint
