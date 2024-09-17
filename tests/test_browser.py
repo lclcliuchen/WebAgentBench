@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from agentlab import (
     BenchmarkDataset,
@@ -102,6 +102,66 @@ class BrowserPlanTests(unittest.TestCase):
             self.assertEqual(stored.fixtures[0].body, b"initial")
             with self.assertRaisesRegex(ValueError, "checksum mismatch"):
                 BrowserPlan.load(path)
+
+    def test_authoring_rebuilds_the_pinned_episode_plan_in_canonical_order(self):
+        root = EXAMPLE.parent / "browsergym"
+        dataset = BenchmarkDataset.load(root / "dataset.json")
+        recorded = BrowserPlan.load(root / "plan.json")
+        paths = [fixture.path for fixture in reversed(recorded.fixtures)]
+        tasks = [task.to_dict() for task in reversed(recorded.tasks)]
+        rebuilt = BrowserPlan.from_fixtures(dataset, root, paths, tasks)
+        self.assertEqual(rebuilt.id, recorded.id)
+        self.assertEqual(rebuilt, recorded)
+
+    def test_authoring_a_changed_fixture_yields_a_new_plan_with_its_own_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dataset = _dataset(("a", "text"))
+            _file(root, "page.html", "first result")
+            original = BrowserPlan.from_fixtures(
+                dataset, root, ("page.html",), [_task("a")], schema_version=1
+            )
+            manifest = root / "authored.json"
+            manifest.write_text(json.dumps(original.to_dict()), encoding="utf-8")
+            self.assertEqual(BrowserPlan.load(manifest), original)
+            _file(root, "page.html", "new result")
+            updated = BrowserPlan.from_fixtures(
+                dataset, root, ("page.html",), [_task("a")], schema_version=1
+            )
+            self.assertNotEqual(original.id, updated.id)
+            self.assertEqual(original.fixtures[0].body, b"first result")
+            self.assertEqual(updated.fixtures[0].body, b"new result")
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                BrowserPlan.load(manifest)
+
+    def test_authoring_checks_case_ids_fixture_roots_and_capture_budgets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            root = parent / "fixtures"
+            root.mkdir()
+            dataset = _dataset(("a", "text"))
+            _file(root, "page.html", "page")
+            _file(root, "page.js", "code")
+            _file(parent, "outside.html", "other page")
+            (root / "linked.html").symlink_to(parent / "outside.html")
+            failures = (
+                (("page.html",), [_task("unknown")], "unknown case"),
+                (("page.js",), [_task("a")], "declared HTML fixture"),
+                (("page.html", "page.html"), [_task("a")], "Duplicate fixture path"),
+                (("../outside.html",), [_task("a")], "relative path"),
+                (("linked.html",), [_task("a")], "inside the fixture directory"),
+                ((), [_task("a")], "fixture paths"),
+            )
+            for paths, tasks, message in failures:
+                with self.subTest(paths=paths), self.assertRaisesRegex(ValueError, message):
+                    BrowserPlan.from_fixtures(dataset, root, paths, tasks, schema_version=1)
+            with (
+                patch("agentlab.browser._MAX_TOTAL_BYTES", 6),
+                self.assertRaisesRegex(ValueError, "6-byte limit"),
+            ):
+                BrowserPlan.from_fixtures(
+                    dataset, root, ("page.html", "page.js"), [_task("a")], schema_version=1
+                )
 
     def test_fixture_paths_cannot_reference_other_origins_or_directories(self):
         with tempfile.TemporaryDirectory() as tmp:

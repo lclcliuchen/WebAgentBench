@@ -61,6 +61,13 @@ def _bounded_read(path: Path, limit: int) -> bytes:
     return payload
 
 
+def _local_fixture_root(path: Path) -> Path:
+    root = Path(path).resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("Fixture root must be a directory")
+    return root
+
+
 def _read_local_fixture(root: Path, path: str) -> bytes:
     source = (root / path).resolve(strict=True)
     if not source.is_relative_to(root) or not source.is_file():
@@ -152,11 +159,66 @@ class BrowserPlan:
     @classmethod
     def load(cls, path: Path, *, fixture_root: Path | None = None):
         path = Path(path)
-        root = (path.parent if fixture_root is None else Path(fixture_root)).resolve(strict=True)
-        if not root.is_dir():
-            raise ValueError("Fixture root must be a directory")
+        root = _local_fixture_root(path.parent if fixture_root is None else fixture_root)
         data = load_json(_bounded_read(path, _MAX_FILE_BYTES).decode("utf-8"))
         return cls._from_manifest(data, lambda filename: _read_local_fixture(root, filename))
+
+    @classmethod
+    def from_fixtures(
+        cls,
+        dataset: BenchmarkDataset,
+        fixture_root: Path,
+        fixture_paths: list[str] | tuple[str, ...],
+        tasks: list[dict],
+        *,
+        schema_version: int = EPISODE_SCHEMA_VERSION,
+    ) -> "BrowserPlan":
+        """Seal local fixtures and typed tasks into an ordinary browser plan.
+
+        Args:
+            dataset: Scoring dataset whose case IDs the tasks use.
+            fixture_root: Directory that contains every declared fixture file.
+            fixture_paths: Relative paths to the files to snapshot.
+            tasks: Task declarations in the selected plan schema.
+            schema_version: Episode plan version by default, or fixed-action version 1.
+
+        Returns:
+            An immutable plan whose manifest contains the captured file hashes.
+
+        Raises:
+            ValueError: The fixture list, size, schema, or dataset binding is invalid.
+        """
+        if not isinstance(dataset, BenchmarkDataset):
+            raise ValueError("Browser plan authoring requires a BenchmarkDataset")
+        if (
+            not isinstance(fixture_paths, (list, tuple))
+            or not 1 <= len(fixture_paths) <= _MAX_FILES
+        ):
+            raise ValueError(f"Browser plan requires 1 to {_MAX_FILES} fixture paths")
+        root = _local_fixture_root(fixture_root)
+        contents = {}
+        total_bytes = 0
+        for candidate in fixture_paths:
+            path = _fixture_path(candidate)
+            if path in contents:
+                raise ValueError(f"Duplicate fixture path {path!r}")
+            body = _read_local_fixture(root, path)
+            total_bytes += len(body)
+            if total_bytes > _MAX_TOTAL_BYTES:
+                raise ValueError(f"Plan fixtures exceed the {_MAX_TOTAL_BYTES}-byte limit")
+            contents[path] = body
+        manifest = {
+            "schema_version": schema_version,
+            "dataset_id": dataset.id,
+            "fixtures": [
+                {"path": path, "sha256": sha256(body).hexdigest()}
+                for path, body in contents.items()
+            ],
+            "tasks": tasks,
+        }
+        plan = cls._from_manifest(manifest, contents.__getitem__)
+        plan.require_dataset(dataset)
+        return plan
 
     @classmethod
     def _from_manifest(cls, data, read_fixture):
