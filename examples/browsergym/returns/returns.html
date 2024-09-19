@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Book returns</title>
+  <script src="returns.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>Book returns</h1>
+  <p>Accession <strong data-testid="accession"></strong></p>
+  <p>Requested bin <strong data-testid="requested"></strong></p>
+  <label for="bin">Return bin</label>
+  <select id="bin" data-testid="bin">
+    <option value="">Choose a bin</option>
+    <option value="standard">Standard</option>
+    <option value="oversize">Oversize</option>
+  </select>
+  <button type="button" data-testid="record">Record return</button>
+  <p data-testid="state" role="status">pending</p>
+  <output data-testid="receipt">Return pending</output>
+</main>
+</body>
+</html>
