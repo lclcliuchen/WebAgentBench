@@ -151,10 +151,22 @@ def run(output, fixture_root, seeds, *, limit=None, worker_timeout=None):
     comparison = compare_browsergym_study(study, trace, details=True)
     write_json(output / "comparison.json", comparison)
     rows = trace.to_dict()["cases"]
-    review_case = next((row["id"] for row in rows if row["end"] == "wrong_action"), rows[0]["id"])
+    review_case = next(
+        (
+            row["id"]
+            for row in rows
+            if row["steps"] and row["steps"][-1]["observation"]["status"] == "wrong_action"
+        ),
+        rows[0]["id"],
+    )
     with (output / "review.html").open("w", encoding="utf-8") as page:
         review = write_browsergym_review_ui(trace, page, case_id=review_case)
-    return {"worker": worker, "status": status, "replay": replay, "review": review}
+    return {
+        "worker": worker,
+        "status": status,
+        "replay": replay,
+        "review": {"case_id": review_case, **review},
+    }
 
 
 if __name__ == "__main__":
