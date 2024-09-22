@@ -319,6 +319,10 @@ The [keyboard intake suite](docs/browsergym-keyboard.md) runs Enter and Escape
 against a local form. It verifies accepted and rejected references, cancellation,
 fresh seeded resets, and Gymnasium step-limit flags.
 
+The [Python task authoring example](docs/browsergym-study.md#author-a-local-task-in-python)
+defines a local book-return task, resumes a paired policy study, and exports its
+trace and standalone failure review.
+
 To select actions through a recorded provider or a Chat Completions endpoint,
 follow the [native BrowserGym model guide](docs/browsergym-model.md). Model runs
 save the exact typed observations, chosen actions, native rewards and verified

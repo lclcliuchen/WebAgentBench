@@ -67,3 +67,31 @@ has the regular BrowserGym limits of 32 cases and 192 observation frames across
 all arms. Python callers can use `BrowserGymStudy.load(path).schedule()` to
 initialize a `BrowserGymRunStore` and `compare_browsergym_study` to report on
 its exported trace. [Pairing and statistical details](browsergym-comparison.md)
+
+## Author a local task in Python
+
+The [book return example](../examples/browsergym/returns/study.py) creates its
+dataset, typed task, and matched policy study in Python. `BrowserPlan.from_fixtures`
+captures the declared HTML and script files, records their hashes, and binds the
+task IDs to the dataset. The resulting plan uses the regular JSON manifest.
+
+```sh
+python examples/browsergym/returns/study.py scratch/book-returns --limit 3 --worker-timeout 15
+python examples/browsergym/returns/study.py scratch/book-returns --worker-timeout 15
+agentlab benchmark browsergym-study-verify scratch/book-returns/study.json \
+  scratch/book-returns/trace.json scratch/book-returns/comparison.json
+```
+
+The first invocation saves three cases in `study.sqlite`. The next invocation
+finishes the remaining five and writes the portable trace, matched comparison,
+and `review.html`. Open the review page to inspect the screenshot and observed
+values at each decision in the first wrong-bin case. The four default seeds
+give the fixed-bin and observed-bin policies two and four successful cases,
+respectively. Both policy arms use the same task, seeds, actions, and budget.
+
+Use repeated `--seed` options to change the cohort. Edit the task declaration
+and policy in the Python file or supply another directory with `returns.html`
+and `returns.js` via `--fixture-root`. Choose a new output directory when
+changing the seed cohort, fixture bytes, or task contract. On POSIX,
+`--worker-timeout` selects process supervision for the durable queue. Omit it
+to run the same study inside the caller's process.
