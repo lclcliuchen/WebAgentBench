@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from agentlab import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
 from agentlab.miniwob import (
@@ -45,8 +45,8 @@ def _suite(*cases):
     )
 
 
-def _sample_trace():
-    suite = _suite(_case())
+def _sample_trace(*cases):
+    suite = _suite(*(cases or (_case(),)))
     initial = {
         "labels": ["Keep", "Discard"],
         "checked": [],
@@ -56,15 +56,18 @@ def _sample_trace():
         "terminated": False,
     }
     after = {**initial, "reward": 1.0, "raw_reward": 1.0, "terminated": True}
-    episode = _episode_summary(
-        suite.cases[0],
-        'Click on the "Keep" button.',
-        initial,
-        [{"action": {"type": "click", "label": "Keep"}, "after": after}],
-        "terminated",
-    )
+    episodes = [
+        _episode_summary(
+            case,
+            'Click on the "Keep" button.',
+            initial,
+            [{"action": {"type": "click", "label": "Keep"}, "after": after}],
+            "terminated",
+        )
+        for case in suite.cases
+    ]
     runtime = {**_FIXED_DEPENDENCIES, "numpy": "2.5.5", "chromium": "160.0.8195.19"}
-    return suite, _report(suite, runtime, [episode])
+    return suite, _report(suite, runtime, episodes)
 
 
 def _rehash(trace):
@@ -224,6 +227,33 @@ class MiniWoBTests(unittest.TestCase):
         _rehash(trace)
         with self.assertRaisesRegex(ValueError, "asset identities"):
             replay_miniwob(suite, trace)
+
+    def test_case_replay_verifies_the_source_then_reruns_only_the_selected_contract(self):
+        suite, trace = _sample_trace(_case(), _case(id="other", seed=73))
+        receipt = replay_miniwob(suite, trace, case_id="other")
+        self.assertEqual(receipt["source_run_id"], trace["run_id"])
+        self.assertEqual(receipt["episode"], trace["episodes"][1])
+        self.assertEqual(receipt["episodes"], 1)
+        self.assertNotEqual(receipt["run_id"], trace["run_id"])
+        self.assertNotEqual(receipt["suite_id"], suite.id)
+        with self.assertRaisesRegex(ValueError, "has no case 'unlisted'"):
+            replay_miniwob(suite, trace, case_id="unlisted")
+        _, targeted = _sample_trace(_case(id="other", seed=73))
+        with patch("agentlab.miniwob.run_miniwob", return_value=targeted) as run:
+            repeated = replay_miniwob(
+                suite, trace, case_id="other", rerun=True, assets=Path("html")
+            )
+        self.assertEqual(repeated, receipt | {"rerun": True})
+        target, assets = run.call_args.args
+        self.assertEqual(assets, Path("html"))
+        self.assertEqual(target.cases, suite.cases[1:])
+
+    def test_case_replay_rejects_invalid_evidence_in_an_unselected_episode(self):
+        suite, trace = _sample_trace(_case(), _case(id="other", seed=73))
+        trace["episodes"][0]["steps"][0]["action"]["label"] = "Discard"
+        _rehash(trace)
+        with self.assertRaisesRegex(ValueError, "differs from the policy"):
+            replay_miniwob(suite, trace, case_id="other")
 
     def test_rule_replay_recomputes_branch_after_each_observation(self):
         manifest = MiniWoBSuite.load(OBSERVATION_EXAMPLE).to_dict()

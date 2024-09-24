@@ -3,7 +3,7 @@
 import re
 from collections import defaultdict
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version
@@ -2057,7 +2057,14 @@ def load_miniwob_trace(path: Path):
     return load_json(_bounded_read(Path(path), _RUN_BYTES).decode("utf-8"))
 
 
-def replay_miniwob(suite: MiniWoBSuite, trace, *, assets: Path | None = None, rerun=False):
+def replay_miniwob(
+    suite: MiniWoBSuite,
+    trace,
+    *,
+    assets: Path | None = None,
+    rerun=False,
+    case_id: str | None = None,
+):
     """Verify a recorded MiniWoB trace and optionally reproduce it in Chromium.
 
     Args:
@@ -2065,9 +2072,10 @@ def replay_miniwob(suite: MiniWoBSuite, trace, *, assets: Path | None = None, re
         trace: A decoded MiniWoB run record.
         assets: Pinned HTML root, required for live replay.
         rerun: Reexecute the cases in the recorded browser runtime.
+        case_id: Include the selected episode and limit live execution to that case.
 
     Returns:
-        Run identity and verified episode and reward counts.
+        Run identity and verified counts, with the source run and episode for case selection.
 
     Raises:
         ValueError: A recorded task, reward, checksum, or rerun differs.
@@ -2097,6 +2105,22 @@ def replay_miniwob(suite: MiniWoBSuite, trace, *, assets: Path | None = None, re
         _verify_episode(case, episode)
     if json_text(_report(suite, runtime, episodes)) != json_text(trace):
         raise ValueError("MiniWoB run checksum or asset identities differ")
+    source_run_id = trace["run_id"]
+    if case_id is not None:
+        selected = next(
+            (
+                (case, episode)
+                for case, episode in zip(suite.cases, episodes)
+                if case.identifier == case_id
+            ),
+            None,
+        )
+        if selected is None:
+            raise ValueError(f"MiniWoB trace has no case {case_id!r}")
+        case, episode = selected
+        suite = replace(suite, cases=(case,))
+        episodes = [episode]
+        trace = _report(suite, runtime, episodes)
     if rerun:
         if assets is None:
             raise ValueError("Live MiniWoB replay requires the pinned asset root")
@@ -2105,10 +2129,13 @@ def replay_miniwob(suite: MiniWoBSuite, trace, *, assets: Path | None = None, re
             raise ValueError("MiniWoB replay requires the recorded runtime versions")
         if current["run_id"] != trace["run_id"]:
             raise ValueError("Live MiniWoB replay differs from the saved trace")
-    return {
+    receipt = {
         "run_id": trace["run_id"],
         "suite_id": suite.id,
         "episodes": len(episodes),
         "successes": trace["metrics"]["successes"],
         "rerun": rerun,
     }
+    if case_id is not None:
+        receipt.update(source_run_id=source_run_id, episode=episodes[0])
+    return receipt
