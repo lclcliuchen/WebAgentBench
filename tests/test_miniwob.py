@@ -5,11 +5,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from agentlab import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
+from agentlab.cli import main
 from agentlab.miniwob import (
     _FIXED_DEPENDENCIES,
     _ORIGIN,
@@ -254,6 +257,20 @@ class MiniWoBTests(unittest.TestCase):
         _rehash(trace)
         with self.assertRaisesRegex(ValueError, "differs from the policy"):
             replay_miniwob(suite, trace, case_id="other")
+
+    def test_case_replay_cli_displays_one_verified_episode_from_the_source(self):
+        suite, trace = _sample_trace(_case(), _case(id="other", seed=73))
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            manifest, archive = root / "suite.json", root / "trace.json"
+            manifest.write_text(json.dumps(suite.to_dict()), encoding="utf-8")
+            archive.write_text(json.dumps(trace), encoding="utf-8")
+            with redirect_stdout(StringIO()) as stream:
+                main(
+                    ["benchmark", "miniwob-replay", str(manifest), str(archive), "--case", "other"]
+                )
+        receipt = json.loads(stream.getvalue())
+        self.assertEqual(receipt, replay_miniwob(suite, trace, case_id="other"))
 
     def test_rule_replay_recomputes_branch_after_each_observation(self):
         manifest = MiniWoBSuite.load(OBSERVATION_EXAMPLE).to_dict()

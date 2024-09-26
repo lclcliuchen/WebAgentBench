@@ -597,6 +597,9 @@ def _parser():
     miniwob_replay.add_argument("suite", type=Path)
     miniwob_replay.add_argument("trace", type=Path)
     miniwob_replay.add_argument(
+        "--case", dest="case_id", help="inspect one episode and restrict a live replay to its case"
+    )
+    miniwob_replay.add_argument(
         "--assets", type=Path, help="local MiniWoB HTML root for live replay"
     )
     miniwob_replay.add_argument(
@@ -1458,6 +1461,7 @@ def _benchmark(args):
             load_miniwob_trace(args.trace),
             assets=args.assets,
             rerun=args.rerun,
+            case_id=args.case_id,
         )
     if command in ("miniwob-compare", "miniwob-compare-verify"):
         evidence = (
