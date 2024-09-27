@@ -116,6 +116,20 @@ agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/miniwob-ru
   --assets "$MINIWOB_HTML" --rerun
 ```
 
+Use `--case` to inspect a particular episode or repeat just that case. The
+receipt includes the original run ID, a one-case run ID, and the episode's
+goal, observations, actions, termination reason, and raw reward. Replay
+verifies the entire source trace before selecting the episode. Live replay
+uses the selected case's original task, seed, policy, time budget, action
+budget, and pinned assets.
+
+```sh
+agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/miniwob-run.json \
+  --case text-failure
+agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/miniwob-run.json \
+  --case text-failure --assets "$MINIWOB_HTML" --rerun
+```
+
 ## Create a representative corpus
 
 Start with the official registry. Assign a manifest case to each supported
