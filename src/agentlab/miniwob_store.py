@@ -18,8 +18,8 @@ from .miniwob import (
     _runtime_versions,
     _validate_recorded_runtime,
     _verify_episode,
+    replay_miniwob,
 )
-from .miniwob_shards import _replay_fragment
 from .miniwob_worker import _MiniWoBWorker
 from .model import _fields, fingerprint, json_text, load_json
 from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
@@ -271,7 +271,7 @@ class MiniWoBRunStore(_LeasedStore):
         """
         with self._transaction():
             expected = self._load_snapshot()
-        _replay_fragment(expected.suite, trace)
+        replay_miniwob(expected.suite, trace, allow_partial=True)
         runtime = trace["runtime"]
         if any(runtime[key] != value for key, value in expected.packages.items()):
             raise ValueError("MiniWoB trace package versions differ from the sealed workload")

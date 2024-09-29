@@ -2057,6 +2057,21 @@ def load_miniwob_trace(path: Path):
     return load_json(_bounded_read(Path(path), _RUN_BYTES).decode("utf-8"))
 
 
+def _suite_with_episodes(suite, episodes):
+    planned = {case.identifier: case for case in suite.cases}
+    if not isinstance(episodes, list) or not 1 <= len(episodes) <= len(planned):
+        raise ValueError("MiniWoB fragment requires a nonempty list of planned episodes")
+    included = set()
+    for episode in episodes:
+        identifier = episode.get("id") if isinstance(episode, dict) else None
+        if not isinstance(identifier, str) or identifier not in planned:
+            raise ValueError("MiniWoB fragment contains an unknown case ID")
+        if identifier in included:
+            raise ValueError(f"MiniWoB fragment repeats case {identifier!r}")
+        included.add(identifier)
+    return replace(suite, cases=tuple(case for key, case in planned.items() if key in included))
+
+
 def replay_miniwob(
     suite: MiniWoBSuite,
     trace,
@@ -2064,6 +2079,7 @@ def replay_miniwob(
     assets: Path | None = None,
     rerun=False,
     case_id: str | None = None,
+    allow_partial=False,
 ):
     """Verify a recorded MiniWoB trace and optionally reproduce it in Chromium.
 
@@ -2073,6 +2089,7 @@ def replay_miniwob(
         assets: Pinned HTML root, required for live replay.
         rerun: Reexecute the cases in the recorded browser runtime.
         case_id: Include the selected episode and limit live execution to that case.
+        allow_partial: Accept a nonempty, compatible subset of the original manifest.
 
     Returns:
         Run identity and verified counts, with the source run and episode for case selection.
@@ -2080,6 +2097,8 @@ def replay_miniwob(
     Raises:
         ValueError: A recorded task, reward, checksum, or rerun differs.
     """
+    if type(allow_partial) is not bool:
+        raise ValueError("MiniWoB partial replay selection must be boolean")
     _fields(
         trace,
         {
@@ -2099,6 +2118,15 @@ def replay_miniwob(
     runtime = trace["runtime"]
     _validate_recorded_runtime(runtime)
     episodes = trace["episodes"]
+    scope = None
+    if allow_partial:
+        observed = _suite_with_episodes(suite, episodes)
+        scope = {
+            "planned_suite_id": suite.id,
+            "planned_episodes": len(suite.cases),
+            "recorded_episodes": len(observed.cases),
+        }
+        suite = observed
     if not isinstance(episodes, list) or len(episodes) != len(suite.cases):
         raise ValueError("MiniWoB replay requires one result per suite case")
     for case, episode in zip(suite.cases, episodes):
@@ -2138,4 +2166,6 @@ def replay_miniwob(
     }
     if case_id is not None:
         receipt.update(source_run_id=source_run_id, episode=episodes[0])
+    if scope is not None:
+        receipt.update(scope)
     return receipt

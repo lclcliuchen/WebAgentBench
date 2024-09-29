@@ -28,27 +28,6 @@ def partition_miniwob_suite(suite: MiniWoBSuite, shard: tuple[int, int]) -> Mini
     return replace(normalized, cases=normalized.cases[index::count])
 
 
-def _fragment_cases(trace, planned):
-    episodes = trace.get("episodes") if isinstance(trace, dict) else None
-    if not isinstance(episodes, list) or not 1 <= len(episodes) <= len(planned):
-        raise ValueError("MiniWoB fragment requires a nonempty list of planned episodes")
-    included = set()
-    for episode in episodes:
-        identifier = episode.get("id") if isinstance(episode, dict) else None
-        if not isinstance(identifier, str) or identifier not in planned:
-            raise ValueError("MiniWoB fragment contains an unknown case ID")
-        if identifier in included:
-            raise ValueError(f"MiniWoB fragment repeats case {identifier!r}")
-        included.add(identifier)
-    return tuple(case for identifier, case in planned.items() if identifier in included)
-
-
-def _replay_fragment(suite, trace):
-    planned = {case.identifier: case for case in suite.cases}
-    subset = replace(suite, cases=_fragment_cases(trace, planned))
-    replay_miniwob(subset, trace)
-
-
 def merge_miniwob_traces(suite: MiniWoBSuite, fragments: Iterable[dict]) -> dict:
     """Assemble compatible fragments into a regular, complete MiniWoB trace.
 
@@ -68,7 +47,7 @@ def merge_miniwob_traces(suite: MiniWoBSuite, fragments: Iterable[dict]) -> dict
     for number, trace in enumerate(fragments, 1):
         if number > 2 * _MAX_CASES:
             raise ValueError("MiniWoB trace merge has too many fragments")
-        _replay_fragment(suite, trace)
+        replay_miniwob(suite, trace, allow_partial=True)
         if runtime is None:
             runtime = trace["runtime"]
         elif trace["runtime"] != runtime:

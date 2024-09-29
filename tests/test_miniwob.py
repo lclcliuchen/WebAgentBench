@@ -258,6 +258,35 @@ class MiniWoBTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "differs from the policy"):
             replay_miniwob(suite, trace, case_id="other")
 
+    def test_partial_replay_retains_planned_scope_under_case_selection(self):
+        planned = _suite(_case(), _case(id="other", seed=73), _case(id="pending", seed=108))
+        observed, trace = _sample_trace(_case(), _case(id="other", seed=73))
+        with self.assertRaisesRegex(ValueError, "one result per suite case"):
+            replay_miniwob(planned, trace)
+        receipt = replay_miniwob(planned, trace, allow_partial=True)
+        self.assertEqual(receipt["suite_id"], observed.id)
+        self.assertEqual(receipt["planned_suite_id"], planned.id)
+        self.assertEqual(receipt["run_id"], trace["run_id"])
+        self.assertEqual((receipt["planned_episodes"], receipt["recorded_episodes"]), (3, 2))
+        one = replay_miniwob(planned, trace, allow_partial=True, case_id="other")
+        self.assertEqual(
+            (one["planned_episodes"], one["recorded_episodes"], one["episodes"]), (3, 2, 1)
+        )
+        self.assertEqual(one["source_run_id"], trace["run_id"])
+        with self.assertRaisesRegex(ValueError, "has no case 'pending'"):
+            replay_miniwob(planned, trace, allow_partial=True, case_id="pending")
+
+    def test_partial_replay_requires_original_case_contracts_and_fixture_identities(self):
+        _, trace = _sample_trace(_case(id="other", seed=73))
+        wrong_seed = _suite(_case(), _case(id="other", seed=74))
+        with self.assertRaisesRegex(ValueError, "case identity"):
+            replay_miniwob(wrong_seed, trace, allow_partial=True)
+        compatible = _suite(_case(), _case(id="other", seed=73))
+        trace["assets"].pop("miniwob/click-button.html")
+        _rehash(trace)
+        with self.assertRaisesRegex(ValueError, "asset identities"):
+            replay_miniwob(compatible, trace, allow_partial=True)
+
     def test_case_replay_cli_displays_one_verified_episode_from_the_source(self):
         suite, trace = _sample_trace(_case(), _case(id="other", seed=73))
         with tempfile.TemporaryDirectory() as scratch:
