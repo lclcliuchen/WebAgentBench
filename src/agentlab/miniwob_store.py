@@ -16,6 +16,7 @@ from .miniwob import (
     _open_miniwob,
     _report,
     _runtime_versions,
+    _suite_with_episodes,
     _validate_recorded_runtime,
     _verify_episode,
     replay_miniwob,
@@ -449,17 +450,32 @@ class MiniWoBRunStore(_LeasedStore):
             "completed": len(episodes),
         }
 
-    def export(self):
-        """Return the canonical MiniWoB run once every suite case is recorded."""
+    def export(self, *, allow_partial=False):
+        """Export verified episodes in the canonical MiniWoB trace format.
+
+        Args:
+            allow_partial: Export the recorded subset of a suite with pending cases.
+
+        Returns:
+            A regular trace for the original suite or its verified recorded subset.
+
+        Raises:
+            ValueError: Evidence or options are invalid, or required episodes are pending.
+        """
+        if type(allow_partial) is not bool:
+            raise ValueError("MiniWoB partial export selection must be boolean")
         with self._transaction():
             snapshot = self._load_snapshot()
             self._fixtures(snapshot.suite)
             episodes = self._verified_episodes(snapshot)
-            if len(episodes) != len(snapshot.suite.cases):
+        suite = snapshot.suite
+        if len(episodes) != len(suite.cases):
+            if not allow_partial:
                 raise ValueError("MiniWoB store still has pending cases")
-        trace = _report(
-            snapshot.suite, {**snapshot.packages, "chromium": snapshot.chromium}, episodes
-        )
+            if not episodes:
+                raise ValueError("MiniWoB store has no completed episodes to export")
+            suite = _suite_with_episodes(suite, episodes)
+        trace = _report(suite, {**snapshot.packages, "chromium": snapshot.chromium}, episodes)
         if len(json_text(trace).encode("utf-8")) >= _RUN_BYTES:
             raise ValueError("MiniWoB export exceeds the supported trace size")
         return trace

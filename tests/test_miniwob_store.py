@@ -139,6 +139,30 @@ class MiniWoBStoreTests(unittest.TestCase):
             self.assertEqual([row["raw_reward"] for row in complete["episodes"]], [1.0, -1.0, 0.0])
             self.assertEqual(replay_miniwob(original, complete)["successes"], 1)
 
+    def test_partial_export_refuses_an_empty_queue_and_preserves_nonprefix_episodes(self):
+        subset = partition_miniwob_suite(self.suite, (1, 2))
+        incoming = _report(subset, RUNTIME, [_episode_fixture(subset.cases[0])])
+        with MiniWoBRunStore(self.path) as store:
+            with self.assertRaisesRegex(ValueError, "no completed episodes"):
+                store.export(allow_partial=True)
+            with self.assertRaisesRegex(ValueError, "must be boolean"):
+                store.export(allow_partial=1)
+            store.import_trace(incoming)
+            with self.assertRaisesRegex(ValueError, "pending cases"):
+                store.export()
+        self.assets.rename(self.root / "relocated-assets")
+        with MiniWoBRunStore(self.path, readonly=True) as reader:
+            partial = reader.export(allow_partial=True)
+            self.assertEqual(partial, incoming)
+            verified = replay_miniwob(self.suite, partial, allow_partial=True)
+            self.assertEqual((verified["recorded_episodes"], verified["planned_episodes"]), (1, 3))
+            self.assertEqual(partial["episodes"][0]["raw_reward"], -1.0)
+            self.assertEqual(reader.status()["queued"], 2)
+        self.browser.assert_not_called()
+        with MiniWoBRunStore(self.path) as worker:
+            self.assertEqual(worker.run()["completed"], 2)
+            self.assertEqual(worker.export(allow_partial=True), worker.export())
+
     def test_workers_with_other_packages_or_chromium_leave_the_queue_unchanged(self):
         with MiniWoBRunStore(self.path) as store:
             self.assertEqual(store.run(limit=1)["completed"], 1)
