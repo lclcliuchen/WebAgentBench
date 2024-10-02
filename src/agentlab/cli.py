@@ -600,6 +600,11 @@ def _parser():
         "--case", dest="case_id", help="inspect one episode and restrict a live replay to its case"
     )
     miniwob_replay.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="verify a recorded subset of the supplied suite",
+    )
+    miniwob_replay.add_argument(
         "--assets", type=Path, help="local MiniWoB HTML root for live replay"
     )
     miniwob_replay.add_argument(
@@ -649,11 +654,17 @@ def _parser():
     )
     miniwob_verify.add_argument("store", type=Path)
     miniwob_export = benchmark_commands.add_parser(
-        "miniwob-export", help="export a complete verified MiniWoB trace"
+        "miniwob-export", help="export verified MiniWoB episodes"
     )
     miniwob_export.add_argument("store", type=Path)
-    miniwob_export.add_argument(
+    miniwob_export_mode = miniwob_export.add_mutually_exclusive_group()
+    miniwob_export_mode.add_argument(
         "--suite", action="store_true", help="export the original suite manifest"
+    )
+    miniwob_export_mode.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="include the completed cases of an unfinished suite",
     )
     miniwob_shard = benchmark_commands.add_parser(
         "miniwob-shard", help="export a positional subset of a MiniWoB suite"
@@ -1462,6 +1473,7 @@ def _benchmark(args):
             assets=args.assets,
             rerun=args.rerun,
             case_id=args.case_id,
+            allow_partial=args.allow_partial,
         )
     if command in ("miniwob-compare", "miniwob-compare-verify"):
         evidence = (
@@ -1506,7 +1518,11 @@ def _benchmark(args):
                 return store.status()
             if command == "miniwob-verify":
                 return store.verify()
-            return store.load_suite().to_dict() if args.suite else store.export()
+            return (
+                store.load_suite().to_dict()
+                if args.suite
+                else store.export(allow_partial=args.allow_partial)
+            )
     if command == "browser-compare":
         return compare_browser_runs(
             BenchmarkDataset.load(args.dataset),

@@ -300,6 +300,22 @@ class MiniWoBStoreTests(unittest.TestCase):
             self.assertEqual(store.status()["runtime"], RUNTIME)
         self.browser.assert_not_called()
 
+    def test_cli_roundtrips_an_unfinished_queue_against_the_original_manifest(self):
+        manifest = self.root / "suite.json"
+        trace = self.root / "checkpoint.json"
+        manifest.write_text(json_text(self.suite.to_dict()), encoding="ascii")
+        with MiniWoBRunStore(self.path) as store:
+            self.assertEqual(store.run(limit=1)["completed"], 1)
+        with redirect_stdout(StringIO()) as exported:
+            main(["benchmark", "miniwob-export", str(self.path), "--allow-partial"])
+        trace.write_text(exported.getvalue(), encoding="ascii")
+        with redirect_stdout(StringIO()) as verified:
+            main(["benchmark", "miniwob-replay", str(manifest), str(trace), "--allow-partial"])
+        receipt = json.loads(verified.getvalue())
+        self.assertEqual((receipt["planned_episodes"], receipt["recorded_episodes"]), (3, 1))
+        self.assertEqual(receipt["planned_suite_id"], self.suite.id)
+        self.assertEqual(receipt["run_id"], json.loads(exported.getvalue())["run_id"])
+
     def test_cli_passes_the_claim_budget_and_process_deadline_to_the_store(self):
         with (
             patch.object(MiniWoBRunStore, "run", return_value={"claimed": 1}) as run,
