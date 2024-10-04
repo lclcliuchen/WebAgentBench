@@ -701,6 +701,8 @@ Use `miniwob-compare` to measure paired raw rewards and outcome transitions acro
 Use `miniwob-init` and `miniwob-work` for [resumable workloads](docs/miniwob-validation.md#resume-a-workload). Each completed episode is saved in the sealed SQLite store and exported in the regular trace format.
 On POSIX, [supervise the worker process](docs/miniwob-validation.md#supervise-a-local-miniwob-worker)
 to recover a pending case after a browser worker exits or stalls.
+Use [checkpoint export and import](docs/miniwob-validation.md#hand-off-an-unfinished-workload)
+to carry completed episodes to another queue while a suite is still running.
 
 Use `miniwob-shard` and `miniwob-merge` to [dispatch independent stores and reassemble their verified traces](docs/miniwob-validation.md#dispatch-separate-miniwob-shards).
 

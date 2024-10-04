@@ -181,10 +181,31 @@ for new claims. When a worker takes over an expired claim, its result is the
 only one authorized for that case.
 
 `miniwob-verify` checks the fixture digests, case order, and recorded episodes.
-Trace export requires a completed suite and emits its episodes in the original
-canonical order, ready for replay and comparison. In Python, open
+By default, trace export requires a completed suite and emits its episodes in
+the original canonical order, ready for replay and comparison. In Python, open
 `MiniWoBRunStore(path)` and call `run(limit=...)`, `status()`, `verify()`, or
 `export()`.
+
+## Hand off an unfinished workload
+
+Export a checkpoint after at least one case completes. The checkpoint is a
+regular trace for the recorded subset, including any negative rewards and
+budget cutoffs. Carry the full planned manifest alongside it. Partial replay
+checks the recorded cases against that manifest and gives both the recorded
+and planned episode counts.
+
+```sh
+agentlab benchmark miniwob-export scratch/miniwob.sqlite --suite > scratch/planned-suite.json
+agentlab benchmark miniwob-export scratch/miniwob.sqlite --allow-partial > scratch/checkpoint.json
+agentlab benchmark miniwob-replay scratch/planned-suite.json scratch/checkpoint.json --allow-partial
+agentlab benchmark miniwob-init scratch/planned-suite.json scratch/replacement.sqlite --assets "$MINIWOB_HTML"
+agentlab benchmark miniwob-import scratch/replacement.sqlite scratch/checkpoint.json
+agentlab benchmark miniwob-work scratch/replacement.sqlite
+```
+
+Import and replay use the original case contracts and recorded runtime. After
+import, the replacement worker claims the remaining cases. In Python, use
+`store.export(allow_partial=True)` and `replay_miniwob(suite, trace, allow_partial=True)`.
 
 ## Supervise a local MiniWoB worker
 
