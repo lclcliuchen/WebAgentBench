@@ -1663,6 +1663,27 @@ def _metrics(episodes):
     }
 
 
+def _episode_outcome(episode):
+    raw = episode["raw_reward"]
+    if episode["terminated"]:
+        status = (
+            "terminal_positive" if raw > 0 else "terminal_negative" if raw < 0 else "terminal_zero"
+        )
+    else:
+        status = "truncated"
+    reset = episode["initial"]
+    return {
+        "case_id": episode["id"],
+        "reset_id": (
+            fingerprint({"goal": episode["goal"], "initial": reset}) if reset is not None else None
+        ),
+        "completed_actions": len(episode["steps"]),
+        "raw_reward": raw,
+        "status": status,
+        "reason": episode["reason"],
+    }
+
+
 def _report(suite, runtime, episodes):
     groups = defaultdict(list)
     for episode in episodes:

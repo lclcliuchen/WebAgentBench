@@ -6,34 +6,13 @@ from fractions import Fraction
 from ._miniwob_tasks import TASKS
 from .browser_report import _binary_pair
 from .browser_study_analysis import _confidence, _seed_direction
-from .miniwob import MiniWoBSuite, replay_miniwob
+from .miniwob import MiniWoBSuite, _episode_outcome, replay_miniwob
 from .model import fingerprint, json_text
 
 _FORMAT = "agentlab.miniwob-comparison.v1"
 _CONTRACT = ("task", "seed", "max_actions", "timeout_ms")
 _OUTCOMES = ("terminal_positive", "terminal_zero", "terminal_negative", "truncated")
 _ARMS = ("baseline", "candidate")
-
-
-def _outcome(episode):
-    raw = episode["raw_reward"]
-    if episode["terminated"]:
-        status = (
-            "terminal_positive" if raw > 0 else "terminal_negative" if raw < 0 else "terminal_zero"
-        )
-    else:
-        status = "truncated"
-    reset = episode["initial"]
-    return {
-        "case_id": episode["id"],
-        "reset_id": (
-            fingerprint({"goal": episode["goal"], "initial": reset}) if reset is not None else None
-        ),
-        "completed_actions": len(episode["steps"]),
-        "raw_reward": raw,
-        "status": status,
-        "reason": episode["reason"],
-    }
 
 
 def _snapshot(suite, trace):
@@ -44,7 +23,7 @@ def _snapshot(suite, trace):
     groups = defaultdict(dict)
     for episode in trace["episodes"]:
         key = tuple(episode[field] for field in _CONTRACT)
-        groups[key][episode["id"]] = _outcome(episode)
+        groups[key][episode["id"]] = _episode_outcome(episode)
     return {
         "suite_id": verified.id,
         "suite_name": verified.name,
