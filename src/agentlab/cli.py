@@ -140,6 +140,7 @@ from .miniwob import (
     replay_miniwob,
     run_miniwob,
 )
+from .miniwob_case_table import verify_miniwob_cases, write_miniwob_cases
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_registry import audit_miniwob_registry
 from .miniwob_shards import merge_miniwob_traces, partition_miniwob_suite
@@ -682,6 +683,17 @@ def _parser():
     )
     miniwob_import.add_argument("store", type=Path)
     miniwob_import.add_argument("trace", type=Path)
+    miniwob_cases = benchmark_commands.add_parser(
+        "miniwob-cases", help="export planned cases and verified outcomes as JSON Lines"
+    )
+    miniwob_verify_cases = benchmark_commands.add_parser(
+        "miniwob-verify-cases", help="recompute a saved MiniWoB case table"
+    )
+    for case_command in (miniwob_cases, miniwob_verify_cases):
+        case_command.add_argument("suite", type=Path)
+        case_command.add_argument("trace", type=Path)
+        case_command.add_argument("table", type=Path)
+        case_command.add_argument("--allow-partial", action="store_true")
     return parser
 
 
@@ -1506,6 +1518,13 @@ def _benchmark(args):
         trace = load_miniwob_trace(args.trace)
         with MiniWoBRunStore(args.store) as store:
             return store.import_trace(trace)
+    if command in ("miniwob-cases", "miniwob-verify-cases"):
+        suite = MiniWoBSuite.load(args.suite)
+        trace = load_miniwob_trace(args.trace)
+        if command == "miniwob-cases":
+            _require_visual_output(args.table, (args.suite, args.trace), label="MiniWoB case table")
+            return write_miniwob_cases(suite, trace, args.table, allow_partial=args.allow_partial)
+        return verify_miniwob_cases(suite, trace, args.table, allow_partial=args.allow_partial)
     if command in ("miniwob-work", "miniwob-status", "miniwob-verify", "miniwob-export"):
         with MiniWoBRunStore(args.store, readonly=command != "miniwob-work") as store:
             if command == "miniwob-work":

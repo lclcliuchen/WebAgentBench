@@ -1,12 +1,15 @@
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 
 from test_miniwob_comparison import _case, _run
 
 from agentlab import verify_miniwob_cases, write_miniwob_cases
+from agentlab.cli import main
 from agentlab.model import fingerprint, json_text
 
 
@@ -58,3 +61,34 @@ class MiniWoBCaseTableTests(unittest.TestCase):
             table.write_text(json_text(first) + "\n" + json_text(second) + "\n", encoding="ascii")
             with self.assertRaisesRegex(ValueError, "differs from recomputed evidence"):
                 verify_miniwob_cases(suite, trace, table)
+
+    def test_cli_verifies_partial_rows_and_preserves_trace_when_paths_alias(self):
+        recorded, missing = _case("recorded", 42, -1.0), _case("pending", 73)
+        planned, _ = _run("checkpoint", recorded, missing)
+        _, trace = _run("checkpoint", recorded)
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            suite, source, table = root / "suite.json", root / "trace.json", root / "cases.jsonl"
+            suite.write_text(json_text(planned.to_dict()), encoding="ascii")
+            source.write_text(json_text(trace), encoding="ascii")
+            args = [str(suite), str(source), str(table), "--allow-partial"]
+            with redirect_stdout(StringIO()) as exported:
+                main(["benchmark", "miniwob-cases", *args])
+            with redirect_stdout(StringIO()) as verified:
+                main(["benchmark", "miniwob-verify-cases", *args])
+            self.assertEqual(json.loads(exported.getvalue()), json.loads(verified.getvalue()))
+            self.assertEqual(json.loads(exported.getvalue())["pending"], 1)
+            with redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit) as exited:
+                main(
+                    [
+                        "benchmark",
+                        "miniwob-cases",
+                        str(suite),
+                        str(source),
+                        str(source),
+                        "--allow-partial",
+                    ]
+                )
+            self.assertEqual(exited.exception.code, 2)
+            self.assertIn("output must differ from its inputs", error.getvalue())
+            self.assertEqual(source.read_text(encoding="ascii"), json_text(trace))
