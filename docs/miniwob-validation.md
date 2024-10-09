@@ -280,6 +280,27 @@ After initialization, import and export can run with the Python standard
 library. In Python, call `MiniWoBRunStore.import_trace(trace)` with the decoded
 trace.
 
+## Export one row per planned case
+
+`miniwob-cases` writes JSON Lines in canonical case order. Each row carries
+the task, seed, budgets, policy type, case and reset identities, and binary
+and raw rewards. Recorded cases keep their termination reason and action
+count. Pending rows carry `null` rewards and action counts. Use
+`--allow-partial` with an unfinished checkpoint to include every case from
+the planned manifest.
+
+```sh
+agentlab benchmark miniwob-cases scratch/planned-suite.json scratch/checkpoint.json \
+  scratch/miniwob-cases.jsonl --allow-partial
+agentlab benchmark miniwob-verify-cases scratch/planned-suite.json scratch/checkpoint.json \
+  scratch/miniwob-cases.jsonl --allow-partial
+```
+
+The receipt gives the table hash, number of rows, and recorded and pending
+counts. Verification reconstructs the table from the verified trace. In
+Python, use `write_miniwob_cases(suite, trace, path, allow_partial=True)` and
+`verify_miniwob_cases(suite, trace, path, allow_partial=True)`.
+
 ## Compare matched runs
 
 Compare two saved run records with their original suite manifests. Structural
