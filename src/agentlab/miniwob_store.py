@@ -5,12 +5,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .browser import _MAX_FILE_BYTES, _MAX_TOTAL_BYTES
+from .browser_store import _job_id
 from .browser_worker import _LeaseWatch, _validate_worker_timeout, _WorkerStopped
 from .miniwob import (
     _ORIGIN,
     _RUN_BYTES,
     MINIWOB_REVISION,
     MiniWoBSuite,
+    _episode_outcome,
     _fixture_routes,
     _load_fixtures,
     _open_miniwob,
@@ -408,6 +410,57 @@ class MiniWoBRunStore(_LeasedStore):
             "pending": counts["queued"] + counts["leased"] + counts["expired"],
             **counts,
         }
+
+    def jobs(self, *, state=None):
+        """Read verified results and lease states for the planned jobs.
+
+        Args:
+            state: Optional queue state to select.
+
+        Returns:
+            The suite and workload identities and the selected jobs in case order.
+
+        Raises:
+            ValueError: The queue evidence or state filter is invalid.
+        """
+        if state not in (None, "queued", "leased", "expired", "completed"):
+            raise ValueError("Unknown MiniWoB job state")
+        with self._transaction():
+            snapshot = self._load_snapshot()
+            records = {episode["id"]: episode for episode in self._verified_episodes(snapshot)}
+            now = _now_ms()
+            leases = dict(
+                self.connection.execute("SELECT position, expires_at_ms FROM worker_leases")
+            )
+        jobs = []
+        for position, case in enumerate(snapshot.suite.cases):
+            episode = records.get(case.identifier)
+            expires = leases.get(position)
+            if episode is not None:
+                current = "completed"
+            elif expires is None:
+                current = "queued"
+            else:
+                current = "leased" if expires > now else "expired"
+            if state is not None and current != state:
+                continue
+            jobs.append(
+                {
+                    "job_id": _job_id(snapshot.workload_id, position, case.identifier),
+                    "position": position,
+                    "case_id": case.identifier,
+                    "task": case.task,
+                    "seed": case.seed,
+                    "state": current,
+                    "lease_expires_at_ms": expires,
+                    "outcome": (
+                        {**_episode_outcome(episode), "reward": episode["reward"]}
+                        if episode is not None
+                        else None
+                    ),
+                }
+            )
+        return {"suite_id": snapshot.suite.id, "workload_id": snapshot.workload_id, "jobs": jobs}
 
     def _check_episode_size(self):
         size = self.connection.execute(

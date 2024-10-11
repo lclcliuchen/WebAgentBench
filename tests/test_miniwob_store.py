@@ -184,6 +184,35 @@ class MiniWoBStoreTests(unittest.TestCase):
                 store.run()
             self.assertEqual(store.status(), before)
 
+    def test_job_status_reads_bound_results_and_live_or_expired_claims(self):
+        subset = partition_miniwob_suite(self.suite, (1, 2))
+        incoming = _report(subset, RUNTIME, [_episode_fixture(subset.cases[0])])
+        with (
+            MiniWoBRunStore(self.path) as operator,
+            MiniWoBRunStore(self.path, readonly=True) as observer,
+            patch("agentlab.miniwob_store._now_ms", return_value=1000) as clock,
+        ):
+            claim = operator._claim_next(self.suite, 1)
+            operator.import_trace(incoming)
+            report = observer.jobs()
+            leased, completed, pending = report["jobs"]
+            self.assertEqual(report["suite_id"], self.suite.id)
+            self.assertEqual(
+                [row["state"] for row in report["jobs"]], ["leased", "completed", "queued"]
+            )
+            self.assertEqual(leased["lease_expires_at_ms"], 2000)
+            self.assertEqual(completed["outcome"]["status"], "terminal_negative")
+            self.assertEqual(completed["outcome"]["raw_reward"], -1.0)
+            self.assertIsNone(pending["outcome"])
+            self.assertNotIn(claim.token, json_text(report))
+            clock.return_value = 2000
+            expired = observer.jobs(state="expired")["jobs"]
+            self.assertEqual(expired, [dict(leased, state="expired")])
+            self.assertEqual(observer.jobs(state="completed")["jobs"], [completed])
+            with self.assertRaisesRegex(ValueError, "Unknown MiniWoB job state"):
+                observer.jobs(state="other")
+        self.browser.assert_not_called()
+
     def test_claim_replacement_fences_a_late_result(self):
         with MiniWoBRunStore(self.path) as first, MiniWoBRunStore(self.path) as next_worker:
             snapshot = first._load_snapshot()
