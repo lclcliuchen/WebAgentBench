@@ -345,6 +345,21 @@ class MiniWoBStoreTests(unittest.TestCase):
         self.assertEqual(receipt["planned_suite_id"], self.suite.id)
         self.assertEqual(receipt["run_id"], json.loads(exported.getvalue())["run_id"])
 
+    def test_cli_filters_queue_jobs_and_includes_verified_results(self):
+        subset = partition_miniwob_suite(self.suite, (1, 2))
+        incoming = _report(subset, RUNTIME, [_episode_fixture(subset.cases[0])])
+        with MiniWoBRunStore(self.path) as store:
+            store.import_trace(incoming)
+        with redirect_stdout(StringIO()) as stream:
+            main(["benchmark", "miniwob-jobs", str(self.path), "--state", "completed"])
+        report = json.loads(stream.getvalue())
+        self.assertEqual(report["suite_id"], self.suite.id)
+        self.assertEqual(len(report["jobs"]), 1)
+        job = report["jobs"][0]
+        self.assertEqual((job["case_id"], job["state"]), ("02-negative", "completed"))
+        self.assertEqual(job["outcome"]["raw_reward"], -1.0)
+        self.browser.assert_not_called()
+
     def test_cli_passes_the_claim_budget_and_process_deadline_to_the_store(self):
         with (
             patch.object(MiniWoBRunStore, "run", return_value={"claimed": 1}) as run,

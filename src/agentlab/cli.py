@@ -144,7 +144,7 @@ from .miniwob_case_table import verify_miniwob_cases, write_miniwob_cases
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_registry import audit_miniwob_registry
 from .miniwob_shards import merge_miniwob_traces, partition_miniwob_suite
-from .miniwob_store import DEFAULT_MINIWOB_LEASE_SECONDS, MiniWoBRunStore
+from .miniwob_store import _JOB_STATES, DEFAULT_MINIWOB_LEASE_SECONDS, MiniWoBRunStore
 from .model import Plan, json_text, load_json
 from .store import STATES, ExperimentStore
 
@@ -650,6 +650,11 @@ def _parser():
         "miniwob-status", help="inspect a MiniWoB store's progress"
     )
     miniwob_status.add_argument("store", type=Path)
+    miniwob_jobs = benchmark_commands.add_parser(
+        "miniwob-jobs", help="inspect planned MiniWoB jobs, leases, and outcomes"
+    )
+    miniwob_jobs.add_argument("store", type=Path)
+    miniwob_jobs.add_argument("--state", choices=_JOB_STATES, help="include jobs in this state")
     miniwob_verify = benchmark_commands.add_parser(
         "miniwob-verify", help="verify stored MiniWoB fixtures and episodes"
     )
@@ -1525,7 +1530,13 @@ def _benchmark(args):
             _require_visual_output(args.table, (args.suite, args.trace), label="MiniWoB case table")
             return write_miniwob_cases(suite, trace, args.table, allow_partial=args.allow_partial)
         return verify_miniwob_cases(suite, trace, args.table, allow_partial=args.allow_partial)
-    if command in ("miniwob-work", "miniwob-status", "miniwob-verify", "miniwob-export"):
+    if command in (
+        "miniwob-work",
+        "miniwob-status",
+        "miniwob-jobs",
+        "miniwob-verify",
+        "miniwob-export",
+    ):
         with MiniWoBRunStore(args.store, readonly=command != "miniwob-work") as store:
             if command == "miniwob-work":
                 return store.run(
@@ -1535,6 +1546,8 @@ def _benchmark(args):
                 )
             if command == "miniwob-status":
                 return store.status()
+            if command == "miniwob-jobs":
+                return store.jobs(state=args.state)
             if command == "miniwob-verify":
                 return store.verify()
             return (

@@ -30,6 +30,7 @@ from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
 _APPLICATION_ID = 0x414C4D31  # ALM1
 _STORE_VERSION = 1
 DEFAULT_MINIWOB_LEASE_SECONDS = 180
+_JOB_STATES = ("queued", "leased", "expired", "completed")
 _SCHEMA = (
     """CREATE TABLE workload (
            id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -423,7 +424,7 @@ class MiniWoBRunStore(_LeasedStore):
         Raises:
             ValueError: The queue evidence or state filter is invalid.
         """
-        if state not in (None, "queued", "leased", "expired", "completed"):
+        if state is not None and state not in _JOB_STATES:
             raise ValueError("Unknown MiniWoB job state")
         with self._transaction():
             snapshot = self._load_snapshot()
