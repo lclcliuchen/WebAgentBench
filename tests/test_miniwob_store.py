@@ -231,6 +231,43 @@ class MiniWoBStoreTests(unittest.TestCase):
                 self.assertTrue(next_worker._commit(replacement, runtime_id, episode))
                 self.assertEqual(first.status()["completed"], 1)
 
+    def test_recording_worker_failures_upgrades_old_queues_without_losing_results(self):
+        with (
+            MiniWoBRunStore(self.path) as store,
+            patch("agentlab.miniwob_store._now_ms", return_value=1000) as clock,
+        ):
+            store.connection.execute("DROP TABLE worker_failures")
+            store.connection.execute("PRAGMA user_version = 1")
+            self.assertEqual(store.run(limit=1)["completed"], 1)
+            self.assertEqual(store.verify()["completed"], 1)
+            runtime_id = store._load_snapshot().runtime_id
+            stale = store._claim_next(self.suite, 1)
+            clock.return_value = 2000
+            current = store._claim_next(self.suite, 1)
+            self.assertFalse(store._record_worker_failure(stale, runtime_id, "exited"))
+            self.assertEqual(store._format()[1], 1)
+            self.assertIsNone(store.jobs(state="leased")["jobs"][0]["worker_failure"])
+            self.assertTrue(store._record_worker_failure(current, runtime_id, "deadline"))
+            self.assertEqual(store._format()[1], 2)
+            clock.return_value = 2500
+            retry = store._claim_next(self.suite, 1)
+            self.assertTrue(store._record_worker_failure(retry, runtime_id, "exited"))
+            retained = {"kind": "exited", "count": 2, "recorded_at_ms": 2500}
+            job = store.jobs(state="queued")["jobs"][0]
+            self.assertEqual(job["worker_failure"], retained)
+            self.assertIsNone(job["outcome"])
+            self.assertEqual(store.status()["completed"], 1)
+            self.assertEqual(store.run()["completed"], 2)
+            self.assertEqual(store.jobs(state="completed")["jobs"][1]["worker_failure"], retained)
+            episodes = store.export()["episodes"]
+            self.assertEqual([row["raw_reward"] for row in episodes], [1.0, -1.0, 0.0])
+            self.assertEqual(store.verify()["completed"], 3)
+            store.connection.execute("UPDATE worker_failures SET recorded_at_ms = 3000")
+            with self.assertRaisesRegex(ValueError, "worker failure.*checksum"):
+                store.jobs()
+            with self.assertRaisesRegex(ValueError, "worker failure.*checksum"):
+                store.verify()
+
     def test_import_skips_retained_cases_and_fences_the_running_worker(self):
         subset = partition_miniwob_suite(self.suite, (0, 2))
         incoming = _report(subset, RUNTIME, [_episode_fixture(case) for case in subset.cases])

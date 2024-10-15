@@ -6,7 +6,12 @@ from pathlib import Path
 
 from .browser import _MAX_FILE_BYTES, _MAX_TOTAL_BYTES
 from .browser_store import _job_id
-from .browser_worker import _LeaseWatch, _validate_worker_timeout, _WorkerStopped
+from .browser_worker import (
+    _LeaseWatch,
+    _validate_worker_timeout,
+    _WorkerStopped,
+    _WorkerUnavailable,
+)
 from .miniwob import (
     _ORIGIN,
     _RUN_BYTES,
@@ -28,9 +33,18 @@ from .model import _fields, fingerprint, json_text, load_json
 from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
 
 _APPLICATION_ID = 0x414C4D31  # ALM1
-_STORE_VERSION = 1
+_STORE_VERSION = 2
+_FORMATS = {(_APPLICATION_ID, 1), (_APPLICATION_ID, _STORE_VERSION)}
 DEFAULT_MINIWOB_LEASE_SECONDS = 180
 _JOB_STATES = ("queued", "leased", "expired", "completed")
+_WORKER_FAILURE_KINDS = ("deadline", "exited")
+_WORKER_FAILURE_SCHEMA = """CREATE TABLE worker_failures (
+    position INTEGER PRIMARY KEY CHECK (position >= 0),
+    count INTEGER NOT NULL CHECK (count > 0),
+    kind TEXT NOT NULL CHECK (kind IN ('deadline', 'exited')),
+    recorded_at_ms INTEGER NOT NULL CHECK (recorded_at_ms >= 0),
+    failure_id TEXT NOT NULL
+)"""
 _SCHEMA = (
     """CREATE TABLE workload (
            id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -52,6 +66,7 @@ _SCHEMA = (
            CHECK ((episode IS NULL) = (episode_id IS NULL))
        )""",
     _LEASE_SCHEMA,
+    _WORKER_FAILURE_SCHEMA,
 )
 _READY = (
     "FROM cases LEFT JOIN worker_leases USING (position) WHERE episode IS NULL "
@@ -74,6 +89,10 @@ def _runtime_id(workload_id, chromium):
 
 def _episode_id(runtime_id, position, episode):
     return fingerprint({"runtime_id": runtime_id, "position": position, "episode": episode})
+
+
+def _worker_failure_id(runtime_id, position, failure):
+    return fingerprint({"runtime_id": runtime_id, "position": position, "failure": failure})
 
 
 @dataclass(frozen=True)
@@ -112,7 +131,7 @@ class MiniWoBRunStore(_LeasedStore):
             raise ValueError("MiniWoB store fixture snapshot exceeds the supported size")
         with self._transaction(write=True):
             identity = self._format()
-            if identity == (_APPLICATION_ID, _STORE_VERSION):
+            if identity in _FORMATS:
                 if self._load_snapshot().workload_id != workload_id:
                     raise ValueError(
                         "MiniWoB store already has a different suite, fixture pin, or runtime"
@@ -143,7 +162,7 @@ class MiniWoBRunStore(_LeasedStore):
         return True
 
     def _load_snapshot(self):
-        if self._format() != (_APPLICATION_ID, _STORE_VERSION):
+        if self._format() not in _FORMATS:
             raise ValueError("File is not an AgentLab MiniWoB store")
         row = self.connection.execute(
             "SELECT CASE WHEN LENGTH(CAST(definition AS BLOB)) <= ? THEN definition END AS definition, "
@@ -261,6 +280,70 @@ class MiniWoBRunStore(_LeasedStore):
         if changed != 1:
             raise ValueError("MiniWoB store case or runtime changed before publishing an episode")
 
+    def _worker_failures(self, snapshot):
+        if self._format() == (_APPLICATION_ID, 1):
+            return {}
+        failures = {}
+        for position, count, kind, recorded_at, identifier in self.connection.execute(
+            "SELECT position, count, kind, recorded_at_ms, failure_id FROM worker_failures"
+        ):
+            failure = {"count": count, "kind": kind, "recorded_at_ms": recorded_at}
+            if (
+                not 0 <= position < len(snapshot.suite.cases)
+                or type(count) is not int
+                or count <= 0
+                or kind not in _WORKER_FAILURE_KINDS
+                or type(recorded_at) is not int
+                or recorded_at < 0
+                or snapshot.runtime_id is None
+                or identifier != _worker_failure_id(snapshot.runtime_id, position, failure)
+            ):
+                raise ValueError(
+                    "MiniWoB worker failure record has an invalid contract or checksum"
+                )
+            failures[position] = failure
+        return failures
+
+    def _record_worker_failure(self, claim, runtime_id, kind):
+        if kind not in _WORKER_FAILURE_KINDS:
+            raise ValueError("Unknown MiniWoB worker failure kind")
+        with self._transaction(write=True):
+            if not self._delete_claim(claim.position, claim.token):
+                return False
+            snapshot = self._load_snapshot()
+            if (
+                snapshot.runtime_id != runtime_id
+                or not 0 <= claim.position < len(snapshot.suite.cases)
+                or snapshot.suite.cases[claim.position].identifier != claim.case_id
+                or self.connection.execute(
+                    "SELECT 1 FROM cases WHERE position = ? AND case_id = ? AND episode IS NULL",
+                    (claim.position, claim.case_id),
+                ).fetchone()
+                is None
+            ):
+                raise ValueError("MiniWoB failure no longer matches its sealed case and runtime")
+            if self._format() == (_APPLICATION_ID, 1):
+                self.connection.execute(_WORKER_FAILURE_SCHEMA)
+                self.connection.execute(f"PRAGMA user_version = {_STORE_VERSION}")
+            prior = self._worker_failures(snapshot).get(claim.position)
+            count = 1 if prior is None else prior["count"] + 1
+            now = _now_ms()
+            failure = {"count": count, "kind": kind, "recorded_at_ms": now}
+            self.connection.execute(
+                "INSERT INTO worker_failures (position, count, kind, recorded_at_ms, failure_id) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT (position) DO UPDATE SET "
+                "count = excluded.count, kind = excluded.kind, "
+                "recorded_at_ms = excluded.recorded_at_ms, failure_id = excluded.failure_id",
+                (
+                    claim.position,
+                    count,
+                    kind,
+                    now,
+                    _worker_failure_id(runtime_id, claim.position, failure),
+                ),
+            )
+        return True
+
     def import_trace(self, trace: dict) -> dict:
         """Retain verified results from the original suite or one of its subsets.
 
@@ -345,6 +428,7 @@ class MiniWoBRunStore(_LeasedStore):
 
         Raises:
             ValueError: The queue, browser result, or worker configuration is invalid.
+            _WorkerUnavailable: A supervised worker exited or exceeded its deadline.
             BaseException: An interruption propagated after releasing the active claim.
         """
         if limit is not None and (type(limit) is not int or limit < 0):
@@ -380,6 +464,9 @@ class MiniWoBRunStore(_LeasedStore):
                         episode = execute(claim)
                         _verify_episode(case, episode)
                         committed = self._commit(claim, runtime_id, episode)
+                    except _WorkerUnavailable as error:
+                        self._record_worker_failure(claim, runtime_id, error.kind)
+                        raise
                     except BaseException:
                         self._release_claim(claim.position, claim.token)
                         raise
@@ -429,6 +516,7 @@ class MiniWoBRunStore(_LeasedStore):
         with self._transaction():
             snapshot = self._load_snapshot()
             records = {episode["id"]: episode for episode in self._verified_episodes(snapshot)}
+            failures = self._worker_failures(snapshot)
             now = _now_ms()
             leases = dict(
                 self.connection.execute("SELECT position, expires_at_ms FROM worker_leases")
@@ -454,6 +542,7 @@ class MiniWoBRunStore(_LeasedStore):
                     "seed": case.seed,
                     "state": current,
                     "lease_expires_at_ms": expires,
+                    "worker_failure": failures.get(position),
                     "outcome": (
                         {**_episode_outcome(episode), "reward": episode["reward"]}
                         if episode is not None
@@ -496,6 +585,7 @@ class MiniWoBRunStore(_LeasedStore):
             snapshot = self._load_snapshot()
             fixtures = self._fixtures(snapshot.suite)
             episodes = self._verified_episodes(snapshot)
+            self._worker_failures(snapshot)
         return {
             "suite_id": snapshot.suite.id,
             "workload_id": snapshot.workload_id,
