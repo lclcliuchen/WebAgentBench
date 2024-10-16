@@ -78,8 +78,34 @@ class OfficialMiniWoBWorkerTests(unittest.TestCase):
         with MiniWoBRunStore(self.store) as store:
             status = store.status()
             self.assertEqual((status["completed"], status["queued"], status["leased"]), (1, 2, 0))
+            diagnosed = store.jobs(state="queued")["jobs"][0]
+            self.assertEqual(diagnosed["case_id"], "sequence-budget")
+            self.assertEqual(diagnosed["worker_failure"]["kind"], "deadline")
+            self.assertEqual(diagnosed["worker_failure"]["count"], 1)
+            self.assertIsNone(diagnosed["outcome"])
+
+        def exit_before_receiving_case(worker, position, case_id):
+            os.kill(worker._process.pid, signal.SIGKILL)
+            return execute(worker, position, case_id)
+
+        with (
+            MiniWoBRunStore(self.store) as store,
+            patch.object(_MiniWoBWorker, "execute", exit_before_receiving_case),
+            self.assertRaisesRegex(
+                _WorkerUnavailable, "sequence-budget.*(exited|disconnected)"
+            ) as error,
+        ):
+            store.run(worker_timeout=15)
+        self.assertEqual(error.exception.kind, "exited")
+        with MiniWoBRunStore(self.store) as store:
+            diagnosed = store.jobs(state="queued")["jobs"][0]
+            self.assertEqual(diagnosed["worker_failure"]["kind"], "exited")
+            self.assertEqual(diagnosed["worker_failure"]["count"], 2)
             self.assertEqual(store.run(worker_timeout=15)["completed"], 2)
             self.assertEqual(store.export(), expected)
+            finished = store.jobs(state="completed")["jobs"][1]
+            self.assertEqual(finished["worker_failure"], diagnosed["worker_failure"])
+            self.assertEqual(finished["outcome"]["reason"], "step_limit")
         self.assertEqual(
             [row["reason"] for row in expected["episodes"]],
             ["terminated", "step_limit", "terminated"],
@@ -120,3 +146,4 @@ class OfficialMiniWoBWorkerTests(unittest.TestCase):
         with MiniWoBRunStore(self.store) as resumed:
             self.assertEqual(resumed.run(worker_timeout=15)["completed"], 2)
             self.assertEqual(resumed.export(), expected)
+            self.assertTrue(all(job["worker_failure"] is None for job in resumed.jobs()["jobs"]))
