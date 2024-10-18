@@ -227,6 +227,28 @@ When a verified import supersedes an active claim, the supervisor stops that
 worker and the imported episode remains the completed result. Completed traces use
 the same replay commands for either backend.
 
+## Inspect queue jobs and worker interruptions
+
+Use `miniwob-jobs` to find a case's queue state, lease expiry, and verified
+outcome. The supported state filters are `queued`, `leased`, `expired`, and
+`completed`.
+
+```sh
+agentlab benchmark miniwob-jobs scratch/miniwob.sqlite --state queued
+agentlab benchmark miniwob-jobs scratch/miniwob.sqlite --state completed
+```
+
+For a supervised deadline or process exit, `worker_failure` stores the count,
+latest failure kind, and recording time in Unix milliseconds. The case is
+available to a replacement worker. A successful retry supplies its official
+`outcome` while retaining the worker failure information. Task-level cutoffs
+and rewards appear in `outcome`.
+
+Existing version-1 SQLite queues acquire the failure table on the first
+recorded worker interruption. `miniwob-verify` checks failure-record
+identities along with retained episodes. Python callers can use
+`store.jobs(state="queued")` on a read-only store.
+
 ## Dispatch separate MiniWoB shards
 
 Use one manifest and a fixed shard count to give separate workers disjoint

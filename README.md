@@ -702,6 +702,8 @@ Use `miniwob-cases` for [verified per-case rows](docs/miniwob-validation.md#expo
 Use `miniwob-init` and `miniwob-work` for [resumable workloads](docs/miniwob-validation.md#resume-a-workload). Each completed episode is saved in the sealed SQLite store and exported in the regular trace format.
 On POSIX, [supervise the worker process](docs/miniwob-validation.md#supervise-a-local-miniwob-worker)
 to recover a pending case after a browser worker exits or stalls.
+Use [queue job inspection](docs/miniwob-validation.md#inspect-queue-jobs-and-worker-interruptions)
+to locate a case and read its lease, outcome, and recorded worker interruptions.
 Use [checkpoint export and import](docs/miniwob-validation.md#hand-off-an-unfinished-workload)
 to carry completed episodes to another queue while a suite is still running.
 
