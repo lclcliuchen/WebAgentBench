@@ -68,6 +68,63 @@ def _run(name, *fixtures, runtime=RUNTIME):
 
 
 class MiniWoBComparisonTests(unittest.TestCase):
+    def test_partial_comparison_keeps_missing_episodes_in_the_planned_denominators(self):
+        selected_left = _case("matched", 1, -1.0)
+        selected_right = _case("matched", 1, 1.0)
+        left_only = _case("candidate-pending", 2, 0.0, reason="actions_exhausted")
+        right_only = _case("baseline-pending", 3, 0.5)
+        pending = _case("both-pending", 4)
+        left, _ = _run("baseline", selected_left, left_only, right_only, pending)
+        right, _ = _run("candidate", selected_right, left_only, right_only, pending)
+        _, before = _run("baseline", selected_left, left_only)
+        _, after = _run("candidate", selected_right, right_only)
+        with self.assertRaisesRegex(ValueError, "one result per suite case"):
+            compare_miniwob_runs(left, before, right, after)
+        report = compare_miniwob_runs(left, before, right, after, details=True, allow_partial=True)
+        coverage = report["overall"]["coverage"]
+        for arm in ("baseline", "candidate"):
+            self.assertEqual(
+                (
+                    coverage[f"{arm}_planned_cases"],
+                    coverage[f"{arm}_cases"],
+                    coverage[f"{arm}_pending_cases"],
+                ),
+                (4, 2, 2),
+            )
+        self.assertEqual(coverage["matched_cases"], 1)
+        self.assertEqual(
+            coverage["exclusion_reasons"],
+            {"baseline_pending": 1, "both_pending": 1, "candidate_pending": 1},
+        )
+        self.assertEqual(report["overall"]["matched"]["mean_raw_reward_delta"], 2.0)
+        unrecorded = next(row for row in report["cases"] if row["exclusion"] == "both_pending")
+        self.assertEqual(
+            unrecorded["planned_case_ids"],
+            {"baseline": "both-pending", "candidate": "both-pending"},
+        )
+        self.assertIsNone(unrecorded["baseline"])
+        self.assertIsNone(unrecorded["candidate"])
+        self.assertEqual(report["sources"]["baseline"]["recorded_suite_id"], before["suite_id"])
+        self.assertEqual(
+            verify_miniwob_comparison(left, before, right, after, report)["comparison_id"],
+            report["comparison_id"],
+        )
+
+    def test_partial_alignment_preserves_shared_ids_and_declared_budget_mismatches(self):
+        first, second = _case("first", 11), _case("second", 11)
+        left, _ = _run("baseline", first, second, _case("budget", 19, budget=2))
+        right, _ = _run("candidate", first, second, _case("budget", 19, budget=3))
+        _, before = _run("baseline", first)
+        _, after = _run("candidate", second)
+        report = compare_miniwob_runs(left, before, right, after, allow_partial=True)
+        coverage = report["overall"]["coverage"]
+        self.assertEqual(coverage["matched_cases"], 0)
+        self.assertEqual(
+            coverage["exclusion_reasons"],
+            {"baseline_pending": 1, "budget_unmatched": 2, "candidate_pending": 1},
+        )
+        self.assertIsNone(report["overall"]["seed_weighted_raw_reward_delta"])
+
     def test_raw_rewards_actions_and_shared_seeds_have_distinct_denominators(self):
         left = _run(
             "baseline",
