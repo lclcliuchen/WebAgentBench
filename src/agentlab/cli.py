@@ -628,6 +628,11 @@ def _parser():
         comparison.add_argument("candidate_trace", type=Path)
     miniwob_compare.add_argument("--confidence", type=float, default=0.95)
     miniwob_compare.add_argument("--details", action="store_true")
+    miniwob_compare.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="report recorded results and pending planned cases",
+    )
     miniwob_compare_verify.add_argument("report", type=Path)
     miniwob_init = benchmark_commands.add_parser(
         "miniwob-init", help="snapshot a MiniWoB suite and official fixtures in SQLite"
@@ -1501,7 +1506,12 @@ def _benchmark(args):
         )
         if command == "miniwob-compare-verify":
             return verify_miniwob_comparison(*evidence, load_browser_study_analysis(args.report))
-        return compare_miniwob_runs(*evidence, confidence=args.confidence, details=args.details)
+        return compare_miniwob_runs(
+            *evidence,
+            confidence=args.confidence,
+            details=args.details,
+            allow_partial=args.allow_partial,
+        )
     if command == "miniwob-init":
         suite = MiniWoBSuite.load(args.suite)
         with MiniWoBRunStore(args.store, create=True) as store:

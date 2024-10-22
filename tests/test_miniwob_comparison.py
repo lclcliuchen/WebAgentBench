@@ -286,3 +286,28 @@ class MiniWoBComparisonTests(unittest.TestCase):
             self.assertEqual(
                 json.loads(output.getvalue())["comparison_id"], report["comparison_id"]
             )
+
+    def test_cli_saves_and_verifies_the_partial_comparison_mode(self):
+        selected, pending = _case("first", 1), _case("pending", 2)
+        planned, _ = _run("shared", selected, pending)
+        _, trace = _run("shared", selected)
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            suite_path, trace_path = root / "suite.json", root / "trace.json"
+            suite_path.write_text(json_text(planned.to_dict()), encoding="ascii")
+            trace_path.write_text(json_text(trace), encoding="ascii")
+            args = [str(suite_path), str(trace_path)] * 2
+            with redirect_stdout(StringIO()) as compared:
+                main(["benchmark", "miniwob-compare", *args, "--allow-partial", "--details"])
+            report = json.loads(compared.getvalue())
+            self.assertTrue(report["allow_partial"])
+            self.assertEqual(
+                report["overall"]["coverage"]["exclusion_reasons"], {"both_pending": 1}
+            )
+            path = root / "report.json"
+            path.write_text(compared.getvalue(), encoding="ascii")
+            with redirect_stdout(StringIO()) as verified:
+                main(["benchmark", "miniwob-compare-verify", *args, str(path)])
+            self.assertEqual(
+                json.loads(verified.getvalue())["comparison_id"], report["comparison_id"]
+            )
