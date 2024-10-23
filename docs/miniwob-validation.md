@@ -357,6 +357,18 @@ sign test and interval apply to independent, non-tied cluster directions.
 Use `--confidence` to change the interval level. Verification recomputes the
 report with its saved options and checks the comparison and source IDs.
 
+To compare checkpoints while either arm has pending cases, add
+`--allow-partial` and supply both original planned manifests. The comparison
+aligns the plans first. A planned pair with missing evidence gets a pending
+reason for the affected arm. A pair contributes to reward and action changes
+when both episodes are recorded under the same runtime and their observed
+resets match.
+
+The progress report gives planned, recorded, and pending case counts for each
+arm. With `--details`, each row gives the planned case IDs alongside recorded
+outcomes. `miniwob-compare-verify` reads the saved partial selection from the
+report and recomputes it against the same four source files.
+
 ## Update the fixture pin deliberately
 
 Treat task HTML, common scripts, and supporting assets as one snapshot. Before
