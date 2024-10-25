@@ -25,19 +25,24 @@ def _case_result(case, episode):
     }
 
 
-def _table(suite, trace, allow_partial):
+def _table_source(suite, trace, allow_partial):
     if not isinstance(suite, MiniWoBSuite):
-        raise ValueError("MiniWoB case export requires the planned suite")
+        raise ValueError("MiniWoB table export requires the planned suite")
     suite = MiniWoBSuite.from_dict(suite.to_dict())
     verified = replay_miniwob(suite, trace, allow_partial=allow_partial)
     bindings = {
-        "format": _FORMAT,
         "planned_suite_id": suite.id,
         "recorded_suite_id": verified["suite_id"],
         "run_id": verified["run_id"],
         "asset_set_id": fingerprint(trace["assets"]),
     }
     records = {episode["id"]: episode for episode in trace["episodes"]}
+    return suite, bindings, records
+
+
+def _table(suite, trace, allow_partial):
+    suite, source, records = _table_source(suite, trace, allow_partial)
+    bindings = {"format": _FORMAT, **source}
     lines = []
     for case in suite.cases:
         contract = case.to_dict()

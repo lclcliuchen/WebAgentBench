@@ -116,6 +116,7 @@ from .miniwob_case_table import verify_miniwob_cases, write_miniwob_cases
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_registry import audit_miniwob_registry
 from .miniwob_shards import merge_miniwob_traces, partition_miniwob_suite
+from .miniwob_step_table import verify_miniwob_steps, write_miniwob_steps
 from .miniwob_store import MiniWoBRunStore
 from .model import Plan, Sample, Trial
 from .store import ExperimentStore
@@ -224,10 +225,12 @@ __all__ = [
     "verify_browsergym_study_inference",
     "verify_miniwob_comparison",
     "verify_miniwob_cases",
+    "verify_miniwob_steps",
     "write_browser_report",
     "write_browsergym_review_ui",
     "write_browsergym_study_cases",
     "write_miniwob_cases",
+    "write_miniwob_steps",
     "write_browser_study_archive",
     "write_browser_visual_report",
 ]
