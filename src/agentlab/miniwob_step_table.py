@@ -49,6 +49,8 @@ def _emit(suite, trace, case_id, allow_partial, write):
     if not cases:
         raise ValueError(f"MiniWoB suite has no planned case {case_id!r}")
     bindings = {"format": _FORMAT, **source}
+    if case_id is not None:
+        bindings["selected_case_id"] = case_id
     digest = sha256()
     rows, encoded_bytes = 0, 0
     for row in _transitions(cases, records, bindings):

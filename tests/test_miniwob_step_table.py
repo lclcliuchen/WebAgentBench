@@ -1,14 +1,17 @@
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 from test_miniwob_comparison import _case, _run
 
 from agentlab import verify_miniwob_steps, write_miniwob_steps
-from agentlab.model import fingerprint
+from agentlab.cli import main
+from agentlab.model import fingerprint, json_text
 
 
 def _sample():
@@ -106,3 +109,23 @@ class MiniWoBStepTableTests(unittest.TestCase):
             path.write_bytes(original + b"\n")
             with self.assertRaisesRegex(ValueError, "unexpected trailing data"):
                 verify_miniwob_steps(suite, trace, path, allow_partial=True)
+
+    def test_cli_step_verification_binds_the_specific_case_filter(self):
+        suite, trace = _sample()
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            manifest, source, table = root / "suite.json", root / "trace.json", root / "steps.jsonl"
+            manifest.write_text(json_text(suite.to_dict()), encoding="ascii")
+            source.write_text(json_text(trace), encoding="ascii")
+            args = [str(manifest), str(source), str(table), "--allow-partial"]
+            with redirect_stdout(StringIO()) as exported:
+                main(["benchmark", "miniwob-steps", *args, "--case", "enter"])
+            with redirect_stdout(StringIO()) as verified:
+                main(["benchmark", "miniwob-verify-steps", *args, "--case", "enter"])
+            self.assertEqual(json.loads(exported.getvalue()), json.loads(verified.getvalue()))
+            first = json.loads(table.read_bytes().splitlines()[0])
+            self.assertEqual(first["selected_case_id"], "enter")
+            with redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit) as exited:
+                main(["benchmark", "miniwob-verify-steps", *args])
+            self.assertEqual(exited.exception.code, 2)
+            self.assertIn("differs from recomputed evidence", error.getvalue())

@@ -144,6 +144,7 @@ from .miniwob_case_table import verify_miniwob_cases, write_miniwob_cases
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_registry import audit_miniwob_registry
 from .miniwob_shards import merge_miniwob_traces, partition_miniwob_suite
+from .miniwob_step_table import verify_miniwob_steps, write_miniwob_steps
 from .miniwob_store import _JOB_STATES, DEFAULT_MINIWOB_LEASE_SECONDS, MiniWoBRunStore
 from .model import Plan, json_text, load_json
 from .store import STATES, ExperimentStore
@@ -699,11 +700,19 @@ def _parser():
     miniwob_verify_cases = benchmark_commands.add_parser(
         "miniwob-verify-cases", help="recompute a saved MiniWoB case table"
     )
-    for case_command in (miniwob_cases, miniwob_verify_cases):
-        case_command.add_argument("suite", type=Path)
-        case_command.add_argument("trace", type=Path)
-        case_command.add_argument("table", type=Path)
-        case_command.add_argument("--allow-partial", action="store_true")
+    miniwob_steps = benchmark_commands.add_parser(
+        "miniwob-steps", help="export verified actions and observations as JSON Lines"
+    )
+    miniwob_verify_steps = benchmark_commands.add_parser(
+        "miniwob-verify-steps", help="recompute a saved MiniWoB step table"
+    )
+    for table_command in (miniwob_cases, miniwob_verify_cases, miniwob_steps, miniwob_verify_steps):
+        table_command.add_argument("suite", type=Path)
+        table_command.add_argument("trace", type=Path)
+        table_command.add_argument("table", type=Path)
+        table_command.add_argument("--allow-partial", action="store_true")
+    for step_command in (miniwob_steps, miniwob_verify_steps):
+        step_command.add_argument("--case", dest="case_id", help="limit the table to this case")
     return parser
 
 
@@ -1540,6 +1549,14 @@ def _benchmark(args):
             _require_visual_output(args.table, (args.suite, args.trace), label="MiniWoB case table")
             return write_miniwob_cases(suite, trace, args.table, allow_partial=args.allow_partial)
         return verify_miniwob_cases(suite, trace, args.table, allow_partial=args.allow_partial)
+    if command in ("miniwob-steps", "miniwob-verify-steps"):
+        suite = MiniWoBSuite.load(args.suite)
+        trace = load_miniwob_trace(args.trace)
+        options = {"case_id": args.case_id, "allow_partial": args.allow_partial}
+        if command == "miniwob-steps":
+            _require_visual_output(args.table, (args.suite, args.trace), label="MiniWoB step table")
+            return write_miniwob_steps(suite, trace, args.table, **options)
+        return verify_miniwob_steps(suite, trace, args.table, **options)
     if command in (
         "miniwob-work",
         "miniwob-status",
