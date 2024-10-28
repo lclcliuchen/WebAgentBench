@@ -698,6 +698,7 @@ The trace records the original goal, observations, completed actions, binary and
 
 Use `miniwob-compare` to measure paired raw rewards and outcome transitions across verified runs. See how to [compare and verify matched runs](docs/miniwob-validation.md#compare-matched-runs).
 Use `miniwob-cases` for [verified per-case rows](docs/miniwob-validation.md#export-one-row-per-planned-case), including pending cases and recorded cutoff reasons.
+Use `miniwob-steps` to [export a verified decision sequence](docs/miniwob-validation.md#export-the-action-and-observation-chain) with its goal, observations, actions, and rewards.
 
 Use `miniwob-init` and `miniwob-work` for [resumable workloads](docs/miniwob-validation.md#resume-a-workload). Each completed episode is saved in the sealed SQLite store and exported in the regular trace format.
 On POSIX, [supervise the worker process](docs/miniwob-validation.md#supervise-a-local-miniwob-worker)

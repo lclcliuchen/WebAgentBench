@@ -323,6 +323,27 @@ counts. Verification reconstructs the table from the verified trace. In
 Python, use `write_miniwob_cases(suite, trace, path, allow_partial=True)` and
 `verify_miniwob_cases(suite, trace, path, allow_partial=True)`.
 
+## Export the action and observation chain
+
+`miniwob-steps` writes a JSON Lines row for each verified action. The first
+row of an episode includes its goal and initial observation. Every row gives
+the action, the preceding observation's hash, and the resulting observation
+with its raw reward. The final row records the episode's reason for stopping.
+
+```sh
+agentlab benchmark miniwob-steps examples/miniwob/suite.json scratch/miniwob-run.json \
+  scratch/text-failure-steps.jsonl --case text-failure
+agentlab benchmark miniwob-verify-steps examples/miniwob/suite.json scratch/miniwob-run.json \
+  scratch/text-failure-steps.jsonl --case text-failure
+```
+
+Omit `--case` to export the action chains of the entire trace. Use
+`--allow-partial` for a checkpoint and supply the planned suite. A recorded
+episode with zero actions contributes to `cases_without_actions` in the
+receipt. Pending cases are visible in the per-case table. Verification
+streams the expected rows in order and checks their exact bytes. In Python,
+use `write_miniwob_steps` and `verify_miniwob_steps` with the same options.
+
 ## Compare matched runs
 
 Compare two saved run records with their original suite manifests. Structural
