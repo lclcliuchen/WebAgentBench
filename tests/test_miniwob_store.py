@@ -139,6 +139,23 @@ class MiniWoBStoreTests(unittest.TestCase):
             self.assertEqual([row["raw_reward"] for row in complete["episodes"]], [1.0, -1.0, 0.0])
             self.assertEqual(replay_miniwob(original, complete)["successes"], 1)
 
+    def test_shared_queue_workers_claim_disjoint_shards_of_the_original_suite(self):
+        with MiniWoBRunStore(self.path) as odd, MiniWoBRunStore(self.path) as even:
+            with self.assertRaisesRegex(ValueError, "shard count exceeds"):
+                odd.run(shard=(0, 4))
+            self.browser.assert_not_called()
+            self.assertEqual(odd.run(shard=(1, 2))["completed"], 1)
+            self.assertEqual(odd.run(shard=(1, 2))["claimed"], 0)
+            self.assertEqual(self.browser.call_count, 1)
+            self.assertEqual([row["position"] for row in even.jobs(state="completed")["jobs"]], [1])
+            self.assertEqual(even.run(shard=(0, 2), limit=1)["completed"], 1)
+            self.assertEqual([row["position"] for row in odd.jobs(state="queued")["jobs"]], [2])
+            self.assertEqual(even.run(shard=(0, 2))["completed"], 1)
+            expected = _report(
+                self.suite, RUNTIME, [_episode_fixture(case) for case in self.suite.cases]
+            )
+            self.assertEqual(odd.export(), expected)
+
     def test_partial_export_refuses_an_empty_queue_and_preserves_nonprefix_episodes(self):
         subset = partition_miniwob_suite(self.suite, (1, 2))
         incoming = _report(subset, RUNTIME, [_episode_fixture(subset.cases[0])])

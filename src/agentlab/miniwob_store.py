@@ -28,6 +28,7 @@ from .miniwob import (
     _verify_episode,
     replay_miniwob,
 )
+from .miniwob_shards import _validate_miniwob_shard
 from .miniwob_worker import _MiniWoBWorker
 from .model import _fields, fingerprint, json_text, load_json
 from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
@@ -70,7 +71,7 @@ _SCHEMA = (
 )
 _READY = (
     "FROM cases LEFT JOIN worker_leases USING (position) WHERE episode IS NULL "
-    "AND (expires_at_ms IS NULL OR expires_at_ms <= ?) "
+    "AND (expires_at_ms IS NULL OR expires_at_ms <= ?) AND cases.position % ? = ? "
 )
 
 
@@ -243,11 +244,13 @@ class MiniWoBRunStore(_LeasedStore):
             )
         return runtime_id
 
-    def _claim_next(self, suite, lease_seconds):
+    def _claim_next(self, suite, lease_seconds, *, shard=(0, 1)):
+        index, count = shard
         with self._transaction(write=True):
             now = _now_ms()
             row = self.connection.execute(
-                "SELECT cases.position, case_id " + _READY + "ORDER BY position LIMIT 1", (now,)
+                "SELECT cases.position, case_id " + _READY + "ORDER BY position LIMIT 1",
+                (now, count, index),
             ).fetchone()
             if row is None:
                 return None
@@ -415,13 +418,21 @@ class MiniWoBRunStore(_LeasedStore):
 
             yield worker.version, execute_claim
 
-    def run(self, *, limit=None, lease_seconds=DEFAULT_MINIWOB_LEASE_SECONDS, worker_timeout=None):
+    def run(
+        self,
+        *,
+        limit=None,
+        lease_seconds=DEFAULT_MINIWOB_LEASE_SECONDS,
+        worker_timeout=None,
+        shard=(0, 1),
+    ):
         """Execute available cases and publish verified complete episodes.
 
         Args:
             limit: Maximum case claims for this invocation.
             lease_seconds: Duration of each claim before another worker can reclaim it.
             worker_timeout: Optional POSIX subprocess deadline for startup and each case.
+            shard: Optional zero-based index and count for case-position sharding.
 
         Returns:
             Counts of claims, published episodes, and discarded claims.
@@ -439,11 +450,12 @@ class MiniWoBRunStore(_LeasedStore):
         counts = {"claimed": 0, "completed": 0, "discarded": 0}
         with self._transaction():
             snapshot = self._load_snapshot()
+            index, count = _validate_miniwob_shard(snapshot.suite, shard)
             self._check_queue(snapshot.suite)
             if (
                 limit == 0
                 or self.connection.execute(
-                    "SELECT 1 " + _READY + "LIMIT 1", (_now_ms(),)
+                    "SELECT 1 " + _READY + "LIMIT 1", (_now_ms(), count, index)
                 ).fetchone()
                 is None
             ):
@@ -455,7 +467,7 @@ class MiniWoBRunStore(_LeasedStore):
             with self._session(snapshot, fixtures, worker_timeout) as (chromium, execute):
                 runtime_id = self._bind_runtime(snapshot.workload_id, chromium)
                 while limit is None or counts["claimed"] < limit:
-                    claim = self._claim_next(snapshot.suite, lease_seconds)
+                    claim = self._claim_next(snapshot.suite, lease_seconds, shard=(index, count))
                     if claim is None:
                         break
                     counts["claimed"] += 1

@@ -8,23 +8,25 @@ from .miniwob import _MAX_CASES, _RUN_BYTES, MiniWoBSuite, _report, replay_miniw
 from .model import json_text
 
 
+def _validate_miniwob_shard(suite, shard):
+    index, count = _validate_shard(shard)
+    if count > len(suite.cases):
+        raise ValueError("MiniWoB shard count exceeds the number of planned cases")
+    return index, count
+
+
 def partition_miniwob_suite(suite: MiniWoBSuite, shard: tuple[int, int]) -> MiniWoBSuite:
     """Select a nonempty positional shard without changing its case contracts.
 
     Args:
         suite: Original suite to distribute.
-        shard: Zero-based shard index and total shard count.
+        shard: Zero-based index and total shard count bounded by the suite size.
 
     Returns:
         A regular MiniWoB suite with the selected cases in canonical order.
-
-    Raises:
-        ValueError: The index or count is invalid or would permit empty shards.
     """
     normalized = MiniWoBSuite.from_dict(suite.to_dict())
-    index, count = _validate_shard(shard)
-    if count > len(normalized.cases):
-        raise ValueError("MiniWoB shard count exceeds the number of planned cases")
+    index, count = _validate_miniwob_shard(normalized, shard)
     return replace(normalized, cases=normalized.cases[index::count])
 
 
