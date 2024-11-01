@@ -1,7 +1,7 @@
 """Durable work queues and canonical exports for pinned MiniWoB fixtures."""
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .browser import _MAX_FILE_BYTES, _MAX_TOTAL_BYTES
@@ -564,19 +564,23 @@ class MiniWoBRunStore(_LeasedStore):
             )
         return {"suite_id": snapshot.suite.id, "workload_id": snapshot.workload_id, "jobs": jobs}
 
-    def _check_episode_size(self):
+    def _check_episode_size(self, shard=(0, 1)):
+        index, count = shard
         size = self.connection.execute(
-            "SELECT COALESCE(SUM(LENGTH(CAST(episode AS BLOB))), 0) FROM cases"
+            "SELECT COALESCE(SUM(LENGTH(CAST(episode AS BLOB))), 0) FROM cases WHERE position % ? = ?",
+            (count, index),
         ).fetchone()[0]
         if size > _RUN_BYTES:
             raise ValueError("MiniWoB store episodes exceed the supported trace size")
 
-    def _verified_episodes(self, snapshot):
+    def _verified_episodes(self, snapshot, *, shard=(0, 1)):
+        index, count = shard
         self._check_queue(snapshot.suite)
-        self._check_episode_size()
+        self._check_episode_size(shard)
         verified = []
         for position, body, saved in self.connection.execute(
-            "SELECT position, episode, episode_id FROM cases ORDER BY position"
+            "SELECT position, episode, episode_id FROM cases WHERE position % ? = ? ORDER BY position",
+            (count, index),
         ):
             if body is None and saved is None:
                 continue
@@ -606,14 +610,15 @@ class MiniWoBRunStore(_LeasedStore):
             "completed": len(episodes),
         }
 
-    def export(self, *, allow_partial=False):
+    def export(self, *, allow_partial=False, shard=(0, 1)):
         """Export verified episodes in the canonical MiniWoB trace format.
 
         Args:
             allow_partial: Export the recorded subset of a suite with pending cases.
+            shard: Optional zero-based index and count for case-position sharding.
 
         Returns:
-            A regular trace for the original suite or its verified recorded subset.
+            A regular trace for the selected suite cases in canonical order.
 
         Raises:
             ValueError: Evidence or options are invalid, or required episodes are pending.
@@ -622,9 +627,12 @@ class MiniWoBRunStore(_LeasedStore):
             raise ValueError("MiniWoB partial export selection must be boolean")
         with self._transaction():
             snapshot = self._load_snapshot()
+            index, count = _validate_miniwob_shard(snapshot.suite, shard)
             self._fixtures(snapshot.suite)
-            episodes = self._verified_episodes(snapshot)
+            episodes = self._verified_episodes(snapshot, shard=(index, count))
         suite = snapshot.suite
+        if count > 1:
+            suite = replace(suite, cases=suite.cases[index::count])
         if len(episodes) != len(suite.cases):
             if not allow_partial:
                 raise ValueError("MiniWoB store still has pending cases")

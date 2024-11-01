@@ -14,6 +14,7 @@ from unittest.mock import PropertyMock, patch
 from agentlab import (
     MiniWoBRunStore,
     MiniWoBSuite,
+    merge_miniwob_traces,
     partition_miniwob_suite,
     replay_miniwob,
     run_miniwob,
@@ -155,6 +156,31 @@ class MiniWoBStoreTests(unittest.TestCase):
                 self.suite, RUNTIME, [_episode_fixture(case) for case in self.suite.cases]
             )
             self.assertEqual(odd.export(), expected)
+
+    def test_export_filters_recorded_episodes_to_the_requested_shard(self):
+        even = partition_miniwob_suite(self.suite, (0, 2))
+        odd = partition_miniwob_suite(self.suite, (1, 2))
+        with MiniWoBRunStore(self.path) as store:
+            store.run(limit=1, shard=(0, 2))
+            with self.assertRaisesRegex(ValueError, "pending cases"):
+                store.export(shard=(0, 2))
+            with self.assertRaisesRegex(ValueError, "no completed episodes"):
+                store.export(shard=(1, 2), allow_partial=True)
+            partial = store.export(shard=(0, 2), allow_partial=True)
+            replay = replay_miniwob(even, partial, allow_partial=True)
+            self.assertEqual((replay["recorded_episodes"], replay["planned_episodes"]), (1, 2))
+            store.run(shard=(1, 2))
+            other = store.export(shard=(1, 2))
+            self.assertEqual(other["suite_id"], odd.id)
+            self.assertEqual([episode["id"] for episode in other["episodes"]], ["02-negative"])
+            store.run(shard=(0, 2))
+            first = store.export(shard=(0, 2))
+            self.assertEqual(first["suite_id"], even.id)
+            self.assertEqual(merge_miniwob_traces(self.suite, (other, first)), store.export())
+            store.connection.execute("UPDATE cases SET episode = '{}' WHERE position = 1")
+            self.assertEqual(store.export(shard=(0, 2)), first)
+            with self.assertRaisesRegex(ValueError, "episode checksum"):
+                store.verify()
 
     def test_partial_export_refuses_an_empty_queue_and_preserves_nonprefix_episodes(self):
         subset = partition_miniwob_suite(self.suite, (1, 2))
