@@ -652,6 +652,7 @@ def _parser():
     miniwob_work.add_argument(
         "--worker-timeout", type=int, metavar="SECONDS", help="supervise Chromium on POSIX"
     )
+    miniwob_work.add_argument("--shard", type=_shard, default=(0, 1), metavar="INDEX/COUNT")
     miniwob_status = benchmark_commands.add_parser(
         "miniwob-status", help="inspect a MiniWoB store's progress"
     )
@@ -669,6 +670,7 @@ def _parser():
         "miniwob-export", help="export verified MiniWoB episodes"
     )
     miniwob_export.add_argument("store", type=Path)
+    miniwob_export.add_argument("--shard", type=_shard, default=(0, 1), metavar="INDEX/COUNT")
     miniwob_export_mode = miniwob_export.add_mutually_exclusive_group()
     miniwob_export_mode.add_argument(
         "--suite", action="store_true", help="export the original suite manifest"
@@ -1570,6 +1572,7 @@ def _benchmark(args):
                     limit=args.limit,
                     lease_seconds=args.lease_seconds,
                     worker_timeout=args.worker_timeout,
+                    shard=args.shard,
                 )
             if command == "miniwob-status":
                 return store.status()
@@ -1578,9 +1581,9 @@ def _benchmark(args):
             if command == "miniwob-verify":
                 return store.verify()
             return (
-                store.load_suite().to_dict()
+                partition_miniwob_suite(store.load_suite(), args.shard).to_dict()
                 if args.suite
-                else store.export(allow_partial=args.allow_partial)
+                else store.export(allow_partial=args.allow_partial, shard=args.shard)
             )
     if command == "browser-compare":
         return compare_browser_runs(

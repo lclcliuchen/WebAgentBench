@@ -456,11 +456,28 @@ class MiniWoBStoreTests(unittest.TestCase):
                     "20",
                     "--worker-timeout",
                     "10",
+                    "--shard",
+                    "1/2",
                 ]
             )
-        run.assert_called_once_with(limit=1, lease_seconds=20, worker_timeout=10)
+        run.assert_called_once_with(limit=1, lease_seconds=20, worker_timeout=10, shard=(1, 2))
         self.assertEqual(json.loads(stream.getvalue()), {"claimed": 1})
         self.browser.assert_not_called()
+
+    def test_cli_exports_a_shard_and_its_sealed_manifest_from_the_same_queue(self):
+        args = [str(self.path), "--shard", "1/2"]
+        with redirect_stdout(StringIO()) as work:
+            main(["benchmark", "miniwob-work", *args])
+        self.assertEqual(json.loads(work.getvalue())["completed"], 1)
+        with redirect_stdout(StringIO()) as manifest:
+            main(["benchmark", "miniwob-export", *args, "--suite"])
+        subset = MiniWoBSuite.from_dict(json.loads(manifest.getvalue()))
+        self.assertEqual(subset, partition_miniwob_suite(self.suite, (1, 2)))
+        with redirect_stdout(StringIO()) as exported:
+            main(["benchmark", "miniwob-export", *args])
+        trace = json.loads(exported.getvalue())
+        self.assertEqual(replay_miniwob(subset, trace)["episodes"], 1)
+        self.assertEqual(trace["episodes"][0]["raw_reward"], -1.0)
 
     def test_invalid_worker_episode_never_commits_and_releases_its_lease(self):
         with MiniWoBRunStore(self.path) as store:
