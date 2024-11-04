@@ -709,6 +709,7 @@ Use [checkpoint export and import](docs/miniwob-validation.md#hand-off-an-unfini
 to carry completed episodes to another queue while a suite is still running.
 
 Use `miniwob-shard` and `miniwob-merge` to [dispatch independent stores and reassemble their verified traces](docs/miniwob-validation.md#dispatch-separate-miniwob-shards).
+Use [shared-queue shards](docs/miniwob-validation.md#share-one-queue-across-local-shard-workers) when workers can use the same local SQLite file.
 
 ## Development
 

@@ -302,6 +302,28 @@ After initialization, import and export can run with the Python standard
 library. In Python, call `MiniWoBRunStore.import_trace(trace)` with the decoded
 trace.
 
+## Share one queue across local shard workers
+
+Workers on one machine can claim disjoint shards from the same sealed SQLite
+queue. Use a common shard count. A case's position in the original suite fixes
+its shard for the whole run. Each invocation's claim limit applies to the
+selected shard.
+
+```sh
+agentlab benchmark miniwob-init examples/miniwob/suite.json scratch/shared.sqlite --assets "$MINIWOB_HTML"
+agentlab benchmark miniwob-work scratch/shared.sqlite --shard 0/2 --worker-timeout 30
+agentlab benchmark miniwob-work scratch/shared.sqlite --shard 1/2 --worker-timeout 30
+agentlab benchmark miniwob-export scratch/shared.sqlite --shard 0/2 > scratch/shared-part-0.json
+agentlab benchmark miniwob-export scratch/shared.sqlite --shard 1/2 > scratch/shared-part-1.json
+agentlab benchmark miniwob-merge examples/miniwob/suite.json scratch/shared-result.json \
+  scratch/shared-part-0.json scratch/shared-part-1.json
+```
+
+Use the same `--shard` with `miniwob-export --suite` to print that shard's
+manifest or with `--allow-partial` to checkpoint its completed cases. An
+unscoped export covers the whole queue. In Python, pass `shard=(index, count)`
+to `MiniWoBRunStore.run` or `MiniWoBRunStore.export`.
+
 ## Export one row per planned case
 
 `miniwob-cases` writes JSON Lines in canonical case order. Each row carries
