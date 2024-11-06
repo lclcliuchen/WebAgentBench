@@ -66,6 +66,27 @@ def _trace(suite, *, outcomes=None, runtime=RUNTIME):
 
 
 class MiniWoBShardTests(unittest.TestCase):
+    def test_partial_merge_retains_canonical_scope_across_overlapping_fragments(self):
+        suite = _suite()
+        outcomes = {"alpha": -1.0, "gamma": None}
+        fragments = [
+            _trace(partition_miniwob_suite(suite, (index, 3)), outcomes=outcomes)
+            for index in range(3)
+        ]
+        early = (fragments[2], fragments[0], fragments[2])
+        with self.assertRaisesRegex(ValueError, "missing planned cases: beta"):
+            merge_miniwob_traces(suite, early)
+        partial = merge_miniwob_traces(suite, early, allow_partial=True)
+        expected = _trace(partition_miniwob_suite(suite, (0, 2)), outcomes=outcomes)
+        self.assertEqual(json_text(partial), json_text(expected))
+        receipt = replay_miniwob(suite, partial, allow_partial=True)
+        self.assertEqual((receipt["recorded_episodes"], receipt["planned_episodes"]), (2, 3))
+        self.assertEqual(
+            merge_miniwob_traces(suite, (partial, fragments[1])), _trace(suite, outcomes=outcomes)
+        )
+        with self.assertRaisesRegex(ValueError, "nonempty list"):
+            merge_miniwob_traces(suite, (), allow_partial=True)
+
     def test_shards_keep_canonical_order_case_contracts_and_required_assets(self):
         suite = _suite()
         even = partition_miniwob_suite(suite, (0, 2))
