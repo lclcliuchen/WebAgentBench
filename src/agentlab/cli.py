@@ -686,11 +686,14 @@ def _parser():
     miniwob_shard.add_argument("suite", type=Path)
     miniwob_shard.add_argument("shard", type=_shard, metavar="INDEX/COUNT")
     miniwob_merge = benchmark_commands.add_parser(
-        "miniwob-merge", help="assemble complete verified MiniWoB traces"
+        "miniwob-merge", help="assemble compatible verified MiniWoB traces"
     )
     miniwob_merge.add_argument("suite", type=Path)
     miniwob_merge.add_argument("output", type=Path)
     miniwob_merge.add_argument("fragments", type=Path, nargs="+")
+    miniwob_merge.add_argument(
+        "--allow-partial", action="store_true", help="merge the available recorded cases"
+    )
     miniwob_import = benchmark_commands.add_parser(
         "miniwob-import", help="retain verified episodes in an existing MiniWoB store"
     )
@@ -1534,12 +1537,18 @@ def _benchmark(args):
         _require_visual_output(
             args.output, (args.suite, *args.fragments), label="MiniWoB merged trace"
         )
+        suite = MiniWoBSuite.load(args.suite)
         merged = merge_miniwob_traces(
-            MiniWoBSuite.load(args.suite), (load_miniwob_trace(path) for path in args.fragments)
+            suite,
+            (load_miniwob_trace(path) for path in args.fragments),
+            allow_partial=args.allow_partial,
         )
         data = (json_text(merged) + "\n").encode("ascii")
         _write_archive_bytes(args.output, data, _RUN_BYTES, "MiniWoB merged trace")
-        return {"run_id": merged["run_id"], "episodes": len(merged["episodes"])}
+        receipt = {"run_id": merged["run_id"], "episodes": len(merged["episodes"])}
+        if args.allow_partial:
+            receipt.update(planned_suite_id=suite.id, planned_episodes=len(suite.cases))
+        return receipt
     if command == "miniwob-import":
         trace = load_miniwob_trace(args.trace)
         with MiniWoBRunStore(args.store) as store:

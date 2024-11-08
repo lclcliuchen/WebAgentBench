@@ -152,6 +152,40 @@ class MiniWoBShardTests(unittest.TestCase):
 
 
 class MiniWoBShardCliTests(unittest.TestCase):
+    def test_cli_emits_a_partial_merge_with_its_planned_suite_count(self):
+        suite = _suite()
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            manifest, target = root / "suite.json", root / "merged.json"
+            manifest.write_text(json_text(suite.to_dict()), encoding="ascii")
+            fragments = []
+            for index in (2, 0):
+                fragment = root / f"fragment-{index}.json"
+                subset = partition_miniwob_suite(suite, (index, 3))
+                fragment.write_text(json_text(_trace(subset)), encoding="ascii")
+                fragments.append(str(fragment))
+            with redirect_stdout(StringIO()) as output:
+                main(
+                    [
+                        "benchmark",
+                        "miniwob-merge",
+                        str(manifest),
+                        str(target),
+                        *fragments,
+                        "--allow-partial",
+                    ]
+                )
+            receipt = json.loads(output.getvalue())
+            verified = replay_miniwob(suite, json.loads(target.read_bytes()), allow_partial=True)
+            self.assertEqual(
+                receipt,
+                {
+                    key: verified[key]
+                    for key in ("run_id", "episodes", "planned_suite_id", "planned_episodes")
+                },
+            )
+            self.assertEqual((receipt["episodes"], receipt["planned_episodes"]), (2, 3))
+
     def test_cli_merges_and_replays_without_assets(self):
         suite = _suite()
         with tempfile.TemporaryDirectory() as scratch:
