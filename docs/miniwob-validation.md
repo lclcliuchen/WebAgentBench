@@ -324,6 +324,12 @@ manifest or with `--allow-partial` to checkpoint its completed cases. An
 unscoped export covers the whole queue. In Python, pass `shard=(index, count)`
 to `MiniWoBRunStore.run` or `MiniWoBRunStore.export`.
 
+To assemble the results available so far, add `--allow-partial` to
+`miniwob-merge` and provide the original planned suite. The receipt reports
+the planned and recorded counts. Replay the subset with `--allow-partial`,
+or import it into a compatible queue and resume the remaining cases. Both
+merge modes check every source trace and reject conflicting results.
+
 ## Export one row per planned case
 
 `miniwob-cases` writes JSON Lines in canonical case order. Each row carries
