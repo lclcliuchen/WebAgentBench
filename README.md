@@ -4,74 +4,18 @@ AgentLab v2 runs reproducible experiments against local sample data. A JSON mani
 
 ## Try it
 
-Use Python 3.11 or later. Experiment planning and recorded-prediction scoring use the standard library.
+Use Python 3.11 or later. Run these commands from the checkout.
 
 ```sh
 python -m pip install -e .
-agentlab plan examples/numeric.json --preview 3
 agentlab init examples/numeric.json experiment.sqlite
-agentlab run experiment.sqlite --limit 3
-agentlab schedule experiment.sqlite
 agentlab run experiment.sqlite
-agentlab query experiment.sqlite --sample pair --state completed
 agentlab report experiment.sqlite
 agentlab verify experiment.sqlite --recompute
 ```
 
-You can run from a checkout by setting `PYTHONPATH=src` and calling `python -m agentlab`. Reusing a database with the same plan is safe. A different plan requires a new database.
-
-## Run with local workers
-
-Each `run` command processes the oldest available pending trial first. Separate `run` processes can share one SQLite store on a local filesystem. Workers claim a trial in a brief write transaction, evaluate it outside the transaction, and commit its outcome only if they still own the claim.
-
-Use `agentlab schedule experiment.sqlite` to inspect counts of pending trials that are queued, leased, or eligible for reclamation after a lease expires. A worker exits when no trial is available to claim. If a process exits abruptly, rerun the command after the lease expires. The default lease is 60 seconds and `--lease-seconds` sets its duration. When another worker reclaims a trial, any late result from its earlier worker is discarded.
-
-`run --retry-failed` puts failed executions back in the queue and retains their attempt counts. Older AgentLab v2 stores continue to work. Their first new `run` creates the table for worker leases.
-
-## Manifest and output
-
-Experiment manifests declare `schema_version: 2`, a name, an evaluator, a matrix, and samples. Each sample has a unique ID, nonempty values, and an expected output. Matrix entries are lists and expand as a Cartesian product. Axis names are sorted. Options and samples retain the order in the manifest.
-
-| Evaluator | Accepted values | Parameter axes |
-| --- | --- | --- |
-| `numeric` | Finite numbers | `method` (`sum`, `mean`, `median`), `scale`, `tolerance` |
-| `label` | Nonempty text labels | `method` (`majority`, `first`), `casefold` |
-
-The numeric evaluator defaults to `sum` with unit scale and zero absolute tolerance. The label evaluator defaults to case-sensitive majority voting and resolves ties by first appearance. Arithmetic errors produce a failed execution. A valid result that differs from the expected output is completed with `passed: false`.
-
-`query` emits JSON Lines. `report` gives totals and per-configuration counts. `verify` checks SQLite integrity, the saved plan, trial identities, and outcome checksums. The `--recompute` option also runs each completed or failed evaluation again against its stored sample.
-
-## Compare configurations
-
-Compare two configurations from one store or from separate stores with the same evaluator and sample definitions. A configuration selector is a JSON object. Specify a value for each axis with more than one choice. Sample order can differ between stores.
-
-```sh
-agentlab compare experiment.sqlite experiment.sqlite \
-  --baseline-config '{"method":"sum","scale":1}' \
-  --candidate-config '{"method":"mean","scale":1}' \
-  --details --recompute
-```
-
-The JSON report includes each plan's checksum, the shared dataset checksum, and counts for pending, failed, and completed trials. Only samples completed on both sides contribute to the paired pass rates and the candidate-minus-baseline delta. The paired rates are `null` if there are no completed pairs. `--details` lists samples whose pass status changed. The comparison checks both plans and the selected trials' checksums. `--recompute` also verifies their outcomes with the current evaluator.
-
-For programmatic use, call `agentlab.compare_experiments` with the two store paths and optional `baseline_config` and `candidate_config` dictionaries.
-
-## Score recorded predictions
-
-Evaluate predictions that a system has already recorded locally. The benchmark reads two JSON files and evaluates their contents without calling the recorded system.
-
-```sh
-agentlab benchmark describe examples/benchmark-dataset.json
-agentlab benchmark evaluate examples/benchmark-dataset.json examples/benchmark-predictions.json --details
-```
-
-A dataset declares `schema_version: 1`, a name, and a list of cases. Every case has a unique `id` and an `expected` answer. The optional `group` field defaults to `default`. Text answers use exact matching, with optional Unicode case folding. Numeric answers use an absolute tolerance that defaults to zero. Numeric matching uses the decimal rendering of parsed numbers.
-
-A prediction artifact declares `schema_version: 1`, the dataset's `dataset_id`, a `source` with its declared `name` and `version`, and records with an `id` and `value`. Use `null` to record an abstention and omit a case to record no prediction. Evaluation rejects a mismatched dataset hash or an unknown case ID. Reordering cases or prediction records leaves their SHA-256 identities unchanged.
-
-The report includes overall and per-group results. Coverage is the fraction of cases with a non-null answer. Overall accuracy divides passing answers by all cases. Answered accuracy uses only cases with a non-null answer, including wrong-type answers, and is `null` when nothing was answered. `--details` includes per-case statuses and answers. `--require-complete` rejects a run with missing cases or abstentions.
-
-In Python, load the files with `BenchmarkDataset.load` and `RecordedPredictions.load`, then pass the resulting objects to `evaluate_predictions`.
+The [local experiment guide](docs/local-experiments.md) also covers manifest
+fields, shared workers, configuration comparisons, and recorded predictions.
 
 ## Run local browser benchmarks
 
