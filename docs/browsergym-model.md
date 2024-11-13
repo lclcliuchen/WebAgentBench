@@ -12,7 +12,7 @@ in the transport outside that context.
 Use the [BrowserGym extra](../README.md#run-sealed-local-browsergym-registrations)
 and the corresponding Chromium installation. Run a model endpoint that accepts
 the typed JSON decision protocol described in the
-[browser policy guide](../README.md#run-and-replay-browser-policy-decisions).
+[browser policy guide](browser-benchmarks.md#run-and-replay-browser-policy-decisions).
 
 ```sh
 agentlab benchmark browsergym-model-http examples/browsergym/dataset.json \
