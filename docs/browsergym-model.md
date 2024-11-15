@@ -9,7 +9,7 @@ in the transport outside that context.
 
 ## Capture a run
 
-Use the [BrowserGym extra](../README.md#run-sealed-local-browsergym-registrations)
+Use the [BrowserGym extra](browsergym.md#run-sealed-local-browsergym-registrations)
 and the corresponding Chromium installation. Run a model endpoint that accepts
 the typed JSON decision protocol described in the
 [browser policy guide](browser-benchmarks.md#run-and-replay-browser-policy-decisions).

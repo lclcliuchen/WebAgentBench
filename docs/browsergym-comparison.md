@@ -8,7 +8,7 @@ typed DOM observations, accessibility entries, and the PNG for each step.
 
 ## Run a paired comparison
 
-Install the BrowserGym extra and Chromium as shown in the [setup guide](../README.md#run-sealed-local-browsergym-registrations).
+Install the BrowserGym extra and Chromium as shown in the [setup guide](browsergym.md#run-sealed-local-browsergym-registrations).
 From the repository root, save the supplied example as the reference run.
 
 ```sh

@@ -36,4 +36,4 @@ the form is open and leaves the submission count at zero.
 | Step limit after typing | Editing | 0 | No | Yes |
 
 Review each recorded DOM frame, accessibility snapshot, and screenshot through
-the same tools used by other sealed BrowserGym suites. [BrowserGym review commands](../README.md#review-and-correct-a-browsergym-decision-locally)
+the same tools used by other sealed BrowserGym suites. [BrowserGym review commands](browsergym.md#review-and-correct-a-browsergym-decision-locally)
