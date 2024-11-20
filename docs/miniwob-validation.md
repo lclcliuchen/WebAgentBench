@@ -188,15 +188,18 @@ the original canonical order, ready for replay and comparison. In Python, open
 
 ## Hand off an unfinished workload
 
-Export a checkpoint after at least one case completes. The checkpoint is a
-regular trace for the recorded subset, including any negative rewards and
-budget cutoffs. Carry the full planned manifest alongside it. Partial replay
-checks the recorded cases against that manifest and gives both the recorded
-and planned episode counts.
+Start a separate queue and stop after two cases. Its checkpoint is a regular
+trace for the recorded subset, including any negative rewards and budget
+cutoffs. Carry the full planned manifest alongside it. Partial replay checks
+the recorded cases against that manifest and gives both the recorded and
+planned episode counts.
 
 ```sh
-agentlab benchmark miniwob-export scratch/miniwob.sqlite --suite > scratch/planned-suite.json
-agentlab benchmark miniwob-export scratch/miniwob.sqlite --allow-partial > scratch/checkpoint.json
+agentlab benchmark miniwob-init examples/miniwob/suite.json scratch/handoff.sqlite \
+  --assets "$MINIWOB_HTML"
+agentlab benchmark miniwob-work scratch/handoff.sqlite --limit 2
+agentlab benchmark miniwob-export scratch/handoff.sqlite --suite > scratch/planned-suite.json
+agentlab benchmark miniwob-export scratch/handoff.sqlite --allow-partial > scratch/checkpoint.json
 agentlab benchmark miniwob-replay scratch/planned-suite.json scratch/checkpoint.json --allow-partial
 agentlab benchmark miniwob-init scratch/planned-suite.json scratch/replacement.sqlite --assets "$MINIWOB_HTML"
 agentlab benchmark miniwob-import scratch/replacement.sqlite scratch/checkpoint.json
@@ -218,8 +221,8 @@ official task's action and time budgets. Choose a deadline that allows the
 task's full budget plus browser overhead.
 
 ```sh
-agentlab benchmark miniwob-work scratch/miniwob.sqlite --worker-timeout 30
-agentlab benchmark miniwob-status scratch/miniwob.sqlite
+agentlab benchmark miniwob-work scratch/handoff.sqlite --worker-timeout 30
+agentlab benchmark miniwob-status scratch/handoff.sqlite
 ```
 
 The same option is available through `MiniWoBRunStore.run(worker_timeout=30)`.
@@ -374,16 +377,18 @@ use `write_miniwob_steps` and `verify_miniwob_steps` with the same options.
 
 ## Compare matched runs
 
-Compare two saved run records with their original suite manifests. Structural
-replay verifies each trace from disk before the comparison, so this command
-requires neither Chromium nor the fixture files.
+Compare two saved run records with their original suite manifests. The
+following example compares the direct run with the resumed queue. Structural
+replay verifies each trace from disk before the comparison.
 
 ```sh
 agentlab benchmark miniwob-compare \
-  baseline-suite.json baseline-run.json candidate-suite.json candidate-run.json \
+  examples/miniwob/suite.json scratch/miniwob-run.json \
+  scratch/sealed-suite.json scratch/resumed-run.json \
   --details > scratch/miniwob-comparison.json
 agentlab benchmark miniwob-compare-verify \
-  baseline-suite.json baseline-run.json candidate-suite.json candidate-run.json \
+  examples/miniwob/suite.json scratch/miniwob-run.json \
+  scratch/sealed-suite.json scratch/resumed-run.json \
   scratch/miniwob-comparison.json
 ```
 
