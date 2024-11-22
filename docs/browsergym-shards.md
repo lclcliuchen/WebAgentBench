@@ -5,6 +5,8 @@ Every worker can initialize its own SQLite queue from that package. A
 positional shard selects case positions modulo the shard count. Keep the
 same shard index and count when restarting a worker.
 
+Run the examples from the repository root in the same shell.
+
 ```sh
 dataset=examples/browsergym/dataset.json
 plan=examples/browsergym/plan.json

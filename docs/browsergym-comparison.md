@@ -10,6 +10,7 @@ typed DOM observations, accessibility entries, and the PNG for each step.
 
 Install the BrowserGym extra and Chromium as shown in the [setup guide](browsergym.md#run-sealed-local-browsergym-registrations).
 From the repository root, save the supplied example as the reference run.
+Keep the same shell for the next block, which uses the saved directory.
 
 ```sh
 fixtures=examples/browsergym

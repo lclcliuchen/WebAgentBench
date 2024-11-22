@@ -49,7 +49,10 @@ To inspect progress after some cases finish, export the completed evidence and
 compare the pairs with observations from both arms.
 
 ```sh
-agentlab benchmark browsergym-export policies.db progress-trace.json --allow-partial
+agentlab benchmark browsergym-study-init examples/browsergym/dataset.json \
+  examples/browsergym/plan.json examples/browsergym/study.json policies-progress.db
+agentlab benchmark browsergym-work policies-progress.db --limit 4
+agentlab benchmark browsergym-export policies-progress.db progress-trace.json --allow-partial
 agentlab benchmark browsergym-study-report examples/browsergym/study.json \
   progress-trace.json --allow-partial --details > progress-report.json
 agentlab benchmark browsergym-study-verify examples/browsergym/study.json \

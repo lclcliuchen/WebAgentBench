@@ -50,8 +50,10 @@ On POSIX, set a worker deadline to supervise Chromium in a separate process
 group. The limit applies independently to startup and each case.
 
 ```sh
-agentlab benchmark browsergym-work workload.db --worker-timeout 20 --limit 4
-agentlab benchmark browsergym-work workload.db --worker-timeout 20 --retry-failed
+agentlab benchmark browsergym-init examples/browsergym/dataset.json \
+  examples/browsergym/plan.json examples/browsergym/suite.json supervised.db
+agentlab benchmark browsergym-work supervised.db --worker-timeout 20 --limit 4
+agentlab benchmark browsergym-work supervised.db --worker-timeout 20 --retry-failed
 ```
 
 When the child exceeds the deadline, the parent terminates the child's process group
