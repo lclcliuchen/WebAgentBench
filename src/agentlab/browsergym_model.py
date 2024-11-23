@@ -1,6 +1,7 @@
 """Run and replay typed model decisions in sealed native BrowserGym episodes."""
 
 from collections import Counter
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from .browser_policy import (
     RecordedBrowserPolicyProvider,
     _PolicyCall,
     _provider_labels,
+    _response,
     _version,
 )
 from .browser_policy_usage import (
@@ -35,6 +37,7 @@ from .browsergym import (
     _validated_evidence,
     _write_archive,
 )
+from .browsergym_model_checkpoint import _DecisionCheckpoint
 from .browsergym_runtime import _HEIGHT, _WIDTH
 from .browsergym_suite import _MAX_STEPS, BrowserGymSuite, _bounded_int, _read_json
 from .model import _fields, fingerprint, json_text
@@ -121,12 +124,13 @@ def _action(request, response):
 
 
 class _Controller:
-    def __init__(self, dataset, suite, provider, settings, *, capture):
+    def __init__(self, dataset, suite, provider, settings, *, capture, checkpoint):
         self.dataset_id = dataset.id
         self.plan_id = suite.plan_id
         self.policy_id = _policy_id(suite, settings)
         self.provider = provider
         self.settings = settings
+        self.checkpoint = checkpoint
         self.viewport = BrowserPolicyViewport(_WIDTH, _HEIGHT) if settings.visual else None
         self.predict_before = getattr(provider, "predict_before", None)
         self.measured_predict = (
@@ -138,6 +142,19 @@ class _Controller:
             )
         self.calls = []
         self.records = []
+
+    def _predict(self, request, deadline):
+        _remaining(deadline)
+        details = None
+        if self.measured_predict is not None:
+            response, reported = self.measured_predict(request, deadline)
+            details = _TokenUsage.from_dict(reported)
+        elif callable(self.predict_before):
+            response = self.predict_before(request, deadline)
+        else:
+            response = self.provider.predict(request)
+        _remaining(deadline)
+        return _action(request, response), details
 
     def choose(self, case, fixture, index, observation, png, deadline):
         if _stop(self.settings, index, len(self.calls), observation) is not None:
@@ -154,18 +171,15 @@ class _Controller:
             observation,
             image,
         )
-        _remaining(deadline)
-        if self.measured_predict is not None:
-            response, details = self.measured_predict(request, deadline)
-        elif callable(self.predict_before):
-            response = self.predict_before(request, deadline)
+        if self.checkpoint is None:
+            selected, details = self._predict(request, deadline)
         else:
-            response = self.provider.predict(request)
-        _remaining(deadline)
-        selected = _action(request, response)
+            selected, details = self.checkpoint.resolve(request, deadline, self._predict)
+            _remaining(deadline)
+            _action(request, _response(request.id, selected))
         if self.measured_predict is not None:
             self.records.append(
-                _UsageRecord(request.id, fingerprint(response), _TokenUsage.from_dict(details))
+                _UsageRecord(request.id, fingerprint(_response(request.id, selected)), details)
             )
         self.calls.append(_PolicyCall(request, selected))
         return selected
@@ -398,6 +412,7 @@ def run_browsergym_model(
     visual: bool = False,
     record_usage: bool = False,
     prices: BrowserPolicyPrices | None = None,
+    checkpoint: Path | None = None,
 ) -> BrowserGymModelRun:
     """Select declared BrowserGym actions from native DOM and accessibility observations."""
     settings = _ModelSettings(max_calls, max_case_calls, visual)
@@ -408,8 +423,35 @@ def run_browsergym_model(
     source = BrowserGymSuite.from_dict(suite.to_dict())
     identity = _provider_labels(provider.provider_id, provider.model_id)
     capture = record_usage or prices is not None
-    controller = _Controller(dataset, source, provider, settings, capture=capture)
-    trace = _run_bound_suite(dataset, plan, source, choose_action=controller.choose)
+    store = nullcontext() if checkpoint is None else _DecisionCheckpoint(checkpoint)
+    with store as decisions:
+        controller = _Controller(
+            dataset, source, provider, settings, capture=capture, checkpoint=decisions
+        )
+
+        def bind_runtime(runtime):
+            binding = fingerprint(
+                {
+                    "dataset_id": dataset.id,
+                    "policy_id": controller.policy_id,
+                    "provider": identity,
+                    "provider_scope": getattr(provider, "_checkpoint_scope", None),
+                    "record_usage": capture,
+                    "prices": None if prices is None else prices.to_dict(),
+                    "runtime": runtime,
+                }
+            )
+            decisions.initialize(binding, settings.max_calls)
+
+        trace = _run_bound_suite(
+            dataset,
+            plan,
+            source,
+            choose_action=controller.choose,
+            on_runtime=bind_runtime if decisions is not None else None,
+        )
+        if decisions is not None:
+            decisions.finish(len(controller.calls))
     calls, stops = _reconstruct(
         source, trace, settings, [call.to_dict() for call in controller.calls]
     )

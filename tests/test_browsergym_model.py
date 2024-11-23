@@ -15,6 +15,7 @@ from agentlab import (
     BrowserGymModelRun,
     BrowserGymSuite,
     BrowserGymTrace,
+    BrowserPolicyHTTPError,
     HTTPBrowserPolicyProvider,
     replay_browsergym_model,
     run_browsergym_model,
@@ -65,6 +66,61 @@ def _forge(path, target, change):
     os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1", "BrowserGym Core fixture test"
 )
 class BrowserGymModelTests(unittest.TestCase):
+    def test_checkpoint_replays_accepted_visual_decisions_without_duplicate_requests(self):
+        dataset, plan, suite = _inputs()
+        checkpoint = Path(self.enterContext(tempfile.TemporaryDirectory())) / "decisions.sqlite"
+        interrupted = True
+        replies = 0
+
+        def model(handler, request):
+            nonlocal replies
+            if interrupted and replies == 4:
+                _reply(handler, b"", status=503, length=0)
+            else:
+                _model(handler, request)
+                replies += 1
+
+        with _server(model) as (endpoint, attempts):
+            with self.assertRaises(BrowserPolicyHTTPError):
+                run_browsergym_model(
+                    dataset,
+                    plan,
+                    suite,
+                    HTTPBrowserPolicyProvider(endpoint, "sealed-model"),
+                    visual=True,
+                    record_usage=True,
+                    checkpoint=checkpoint,
+                )
+            self.assertEqual(len(attempts), 5)
+            interrupted = False
+            resumed = run_browsergym_model(
+                dataset,
+                plan,
+                suite,
+                HTTPBrowserPolicyProvider(endpoint, "sealed-model"),
+                visual=True,
+                record_usage=True,
+                checkpoint=checkpoint,
+            )
+            retried = [
+                json.loads(body["messages"][1]["content"][0]["text"]) for _, _, body in attempts[5:]
+            ]
+            self.assertEqual(retried, [call.request.to_dict() for call in resumed.calls[4:]])
+            self.assertEqual(len(retried), 4)
+            complete = run_browsergym_model(
+                dataset,
+                plan,
+                suite,
+                HTTPBrowserPolicyProvider(endpoint, "sealed-model"),
+                visual=True,
+                record_usage=True,
+            )
+        self.assertEqual(resumed.to_dict(), complete.to_dict())
+        self.assertEqual(resumed.summary()["usage"]["reported_total_tokens"], 176)
+        self.assertTrue(replay_browsergym_model(resumed, rerun=True)["rerun"]["equal"])
+        self.assertNotIn(endpoint.encode("ascii"), checkpoint.read_bytes())
+        self.assertNotIn(b"image_url", checkpoint.read_bytes())
+
     def test_real_visual_model_actions_and_abstention_are_exactly_replayable(self):
         dataset, plan, suite = _inputs()
         with _server(_model) as (endpoint, sent):

@@ -278,6 +278,10 @@ class HTTPBrowserPolicyProvider:
         """Return one validated decision inside the provider's request deadline."""
         return self.predict_before(request, monotonic() + self._timeout)
 
+    @property
+    def _checkpoint_scope(self):
+        return self._scheme, self._host, self._port, self._path
+
     def predict_before(self, request: BrowserPolicyRequest, deadline: float) -> dict:
         """Honor the earlier of the episode deadline and the per-request timeout."""
         return self._predict(request, deadline, record_usage=False)

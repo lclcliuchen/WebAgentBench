@@ -293,15 +293,26 @@ def _scripted_suite(suite, outcomes):
     )
 
 
-def _run_bound_suite(dataset, plan, suite, *, before_action=None, choose_action=None):
+def _run_bound_suite(
+    dataset, plan, suite, *, before_action=None, choose_action=None, on_runtime=None
+):
     dataset = BenchmarkDataset.from_dict(dataset.to_dict())
     plan = _validated_plan(dataset, plan)
     suite = BrowserGymSuite.from_dict(suite.to_dict())
     suite.require_plan(plan)
     versions = _check_dependencies()
     images = _Images()
+
+    def open_runtime(chromium):
+        on_runtime({"packages": versions, "chromium": chromium})
+
     chromium, outcomes = _run_browsergym(
-        plan, suite, images.add, before_action=before_action, choose_action=choose_action
+        plan,
+        suite,
+        images.add,
+        before_action=before_action,
+        choose_action=choose_action,
+        on_start=open_runtime if on_runtime is not None else None,
     )
     if choose_action is not None:
         suite = _scripted_suite(suite, outcomes)

@@ -405,8 +405,12 @@ def _open_browsergym(plan):
         raise ValueError("BrowserGym browser could not execute the sealed fixture") from None
 
 
-def _run_browsergym(plan, suite, add_image, *, before_action=None, choose_action=None):
+def _run_browsergym(
+    plan, suite, add_image, *, before_action=None, choose_action=None, on_start=None
+):
     with _open_browsergym(plan) as (version, execute):
+        if on_start is not None:
+            on_start(version)
         outcomes = [
             execute(case, add_image, before_action=before_action, choose_action=choose_action)
             for case in suite.cases
