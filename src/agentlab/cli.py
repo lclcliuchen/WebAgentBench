@@ -1128,6 +1128,9 @@ def _add_browsergym_model_commands(commands):
         command.add_argument("--max-calls", type=_nonnegative, default=128)
         command.add_argument("--max-case-calls", type=_nonnegative, default=16)
         command.add_argument("--visual", action="store_true")
+        command.add_argument(
+            "--checkpoint", type=Path, help="retain and resume verified model decisions in SQLite"
+        )
     recorded.add_argument("--responses", type=Path, required=True)
     http.add_argument("--endpoint", required=True)
     http.add_argument("--model", required=True)
@@ -1181,6 +1184,11 @@ def _browsergym_model(args):
     if price_path is not None:
         inputs = (*inputs, price_path)
     _require_visual_output(args.output, inputs, label="BrowserGym model")
+    if args.checkpoint is not None:
+        for path in _browsergym_database_paths(args.checkpoint):
+            _require_visual_output(
+                path, (*inputs, args.output), label="BrowserGym model checkpoint"
+            )
     if recorded:
         provider = RecordedBrowserPolicyProvider.load(args.responses)
     else:
@@ -1206,6 +1214,7 @@ def _browsergym_model(args):
         visual=args.visual,
         record_usage=not recorded and args.record_usage,
         prices=None if price_path is None else BrowserPolicyPrices.load(price_path),
+        checkpoint=args.checkpoint,
     )
     evidence.save(args.output)
     return evidence.summary()

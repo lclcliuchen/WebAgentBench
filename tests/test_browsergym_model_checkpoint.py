@@ -1,7 +1,9 @@
 import sqlite3
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 from time import monotonic
 from unittest.mock import Mock
@@ -10,6 +12,7 @@ from agentlab.browser import _TaskError
 from agentlab.browser_policy import BrowserPolicyRequest
 from agentlab.browser_policy_usage import _TokenUsage
 from agentlab.browsergym_model_checkpoint import _DecisionCheckpoint
+from agentlab.cli import main
 
 
 class BrowserGymModelCheckpointTests(unittest.TestCase):
@@ -103,3 +106,39 @@ class BrowserGymModelCheckpointTests(unittest.TestCase):
             checkpoint.resolve(self.request, monotonic() - 1, predict)
         predict.assert_not_called()
         checkpoint.finish(0)
+
+    def test_cli_rejects_checkpoint_and_rollback_file_aliases_before_execution(self):
+        fixtures = Path(__file__).resolve().parents[1] / "examples" / "browsergym"
+        dataset, plan, suite = (
+            fixtures / name for name in ("dataset.json", "plan.json", "suite.json")
+        )
+        before = dataset.read_bytes()
+        for output, checkpoint in (
+            (self.path, dataset),
+            (self.path, self.path),
+            (self.path.with_name(self.path.name + "-journal"), self.path),
+        ):
+            with (
+                self.subTest(output=output, checkpoint=checkpoint),
+                redirect_stderr(StringIO()) as stderr,
+                self.assertRaises(SystemExit),
+            ):
+                main(
+                    [
+                        "benchmark",
+                        "browsergym-model-http",
+                        str(dataset),
+                        str(plan),
+                        str(suite),
+                        str(output),
+                        "--model",
+                        "local",
+                        "--endpoint",
+                        "http://127.0.0.1:9/model",
+                        "--checkpoint",
+                        str(checkpoint),
+                    ]
+                )
+            self.assertIn("checkpoint output must differ from its inputs", stderr.getvalue())
+        self.assertEqual(dataset.read_bytes(), before)
+        self.assertFalse(self.path.exists())
