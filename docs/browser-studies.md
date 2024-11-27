@@ -109,17 +109,30 @@ entry points are `BrowserStudy.partitions` and `merge_browser_study_archives`.
 ## Measure effects across matched runs
 
 ```sh
-agentlab benchmark study analyze sweep budget-short__goal-correct --details > effect.json
-agentlab benchmark study verify-analysis sweep effect.json
+agentlab benchmark study analyze browser-study larger-order --details > effect.json
+agentlab benchmark study verify-analysis browser-study effect.json
 ```
 
 Analysis pairs the same case, dataset, and seed across the designated baseline
-and candidate. It reports both equal-weight seed effects and case-weighted
-effects, with coverage and reasons for excluding pairs. The exact sign test
-and directional confidence interval assume independent, non-tied seed
-clusters. With repeated deterministic fixtures, use the observed effects and
-coverage to assess repeatability. Inference is unavailable when all seeds tie
-or have no eligible pairs.
+and candidate. The order study measures eight pairs across two seed labels.
+The larger order changes the calculated total at both seeds, yielding two
+regressions and a mean pass-rate change of −0.25 for this cohort.
+
+The report includes equal-weight seed effects, case-weighted effects, observed
+coverage, and reasons for exclusions. The exact sign test and directional
+confidence interval assume independent, non-tied seed clusters. With repeated
+deterministic fixtures, use the observed effects and coverage to assess
+repeatability. Inference is unavailable when all seeds tie or have no eligible
+pairs.
+
+```sh
+agentlab benchmark study analyze sweep budget-short__goal-correct --details > budget-effect.json
+agentlab benchmark study verify-analysis sweep budget-effect.json
+```
+
+The budget change makes the paired run contracts incompatible. This report
+keeps the individual outcomes, lists the excluded pairs, and leaves the
+paired effect unavailable.
 
 Use `--baseline` to select another reference or `--archive` to read a portable
 study file. Verification recomputes the analysis from its original snapshot.
