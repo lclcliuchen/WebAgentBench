@@ -18,7 +18,7 @@ the typed JSON decision protocol described in the
 agentlab benchmark browsergym-model-http examples/browsergym/dataset.json \
   examples/browsergym/plan.json examples/browsergym/policy-suite.json model.json \
   --endpoint http://127.0.0.1:8001/v1/chat/completions --model fixture-policy \
-  --visual --record-usage --max-calls 20 --max-case-calls 4
+  --visual --record-usage --max-calls 20 --max-case-calls 4 --checkpoint decisions.sqlite
 ```
 
 The model controls the suite's sequence by choosing one declared action ID or
@@ -34,6 +34,41 @@ call limit. The archive records each stop reason alongside the native trace.
 `--prices` accepts the same [rate card](browser-policy-usage.md) as ordinary
 browser policy runs. It captures provider-reported token usage and totals for
 the completed archive under those rates.
+
+## Resume an interrupted model run
+
+Rerun the same command with the same `--checkpoint` file. Chromium starts
+fresh fixture contexts and reconstructs the saved decision sequence in order.
+Each cached decision is reused only when the complete observed request
+matches. The checkpoint binds the model, endpoint, suite, call budgets,
+usage options, and native runtime. An altered input or observation stops
+the run before applying the corresponding action.
+
+The file contains checksums, action IDs, and reported token counts. Each
+accepted decision is committed before its browser action. A model request
+interrupted before that commit can be sent again. A concurrent writer using
+the same checkpoint receives a SQLite locking error while a decision is in
+progress. A successful run writes the regular verified model archive.
+
+The [keyboard example](../examples/browsergym/keyboard/model-checkpoint.py)
+uses a direct Python policy with five local fixture cases. From the repository
+root, pause the run after four decisions. This invocation returns status 75
+and leaves a checkpoint.
+
+```sh
+python examples/browsergym/keyboard/model-checkpoint.py scratch/keyboard-model --pause-after 4
+```
+
+Resume the remaining five decisions and verify the portable archive.
+
+```sh
+python examples/browsergym/keyboard/model-checkpoint.py scratch/keyboard-model
+agentlab benchmark browsergym-model-replay scratch/keyboard-model/model.json --rerun
+```
+
+Run the first command in the second block again to reconstruct the same
+archive with zero new policy calls. The Python API accepts the checkpoint
+path as `run_browsergym_model(..., checkpoint=path)`.
 
 ## Replay and compare
 
