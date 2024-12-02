@@ -4,10 +4,8 @@ from collections import Counter, defaultdict
 
 from .browser_policy_comparison import _delta
 from .browser_policy_usage import BrowserPolicyPrices, _totals, _UsageRecord
-from .browsergym import _validated_evidence
 from .browsergym_comparison import _matched_stats, compare_browsergym_traces
-from .browsergym_model import BrowserGymModelRun, _verify
-from .browsergym_suite import BrowserGymSuite
+from .browsergym_model import BrowserGymModelRun, _validated_model_evidence
 from .model import _fields, fingerprint, json_text
 
 _FORMAT = "agentlab.browsergym-model-comparison.v1"
@@ -19,9 +17,7 @@ def _verified_arm(run, override):
         raise ValueError("BrowserGym model comparison requires two complete model archives")
     if override is not None and not isinstance(override, BrowserPolicyPrices):
         raise ValueError("BrowserGym model comparison requires a valid rate card")
-    trace = _validated_evidence(run.trace)
-    suite = BrowserGymSuite.from_dict(run.source_suite.to_dict())
-    verified = _verify(suite, trace, run.to_dict())
+    verified = _validated_model_evidence(run)
     prices = verified.usage.prices if override is None and verified.usage is not None else override
     return verified, prices
 

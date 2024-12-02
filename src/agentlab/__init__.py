@@ -86,6 +86,10 @@ from .browsergym_model import (
     replay_browsergym_model,
     run_browsergym_model,
 )
+from .browsergym_model_call_table import (
+    verify_browsergym_model_calls,
+    write_browsergym_model_calls,
+)
 from .browsergym_model_comparison import (
     compare_browsergym_model_runs,
     verify_browsergym_model_comparison,
@@ -218,6 +222,7 @@ __all__ = [
     "verify_browser_study_cases",
     "verify_browser_variants",
     "verify_browsergym_comparison",
+    "verify_browsergym_model_calls",
     "verify_browsergym_model_comparison",
     "verify_browsergym_protocol_audit",
     "verify_browsergym_study",
@@ -228,6 +233,7 @@ __all__ = [
     "verify_miniwob_steps",
     "write_browser_report",
     "write_browsergym_review_ui",
+    "write_browsergym_model_calls",
     "write_browsergym_study_cases",
     "write_miniwob_cases",
     "write_miniwob_steps",

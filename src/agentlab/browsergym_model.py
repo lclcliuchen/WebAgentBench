@@ -346,14 +346,12 @@ class BrowserGymModelRun:
 
     def save(self, path: Path):
         """Verify and atomically save the model and native archive together."""
-        trace = _validated_evidence(self.trace)
-        source = BrowserGymSuite.from_dict(self.source_suite.to_dict())
-        verified = _verify(source, trace, self.to_dict())
+        verified = _validated_model_evidence(self)
         _write_archive(
             Path(path),
             {
-                "source_suite": source.to_dict(),
-                "browsergym": _archive_document(trace),
+                "source_suite": verified.source_suite.to_dict(),
+                "browsergym": _archive_document(verified.trace),
                 "model": verified.to_dict(),
             },
             _ARCHIVE_LIMIT,
@@ -399,6 +397,12 @@ def _verify(source, trace, report):
     if json_text(report) != json_text(verified.to_dict()):
         raise ValueError("BrowserGym model evidence differs from the recomputed inference record")
     return verified
+
+
+def _validated_model_evidence(run):
+    trace = _validated_evidence(run.trace)
+    source = BrowserGymSuite.from_dict(run.source_suite.to_dict())
+    return _verify(source, trace, run.to_dict())
 
 
 def run_browsergym_model(
@@ -461,15 +465,14 @@ def run_browsergym_model(
 
 def replay_browsergym_model(run: BrowserGymModelRun, *, rerun=False):
     """Verify an archived model run and optionally apply its recorded decisions offline."""
-    trace = _validated_evidence(run.trace)
-    source = BrowserGymSuite.from_dict(run.source_suite.to_dict())
-    verified = _verify(source, trace, run.to_dict())
+    verified = _validated_model_evidence(run)
+    trace = verified.trace
     receipt = {**verified.summary(), "verified_calls": len(verified.calls), "rerun": None}
     if rerun:
         actual = run_browsergym_model(
             trace.dataset,
             trace.plan,
-            source,
+            verified.source_suite,
             verified.response_provider(),
             **verified._settings.to_dict(),
         )
