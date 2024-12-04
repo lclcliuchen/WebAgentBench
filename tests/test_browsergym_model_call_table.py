@@ -1,13 +1,16 @@
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 
 from test_browsergym_model_comparison import _model_run_fixture, _suite_cases
 
 from agentlab import verify_browsergym_model_calls, write_browsergym_model_calls
+from agentlab.cli import main
 from agentlab.model import fingerprint, json_text
 
 
@@ -79,3 +82,25 @@ class BrowserGymModelCallTableTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no planned case"):
             write_browsergym_model_calls(run, self.table, case_id="unknown")
         self.assertEqual(self.table.read_bytes(), tampered)
+
+    def test_cli_verifies_a_selected_case_and_guards_the_original_archive(self):
+        run = _model_run_fixture("baseline", *_suite_cases("baseline"))
+        archive = self.table.with_name("model.json")
+        run.save(archive)
+        before = archive.read_bytes()
+        export = ["benchmark", "browsergym-model-export-calls", str(archive)]
+        verify = ["benchmark", "browsergym-model-verify-calls", str(archive), str(self.table)]
+        scope = ["--case", "shipment-123"]
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(main([*export, str(self.table), *scope]), 0)
+            self.assertEqual(main([*verify, *scope]), 0)
+        first, second = map(json.loads, output.getvalue().splitlines())
+        self.assertEqual(first, second)
+        self.assertEqual((first["rows"], first["rows_with_usage"]), (1, 0))
+        with redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit):
+            main([*export, str(archive)])
+        self.assertIn("output must differ", error.getvalue())
+        self.assertEqual(archive.read_bytes(), before)
+        with redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit):
+            main(verify)
+        self.assertIn("differs from recomputed", error.getvalue())

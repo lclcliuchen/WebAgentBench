@@ -97,6 +97,10 @@ from .browsergym_model import (
     replay_browsergym_model,
     run_browsergym_model,
 )
+from .browsergym_model_call_table import (
+    verify_browsergym_model_calls,
+    write_browsergym_model_calls,
+)
 from .browsergym_model_comparison import (
     _MAX_MODEL_COMPARISON_BYTES,
     compare_browsergym_model_runs,
@@ -1153,6 +1157,14 @@ def _add_browsergym_model_commands(commands):
     )
     export.add_argument("archive", type=Path)
     export.add_argument("output", type=Path)
+    for name, help_text in (
+        ("browsergym-model-export-calls", "export verified model decisions as JSON Lines"),
+        ("browsergym-model-verify-calls", "recompute and check a model decision table"),
+    ):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("archive", type=Path)
+        command.add_argument("table", type=Path)
+        command.add_argument("--case", dest="case_id")
     compare = commands.add_parser(
         "browsergym-model-compare", help="pair model runs on verified resets and call budgets"
     )
@@ -1461,6 +1473,15 @@ def _benchmark(args):
         trace = BrowserGymModelRun.load(args.archive).trace
         trace.save(args.output)
         return {"trace_id": trace.id, "cases": len(trace.suite.cases)}
+    if command == "browsergym-model-export-calls":
+        _require_visual_output(args.table, (args.archive,), label="BrowserGym model call table")
+        return write_browsergym_model_calls(
+            BrowserGymModelRun.load(args.archive), args.table, case_id=args.case_id
+        )
+    if command == "browsergym-model-verify-calls":
+        return verify_browsergym_model_calls(
+            BrowserGymModelRun.load(args.archive), args.table, case_id=args.case_id
+        )
     if command in ("browsergym-model-compare", "browsergym-model-verify-comparison"):
         return _browsergym_model_comparison(args)
     if command == "browsergym-review":
