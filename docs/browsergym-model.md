@@ -89,6 +89,32 @@ without contacting the endpoint. Export the native trace to use the existing
 reference suite. The report displays dataset grades alongside native status so
 the expected recorded result remains visible.
 
+## Audit individual model calls
+
+Export the keyboard run's decision sequence and check it against the original
+archive with the same selection.
+
+```sh
+agentlab benchmark browsergym-model-export-calls scratch/keyboard-model/model.json \
+  scratch/keyboard-model/rejected-calls.jsonl --case enter-rejects
+agentlab benchmark browsergym-model-verify-calls scratch/keyboard-model/model.json \
+  scratch/keyboard-model/rejected-calls.jsonl --case enter-rejects
+```
+
+The first JSON Lines record identifies the archive, provider, selected cases,
+and the reason each case stopped. It also records which cases made zero model
+calls and whether usage capture was enabled. Each following record joins the
+accepted decision to its original call position, observation checksum, and
+resulting native transition. An abstention has a null action and transition.
+When captured, provider token counts and a visual request's image checksum
+come from the verified archive.
+
+Omit `--case` to export all accepted exchanges in call order. Verification
+recomputes the full table offline and checks the exact bytes and selection.
+The keyboard example has nine decisions across five cases, including two
+for the rejected reference. Python callers can use
+`write_browsergym_model_calls` and `verify_browsergym_model_calls`.
+
 ## Compare model runs with usage and costs
 
 Pass two complete model archives to pair native outcomes with model exchanges.
