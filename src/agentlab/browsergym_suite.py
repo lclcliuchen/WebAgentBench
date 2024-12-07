@@ -42,6 +42,7 @@ class _GymCase:
     actions: tuple[tuple[str, _Action], ...]
     script: tuple[str, ...]
     policy: BrowserGymPolicy | None = None
+    screenshot_caret: str | None = None
 
     @classmethod
     def from_dict(cls, data):
@@ -50,6 +51,7 @@ class _GymCase:
             raise ValueError(
                 "Each BrowserGym case requires exactly one script or observation policy"
             )
+        optional = {"screenshot_caret"} & data.keys()
         _fields(
             data,
             {
@@ -62,6 +64,7 @@ class _GymCase:
                 "goal",
                 "actions",
                 *modes,
+                *optional,
             },
             "BrowserGym case",
         )
@@ -80,6 +83,9 @@ class _GymCase:
         goal = _label(data["goal"], "BrowserGym goal")
         if len(goal) > 256 or not goal.isprintable():
             raise ValueError("BrowserGym goal must be printable text of up to 256 characters")
+        screenshot_caret = data.get("screenshot_caret")
+        if optional and screenshot_caret != "hide":
+            raise ValueError("BrowserGym screenshot_caret must be 'hide' when declared")
         actions = {}
         for option in _list(data["actions"], 1, _MAX_ACTIONS, "BrowserGym allowed actions"):
             _fields(option, {"id", "action"}, "BrowserGym allowed action")
@@ -109,6 +115,7 @@ class _GymCase:
             tuple(sorted(actions.items())),
             script,
             policy,
+            screenshot_caret,
         )
 
     def to_dict(self):
@@ -126,6 +133,8 @@ class _GymCase:
             result["script"] = list(self.script)
         else:
             result["policy"] = self.policy.to_dict()
+        if self.screenshot_caret is not None:
+            result["screenshot_caret"] = self.screenshot_caret
         return result
 
     @property

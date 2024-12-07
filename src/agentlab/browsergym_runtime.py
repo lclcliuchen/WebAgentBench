@@ -34,6 +34,13 @@ for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "WebTranspor
     if (name in window) Object.defineProperty(window, name, {value: undefined});
 }
 """
+_HIDE_CARET = """
+(() => {
+    const caret = new CSSStyleSheet();
+    caret.replaceSync("* { caret-color: transparent !important }");
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, caret];
+})();
+"""
 BROWSERGYM_CASE_FAILURES = ("fixture", "deadline", "browser", "disconnected")
 
 
@@ -155,6 +162,8 @@ def _environment_type():
             )
             self.context.set_default_timeout(_remaining(self.deadline))
             self.context.add_init_script(_BLOCK_PEER_TRANSPORT)
+            if self.case.screenshot_caret == "hide":
+                self.context.add_init_script(_HIDE_CARET)
             _local_routes(
                 self.context,
                 self.fixtures,

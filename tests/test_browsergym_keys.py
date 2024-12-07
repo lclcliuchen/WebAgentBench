@@ -1,18 +1,70 @@
 import os
 import unittest
 from pathlib import Path
+from time import sleep
+from unittest.mock import patch
 
 from agentlab import (
     BenchmarkDataset,
     BrowserGymSuite,
     BrowserPlan,
+    replay_browsergym_trace,
     run_browsergym_suite,
 )
+from agentlab.browsergym_runtime import _environment_type
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "examples" / "browsergym" / "keyboard"
 
 
 class BrowserGymKeyboardTests(unittest.TestCase):
+    def test_screenshot_caret_is_part_of_a_case_contract_only_when_declared(self):
+        suite = BrowserGymSuite.load(_FIXTURE / "suite.json")
+        document = suite.to_dict()
+        self.assertNotIn("screenshot_caret", document["cases"][0])
+        document["cases"][0]["screenshot_caret"] = "hide"
+        configured = BrowserGymSuite.from_dict(document)
+        self.assertEqual(configured.to_dict(), document)
+        self.assertNotEqual(configured.id, suite.id)
+        for unsupported in (None, True, "show"):
+            with self.subTest(caret=unsupported):
+                document["cases"][0]["screenshot_caret"] = unsupported
+                with self.assertRaisesRegex(ValueError, "screenshot_caret must be 'hide'"):
+                    BrowserGymSuite.from_dict(document)
+
+    @unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1", "requires BrowserGym")
+    def test_hidden_caret_keeps_the_native_frame_across_the_blink_interval(self):
+        dataset = BenchmarkDataset.load(_FIXTURE / "dataset.json")
+        plan = BrowserPlan.load(_FIXTURE / "plan.json")
+        document = BrowserGymSuite.load(_FIXTURE / "suite.json").to_dict()
+        case = next(row for row in document["cases"] if row["id"] == "typing-cutoff")
+        document["cases"] = [{**case, "screenshot_caret": "hide"}]
+        suite = BrowserGymSuite.from_dict(document)
+        original = run_browsergym_suite(dataset, plan, suite)
+        environment = _environment_type()
+        capture = environment._get_obs
+
+        def delayed(instance):
+            reference = instance.page.get_by_test_id("reference")
+            self.assertEqual(
+                reference.evaluate("(input) => getComputedStyle(input).caretColor"),
+                "rgba(0, 0, 0, 0)",
+            )
+            if reference.input_value():
+                sleep(0.56)
+            return capture(instance)
+
+        with patch.object(environment, "_get_obs", delayed):
+            rerun = run_browsergym_suite(dataset, plan, suite)
+        self.assertEqual(rerun.id, original.id)
+        recorded = rerun.to_dict()["cases"][0]
+        self.assertEqual(recorded["screenshot_caret"], "hide")
+        final = recorded["steps"][-1]
+        self.assertEqual(
+            (final["reward"], final["terminated"], final["truncated"]), (0.0, False, True)
+        )
+        self.assertEqual(final["observation"]["values"]["reference"], "143")
+        self.assertEqual(replay_browsergym_trace(rerun)["trace_id"], original.id)
+
     def test_keyboard_fixture_hashes_and_typed_scripts_match_the_plan(self):
         dataset = BenchmarkDataset.load(_FIXTURE / "dataset.json")
         plan = BrowserPlan.load(_FIXTURE / "plan.json")

@@ -76,6 +76,8 @@ def _binding(case):
     }
     if case.policy is not None:
         binding["policy_id"] = case.policy_id
+    if case.screenshot_caret is not None:
+        binding["screenshot_caret"] = case.screenshot_caret
     return binding
 
 
