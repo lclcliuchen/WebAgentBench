@@ -57,11 +57,14 @@ def main() -> int:
     inputs = Path(__file__).resolve().parent
     args.directory.mkdir(parents=True, exist_ok=True)
     provider = KeyboardPolicy(args.pause_after)
+    suite = BrowserGymSuite.load(inputs / "suite.json").to_dict()
+    for case in suite["cases"]:
+        case["screenshot_caret"] = "hide"
     try:
         result = run_browsergym_model(
             BenchmarkDataset.load(inputs / "dataset.json"),
             BrowserPlan.load(inputs / "plan.json"),
-            BrowserGymSuite.load(inputs / "suite.json"),
+            BrowserGymSuite.from_dict(suite),
             provider,
             checkpoint=args.directory / "decisions.sqlite",
         )
