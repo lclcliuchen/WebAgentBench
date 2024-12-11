@@ -51,9 +51,11 @@ the same checkpoint receives a SQLite locking error while a decision is in
 progress. A successful run writes the regular verified model archive.
 
 The [keyboard example](../examples/browsergym/keyboard/model-checkpoint.py)
-uses a direct Python policy with five local fixture cases. From the repository
-root, pause the run after four decisions. This invocation returns status 75
-and leaves a checkpoint.
+uses a direct Python policy with five local fixture cases and
+[stable text-caret capture](browsergym-keyboard.md#stabilize-screenshots-of-focused-text).
+Use a fresh output directory when changing a case's capture choice. From the
+repository root, pause the run after four decisions. This invocation returns
+status 75 and leaves a checkpoint.
 
 ```sh
 python examples/browsergym/keyboard/model-checkpoint.py scratch/keyboard-model --pause-after 4

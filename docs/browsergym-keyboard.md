@@ -37,3 +37,15 @@ the form is open and leaves the submission count at zero.
 
 Review each recorded DOM frame, accessibility snapshot, and screenshot through
 the same tools used by other sealed BrowserGym suites. [BrowserGym review commands](browsergym.md#review-and-correct-a-browsergym-decision-locally)
+
+## Stabilize screenshots of focused text
+
+A screenshot can catch the focused text caret at different points in its
+blink cycle. Set `"screenshot_caret": "hide"` on cases that need stable
+capture. Chromium applies this option in each sealed document before its
+first observation. The case contract records the capture choice alongside
+its seed and action budget. Pair trace comparisons on the same capture choice.
+
+Existing case declarations use BrowserGym's original capture when the option
+is absent. The [model checkpoint example](../examples/browsergym/keyboard/model-checkpoint.py)
+enables the stable capture and verifies all five keyboard cases.
