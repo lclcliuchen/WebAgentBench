@@ -45,6 +45,15 @@ def _call_row(call, case, trace, record):
     }
 
 
+def _decision_rows(run, cases):
+    inventory = {case["id"]: case for case in run.trace.to_dict()["cases"]}
+    for call in run.calls:
+        key = call.request.case_id
+        if key in cases:
+            record = None if run.usage is None else run.usage.records[call.request.call_index]
+            yield _call_row(call, cases[key], inventory[key], record)
+
+
 def _table(run, case_id):
     run = _validated_model_evidence(run)
     cases = {
@@ -54,7 +63,6 @@ def _table(run, case_id):
     }
     if not cases:
         raise ValueError(f"BrowserGym model run has no planned case {case_id!r}")
-    inventory = {case["id"]: case for case in run.trace.to_dict()["cases"]}
     bindings = {
         "format": _FORMAT,
         "model_run_id": run.id,
@@ -64,12 +72,7 @@ def _table(run, case_id):
         "usage_captured": run.usage is not None,
         "selected_case_id": case_id,
     }
-    rows = []
-    for call in run.calls:
-        key = call.request.case_id
-        if key in cases:
-            record = None if run.usage is None else run.usage.records[call.request.call_index]
-            rows.append(_call_row(call, cases[key], inventory[key], record))
+    rows = list(_decision_rows(run, cases))
     emitted = {row["case_id"] for row in rows}
     without_calls = [key for key in cases if key not in emitted]
     header = {

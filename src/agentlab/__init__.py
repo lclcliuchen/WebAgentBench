@@ -94,6 +94,10 @@ from .browsergym_model_comparison import (
     compare_browsergym_model_runs,
     verify_browsergym_model_comparison,
 )
+from .browsergym_model_diagnostics import (
+    diagnose_browsergym_model_runs,
+    verify_browsergym_model_diagnostics,
+)
 from .browsergym_policy import BrowserGymPolicy
 from .browsergym_policy_eval import (
     BrowserGymPolicyEvaluation,
@@ -194,6 +198,7 @@ __all__ = [
     "compare_experiments",
     "compare_miniwob_runs",
     "decode_viewport_png",
+    "diagnose_browsergym_model_runs",
     "evaluate_predictions",
     "evaluate_browsergym_policy_fit",
     "load_browser_study_analysis",
@@ -224,6 +229,7 @@ __all__ = [
     "verify_browsergym_comparison",
     "verify_browsergym_model_calls",
     "verify_browsergym_model_comparison",
+    "verify_browsergym_model_diagnostics",
     "verify_browsergym_protocol_audit",
     "verify_browsergym_study",
     "verify_browsergym_study_cases",
