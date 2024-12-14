@@ -106,6 +106,10 @@ from .browsergym_model_comparison import (
     compare_browsergym_model_runs,
     verify_browsergym_model_comparison,
 )
+from .browsergym_model_diagnostics import (
+    diagnose_browsergym_model_runs,
+    verify_browsergym_model_diagnostics,
+)
 from .browsergym_policy_eval import (
     BrowserGymPolicyEvaluation,
     evaluate_browsergym_policy_fit,
@@ -1171,13 +1175,21 @@ def _add_browsergym_model_commands(commands):
     verify = commands.add_parser(
         "browsergym-model-verify-comparison", help="recompute model quality and usage tradeoffs"
     )
-    for paired in (compare, verify):
+    diagnose = commands.add_parser(
+        "browsergym-model-diagnose", help="find where paired BrowserGym model runs first diverge"
+    )
+    verify_diagnostics = commands.add_parser(
+        "browsergym-model-verify-diagnostics", help="recompute saved model run diagnostics"
+    )
+    for paired in (compare, verify, diagnose, verify_diagnostics):
         paired.add_argument("baseline", type=Path)
         paired.add_argument("candidate", type=Path)
     compare.add_argument("--confidence", type=float, default=0.95)
     compare.add_argument("--baseline-prices", type=Path, metavar="RATE_CARD_JSON")
     compare.add_argument("--candidate-prices", type=Path, metavar="RATE_CARD_JSON")
     verify.add_argument("report", type=Path)
+    diagnose.add_argument("--case", dest="case_id")
+    verify_diagnostics.add_argument("report", type=Path)
 
 
 def _browsergym_model(args):
@@ -1235,7 +1247,14 @@ def _browsergym_model(args):
 def _browsergym_model_comparison(args):
     baseline = BrowserGymModelRun.load(args.baseline)
     candidate = BrowserGymModelRun.load(args.candidate)
-    if args.benchmark_command == "browsergym-model-verify-comparison":
+    command = args.benchmark_command
+    if command == "browsergym-model-diagnose":
+        return diagnose_browsergym_model_runs(baseline, candidate, case_id=args.case_id)
+    if command == "browsergym-model-verify-diagnostics":
+        return verify_browsergym_model_diagnostics(
+            baseline, candidate, _read_json(args.report, _MAX_MODEL_COMPARISON_BYTES)
+        )
+    if command == "browsergym-model-verify-comparison":
         report = _read_json(args.report, _MAX_MODEL_COMPARISON_BYTES)
         return verify_browsergym_model_comparison(baseline, candidate, report)
     return compare_browsergym_model_runs(
@@ -1482,7 +1501,12 @@ def _benchmark(args):
         return verify_browsergym_model_calls(
             BrowserGymModelRun.load(args.archive), args.table, case_id=args.case_id
         )
-    if command in ("browsergym-model-compare", "browsergym-model-verify-comparison"):
+    if command in (
+        "browsergym-model-compare",
+        "browsergym-model-verify-comparison",
+        "browsergym-model-diagnose",
+        "browsergym-model-verify-diagnostics",
+    ):
         return _browsergym_model_comparison(args)
     if command == "browsergym-review":
         source = BrowserGymTrace.load(args.source)

@@ -1,9 +1,15 @@
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
 
 from test_browsergym_model_comparison import _model_run_fixture, _suite_cases
 
 from agentlab import diagnose_browsergym_model_runs, verify_browsergym_model_diagnostics
 from agentlab.browsergym_model_diagnostics import _first_difference
+from agentlab.cli import main
 from agentlab.model import fingerprint
 
 
@@ -74,3 +80,25 @@ class BrowserGymModelDiagnosticsTests(unittest.TestCase):
             [call], [call], {"baseline": "case_call_budget", "candidate": "total_call_budget"}
         )
         self.assertEqual((count, first["step"], first["reason"]), (1, 1, "stop_changed"))
+
+    def test_cli_writes_and_reverifies_a_selected_case_offline(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        baseline, candidate, report = (directory / name for name in ("left", "right", "report"))
+        self.baseline.save(baseline)
+        self.candidate.save(candidate)
+        paths = [str(baseline), str(candidate)]
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(
+                main(["benchmark", "browsergym-model-diagnose", *paths, "--case", "shipment-121"]),
+                0,
+            )
+        report.write_text(output.getvalue())
+        original = json.loads(output.getvalue())
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(
+                main(["benchmark", "browsergym-model-verify-diagnostics", *paths, str(report)]),
+                0,
+            )
+        self.assertEqual(
+            json.loads(output.getvalue())["diagnostics_id"], original["diagnostics_id"]
+        )
