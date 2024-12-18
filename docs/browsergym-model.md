@@ -117,6 +117,32 @@ The keyboard example has nine decisions across five cases, including two
 for the rejected reference. Python callers can use
 `write_browsergym_model_calls` and `verify_browsergym_model_calls`.
 
+## Find where paired model runs diverge
+
+Run the [two dispatch policies](../examples/browsergym/compare-model-decisions.py)
+on three seeded local cases. One chooses a fixed depot or abstains. The other
+chooses the requested depot from the native observation.
+
+```sh
+python examples/browsergym/compare-model-decisions.py scratch/dispatch-diagnostics
+agentlab benchmark browsergym-model-verify-diagnostics \
+  scratch/dispatch-diagnostics/baseline.json scratch/dispatch-diagnostics/candidate.json \
+  scratch/dispatch-diagnostics/diagnostics.json
+agentlab benchmark browsergym-model-diagnose \
+  scratch/dispatch-diagnostics/baseline.json scratch/dispatch-diagnostics/candidate.json \
+  --case shipment-123
+```
+
+The report checks the same native reset, case contract, and effective call
+budget used by the model comparison. It records the length of the shared
+behavioral prefix and the first differing action, native transition, call,
+or model stop. Both policies follow the same sequence on one dispatch.
+Their choices differ at the first decision on the other two.
+
+An excluded case retains its reason. A paired case without a behavioral
+difference keeps the shared prefix length. The diagnostic uses the archived
+decisions and transition identities, and verification runs offline.
+
 ## Compare model runs with usage and costs
 
 Pass two complete model archives to pair native outcomes with model exchanges.
