@@ -98,6 +98,7 @@ from .browsergym_model_diagnostics import (
     diagnose_browsergym_model_runs,
     verify_browsergym_model_diagnostics,
 )
+from .browsergym_model_diagnostics_html import write_browsergym_model_diagnostics_html
 from .browsergym_policy import BrowserGymPolicy
 from .browsergym_policy_eval import (
     BrowserGymPolicyEvaluation,
@@ -240,6 +241,7 @@ __all__ = [
     "write_browser_report",
     "write_browsergym_review_ui",
     "write_browsergym_model_calls",
+    "write_browsergym_model_diagnostics_html",
     "write_browsergym_study_cases",
     "write_miniwob_cases",
     "write_miniwob_steps",
