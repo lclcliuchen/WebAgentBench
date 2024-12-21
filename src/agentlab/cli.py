@@ -110,6 +110,10 @@ from .browsergym_model_diagnostics import (
     diagnose_browsergym_model_runs,
     verify_browsergym_model_diagnostics,
 )
+from .browsergym_model_diagnostics_html import (
+    DEFAULT_MODEL_DIAGNOSTICS_HTML_BYTES,
+    write_browsergym_model_diagnostics_html,
+)
 from .browsergym_policy_eval import (
     BrowserGymPolicyEvaluation,
     evaluate_browsergym_policy_fit,
@@ -1181,7 +1185,10 @@ def _add_browsergym_model_commands(commands):
     verify_diagnostics = commands.add_parser(
         "browsergym-model-verify-diagnostics", help="recompute saved model run diagnostics"
     )
-    for paired in (compare, verify, diagnose, verify_diagnostics):
+    diagnostics_html = commands.add_parser(
+        "browsergym-model-diagnostics-html", help="render a paired model review as offline HTML"
+    )
+    for paired in (compare, verify, diagnose, verify_diagnostics, diagnostics_html):
         paired.add_argument("baseline", type=Path)
         paired.add_argument("candidate", type=Path)
     compare.add_argument("--confidence", type=float, default=0.95)
@@ -1190,6 +1197,11 @@ def _add_browsergym_model_commands(commands):
     verify.add_argument("report", type=Path)
     diagnose.add_argument("--case", dest="case_id")
     verify_diagnostics.add_argument("report", type=Path)
+    diagnostics_html.add_argument("output", type=Path)
+    diagnostics_html.add_argument("--case", dest="case_id")
+    diagnostics_html.add_argument(
+        "--max-bytes", type=_nonnegative, default=DEFAULT_MODEL_DIAGNOSTICS_HTML_BYTES
+    )
 
 
 def _browsergym_model(args):
@@ -1248,6 +1260,16 @@ def _browsergym_model_comparison(args):
     baseline = BrowserGymModelRun.load(args.baseline)
     candidate = BrowserGymModelRun.load(args.candidate)
     command = args.benchmark_command
+    if command == "browsergym-model-diagnostics-html":
+        _require_visual_output(
+            args.output, (args.baseline, args.candidate), label="BrowserGym model review"
+        )
+        return _publish_html(
+            args.output,
+            lambda stream: write_browsergym_model_diagnostics_html(
+                baseline, candidate, stream, case_id=args.case_id, max_bytes=args.max_bytes
+            ),
+        )
     if command == "browsergym-model-diagnose":
         return diagnose_browsergym_model_runs(baseline, candidate, case_id=args.case_id)
     if command == "browsergym-model-verify-diagnostics":
@@ -1506,6 +1528,7 @@ def _benchmark(args):
         "browsergym-model-verify-comparison",
         "browsergym-model-diagnose",
         "browsergym-model-verify-diagnostics",
+        "browsergym-model-diagnostics-html",
     ):
         return _browsergym_model_comparison(args)
     if command == "browsergym-review":

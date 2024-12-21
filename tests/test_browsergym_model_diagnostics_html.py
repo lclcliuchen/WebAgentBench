@@ -1,13 +1,18 @@
+import json
 import re
+import tempfile
 import unittest
 from base64 import b64decode, b64encode
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from hashlib import sha256
 from io import StringIO
+from pathlib import Path
 
 from test_browsergym_model_comparison import _model_run_fixture, _suite_cases
 
 from agentlab import write_browsergym_model_diagnostics_html
+from agentlab.cli import main
 
 
 class BrowserGymModelDiagnosticsHTMLTests(unittest.TestCase):
@@ -64,3 +69,27 @@ class BrowserGymModelDiagnosticsHTMLTests(unittest.TestCase):
         self.assertEqual((receipt["cases"], receipt["embedded_frames"]), (4, 0))
         self.assertIn("shipment-123", output.getvalue())
         self.assertIn("1 shared decision", output.getvalue())
+
+    def test_cli_publishes_a_selected_case_only_after_successful_rendering(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        left, right, output = (
+            directory / name for name in ("left.json", "right.json", "view.html")
+        )
+        self.baseline.save(left)
+        self.candidate.save(right)
+        args = ["benchmark", "browsergym-model-diagnostics-html", str(left), str(right)]
+        output.write_text("existing review")
+        with redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit):
+            main([*args, str(output), "--max-bytes", "128"])
+        self.assertIn("exceeds its byte budget", error.getvalue())
+        self.assertEqual(output.read_text(), "existing review")
+        original = left.read_bytes()
+        with redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit):
+            main([*args, str(left)])
+        self.assertIn("output must differ", error.getvalue())
+        self.assertEqual(left.read_bytes(), original)
+        with redirect_stdout(StringIO()) as stdout:
+            self.assertEqual(main([*args, str(output), "--case", "shipment-121"]), 0)
+        receipt = json.loads(stdout.getvalue())
+        self.assertEqual(receipt["html_bytes"], output.stat().st_size)
+        self.assertEqual(receipt["embedded_frames"], 3)
