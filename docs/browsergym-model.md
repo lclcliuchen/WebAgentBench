@@ -143,6 +143,20 @@ An excluded case retains its reason. A paired case without a behavioral
 difference keeps the shared prefix length. The diagnostic uses the archived
 decisions and transition identities, and verification runs offline.
 
+Generate a visual review from the same archives.
+
+```sh
+agentlab benchmark browsergym-model-diagnostics-html \
+  scratch/dispatch-diagnostics/baseline.json scratch/dispatch-diagnostics/candidate.json \
+  scratch/dispatch-diagnostics/review.html
+```
+
+Open the HTML file to inspect the archived viewports and typed values at the
+first differing decision. The page shows the shared viewport once when both
+policies saw it. The post-action views show each arm's native transition.
+Use `--case shipment-123` to inspect the abstention and the candidate's
+continued action, or `--max-bytes` to set a local file size limit.
+
 ## Compare model runs with usage and costs
 
 Pass two complete model archives to pair native outcomes with model exchanges.
