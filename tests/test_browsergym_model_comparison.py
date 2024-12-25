@@ -6,6 +6,7 @@ from contextlib import redirect_stdout
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from test_browsergym import _FIXTURE, _inputs
 from test_browsergym_policy_fit import _seal
@@ -27,6 +28,7 @@ from agentlab.browsergym_model import (
     _reconstruct,
     _request,
     _stop,
+    _verify,
 )
 from agentlab.cli import main
 from agentlab.model import fingerprint, json_text
@@ -140,6 +142,15 @@ class BrowserGymModelComparisonTests(unittest.TestCase):
     def setUpClass(cls):
         cls.baseline = _model_run_fixture("baseline", *_suite_cases("baseline"))
         cls.candidate = _model_run_fixture("candidate", *_suite_cases("candidate"))
+
+    def test_rejects_an_incomplete_usage_inventory_before_reconstructing_calls(self):
+        run = self.baseline
+        report = run.to_dict()
+        report["usage"]["records"].pop()
+        with patch("agentlab.browsergym_model._reconstruct") as reconstruct:
+            with self.assertRaisesRegex(ValueError, "one record per verified inference call"):
+                _verify(run.source_suite, run.trace, report)
+        reconstruct.assert_not_called()
 
     def test_quality_and_cost_share_the_same_complete_case_mask(self):
         report = compare_browsergym_model_runs(self.baseline, self.candidate)

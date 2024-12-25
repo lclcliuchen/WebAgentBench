@@ -185,9 +185,14 @@ class _Controller:
         return selected
 
 
-def _reconstruct(source, trace, settings, exchanges):
+def _exchange_count(settings, exchanges):
     if not isinstance(exchanges, list) or len(exchanges) > settings.max_calls:
         raise ValueError("BrowserGym model archive exceeds its inference record budget")
+    return len(exchanges)
+
+
+def _reconstruct(source, trace, settings, exchanges):
+    _exchange_count(settings, exchanges)
     source.require_plan(trace.plan)
     outcomes = trace.to_dict()["cases"]
     if _scripted_suite(source, outcomes).to_dict() != trace.suite.to_dict():
@@ -391,8 +396,11 @@ def _verify(source, trace, report):
     provider = report["provider"]
     _fields(provider, {"id", "model"}, "BrowserGym model provider identity")
     identity = _provider_labels(provider["id"], provider["model"])
+    call_count = _exchange_count(settings, report["calls"])
+    usage = _UsageLedger.read_records(report["usage"], call_count) if usage_fields else None
     calls, stops = _reconstruct(source, trace, settings, report["calls"])
-    usage = _UsageLedger.from_dict(report["usage"], calls) if usage_fields else None
+    if usage is not None:
+        usage.require_calls(calls)
     verified = BrowserGymModelRun(source, trace, *identity, settings, calls, stops, usage)
     if json_text(report) != json_text(verified.to_dict()):
         raise ValueError("BrowserGym model evidence differs from the recomputed inference record")

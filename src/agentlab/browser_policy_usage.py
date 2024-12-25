@@ -166,12 +166,18 @@ class _UsageLedger:
     prices: BrowserPolicyPrices | None
 
     @classmethod
-    def from_dict(cls, data, calls):
+    def read_records(cls, data, expected_calls):
         _fields(data, {"records", "prices"}, "Browser model usage ledger")
-        if not isinstance(data["records"], list) or len(data["records"]) != len(calls):
+        if not isinstance(data["records"], list) or len(data["records"]) != expected_calls:
             raise ValueError("Browser model usage needs one record per verified inference call")
         records = tuple(_UsageRecord.from_dict(row) for row in data["records"])
-        for record, call in zip(records, calls, strict=True):
+        prices = None if data["prices"] is None else BrowserPolicyPrices.from_dict(data["prices"])
+        return cls(records, prices)
+
+    def require_calls(self, calls):
+        if len(self.records) != len(calls):
+            raise ValueError("Browser model usage needs one record per verified inference call")
+        for record, call in zip(self.records, calls, strict=True):
             model_call = call.to_dict()
             if record.request_id != call.request.id or record.response_id != fingerprint(
                 model_call["response"]
@@ -179,8 +185,12 @@ class _UsageLedger:
                 raise ValueError(
                     "Browser model usage record differs from its verified inference call"
                 )
-        prices = None if data["prices"] is None else BrowserPolicyPrices.from_dict(data["prices"])
-        return cls(records, prices)
+
+    @classmethod
+    def from_dict(cls, data, calls):
+        ledger = cls.read_records(data, len(calls))
+        ledger.require_calls(calls)
+        return ledger
 
     def to_dict(self):
         return {
