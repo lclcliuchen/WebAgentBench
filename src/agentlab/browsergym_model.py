@@ -2,7 +2,7 @@
 
 from collections import Counter
 from contextlib import nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from .benchmark import BenchmarkDataset
@@ -37,6 +37,7 @@ from .browsergym import (
     _validated_evidence,
     _write_archive,
 )
+from .browsergym_model_budget import BrowserGymTokenBudget, _TokenMeter
 from .browsergym_model_checkpoint import _DecisionCheckpoint
 from .browsergym_runtime import _HEIGHT, _WIDTH
 from .browsergym_suite import _MAX_STEPS, BrowserGymSuite, _bounded_int, _read_json
@@ -51,19 +52,40 @@ class _ModelSettings:
     max_calls: int
     max_case_calls: int
     visual: bool
+    token_budget: BrowserGymTokenBudget | None = None
 
     def __post_init__(self):
         _bounded_int(self.max_calls, 1, _MAX_CALLS, "BrowserGym model call budget")
         _bounded_int(self.max_case_calls, 1, _MAX_STEPS, "BrowserGym case model call budget")
         if type(self.visual) is not bool:
             raise ValueError("BrowserGym model visual mode must be a boolean")
+        if self.token_budget is not None and not isinstance(
+            self.token_budget, BrowserGymTokenBudget
+        ):
+            raise ValueError("BrowserGym model requires a valid token budget")
+
+    @classmethod
+    def from_dict(cls, data):
+        optional = {"token_budget"} & data.keys() if isinstance(data, dict) else set()
+        _fields(
+            data, {"max_calls", "max_case_calls", "visual", *optional}, "BrowserGym model settings"
+        )
+        return cls(
+            data["max_calls"],
+            data["max_case_calls"],
+            data["visual"],
+            BrowserGymTokenBudget.from_dict(data["token_budget"]) if optional else None,
+        )
 
     def to_dict(self):
-        return {
+        settings = {
             "max_calls": self.max_calls,
             "max_case_calls": self.max_case_calls,
             "visual": self.visual,
         }
+        if self.token_budget is not None:
+            settings["token_budget"] = self.token_budget.to_dict()
+        return settings
 
 
 def _policy_id(suite, settings):
@@ -142,6 +164,7 @@ class _Controller:
             )
         self.calls = []
         self.records = []
+        self.tokens = _TokenMeter(settings.token_budget)
 
     def _predict(self, request, deadline):
         _remaining(deadline)
@@ -157,7 +180,9 @@ class _Controller:
         return _action(request, response), details
 
     def choose(self, case, fixture, index, observation, png, deadline):
-        if _stop(self.settings, index, len(self.calls), observation) is not None:
+        if _stop(self.settings, index, len(self.calls), observation) or self.tokens.stop(
+            case.case_id
+        ):
             return None
         image = None if self.viewport is None else BrowserPolicyImage(self.viewport, png)
         request = _request(
@@ -182,6 +207,7 @@ class _Controller:
                 _UsageRecord(request.id, fingerprint(_response(request.id, selected)), details)
             )
         self.calls.append(_PolicyCall(request, selected))
+        self.tokens.observe(case.case_id, details)
         return selected
 
 
@@ -191,8 +217,10 @@ def _exchange_count(settings, exchanges):
     return len(exchanges)
 
 
-def _reconstruct(source, trace, settings, exchanges):
+def _reconstruct(source, trace, settings, exchanges, usage=None):
     _exchange_count(settings, exchanges)
+    if settings.token_budget is not None and usage is None:
+        raise ValueError("BrowserGym token thresholds require an archived usage ledger")
     source.require_plan(trace.plan)
     outcomes = trace.to_dict()["cases"]
     if _scripted_suite(source, outcomes).to_dict() != trace.suite.to_dict():
@@ -201,6 +229,7 @@ def _reconstruct(source, trace, settings, exchanges):
     policy_id = _policy_id(source, settings)
     viewport = BrowserPolicyViewport(_WIDTH, _HEIGHT) if settings.visual else None
     records, stops = [], []
+    tokens = _TokenMeter(settings.token_budget)
 
     def expect(case, index, observation):
         call_index = len(records)
@@ -228,12 +257,14 @@ def _reconstruct(source, trace, settings, exchanges):
             )
         selected = _action(request, raw["response"])
         records.append(_PolicyCall(request, selected))
+        if usage is not None:
+            tokens.observe(case.case_id, usage.records[call_index].usage)
         return selected
 
     for case, row in zip(source.cases, outcomes, strict=True):
         previous = row["reset"]
         for index, step in enumerate(row["steps"]):
-            if _stop(settings, index, len(records), previous) is not None:
+            if _stop(settings, index, len(records), previous) or tokens.stop(case.case_id):
                 raise ValueError(
                     "BrowserGym model trace continues beyond a decision or stop boundary"
                 )
@@ -243,7 +274,7 @@ def _reconstruct(source, trace, settings, exchanges):
         end = row["end"]
         if end == "script_exhausted":
             index = len(row["steps"])
-            end = _stop(settings, index, len(records), previous)
+            end = _stop(settings, index, len(records), previous) or tokens.stop(case.case_id)
             if end is None:
                 if expect(case, index, previous) is not None:
                     raise ValueError(
@@ -389,16 +420,13 @@ def _verify(source, trace, report):
         raise ValueError(
             "BrowserGym model evidence does not match its source suite or native trace"
         )
-    _fields(
-        report["settings"], {"max_calls", "max_case_calls", "visual"}, "BrowserGym model settings"
-    )
-    settings = _ModelSettings(**report["settings"])
+    settings = _ModelSettings.from_dict(report["settings"])
     provider = report["provider"]
     _fields(provider, {"id", "model"}, "BrowserGym model provider identity")
     identity = _provider_labels(provider["id"], provider["model"])
     call_count = _exchange_count(settings, report["calls"])
     usage = _UsageLedger.read_records(report["usage"], call_count) if usage_fields else None
-    calls, stops = _reconstruct(source, trace, settings, report["calls"])
+    calls, stops = _reconstruct(source, trace, settings, report["calls"], usage)
     if usage is not None:
         usage.require_calls(calls)
     verified = BrowserGymModelRun(source, trace, *identity, settings, calls, stops, usage)
@@ -425,16 +453,17 @@ def run_browsergym_model(
     record_usage: bool = False,
     prices: BrowserPolicyPrices | None = None,
     checkpoint: Path | None = None,
+    token_budget: BrowserGymTokenBudget | None = None,
 ) -> BrowserGymModelRun:
     """Select declared BrowserGym actions from native DOM and accessibility observations."""
-    settings = _ModelSettings(max_calls, max_case_calls, visual)
+    settings = _ModelSettings(max_calls, max_case_calls, visual, token_budget)
     if type(record_usage) is not bool:
         raise ValueError("BrowserGym model usage capture requires a boolean flag")
     if prices is not None and not isinstance(prices, BrowserPolicyPrices):
         raise ValueError("BrowserGym model pricing requires a BrowserPolicyPrices rate card")
     source = BrowserGymSuite.from_dict(suite.to_dict())
     identity = _provider_labels(provider.provider_id, provider.model_id)
-    capture = record_usage or prices is not None
+    capture = record_usage or prices is not None or token_budget is not None
     store = nullcontext() if checkpoint is None else _DecisionCheckpoint(checkpoint)
     with store as decisions:
         controller = _Controller(
@@ -464,11 +493,22 @@ def run_browsergym_model(
         )
         if decisions is not None:
             decisions.finish(len(controller.calls))
-    calls, stops = _reconstruct(
-        source, trace, settings, [call.to_dict() for call in controller.calls]
-    )
     usage = _UsageLedger(tuple(controller.records), prices) if capture else None
+    calls, stops = _reconstruct(
+        source, trace, settings, [call.to_dict() for call in controller.calls], usage
+    )
     return BrowserGymModelRun(source, trace, *identity, settings, calls, stops, usage)
+
+
+@dataclass(frozen=True)
+class _MeasuredRecordedProvider(RecordedBrowserPolicyProvider):
+    usage_by_request: dict[str, _TokenUsage | None]
+
+    def predict_with_usage_before(self, request, deadline):
+        _remaining(deadline)
+        response = self.predict(request)
+        usage = self.usage_by_request[request.id]
+        return response, None if usage is None else usage.to_dict()
 
 
 def replay_browsergym_model(run: BrowserGymModelRun, *, rerun=False):
@@ -477,15 +517,27 @@ def replay_browsergym_model(run: BrowserGymModelRun, *, rerun=False):
     trace = verified.trace
     receipt = {**verified.summary(), "verified_calls": len(verified.calls), "rerun": None}
     if rerun:
+        recorded = verified.response_provider()
+        if verified.usage is not None:
+            recorded = _MeasuredRecordedProvider(
+                recorded.provider_id,
+                recorded.model_id,
+                recorded.records,
+                {record.request_id: record.usage for record in verified.usage.records},
+            )
+        settings = verified._settings
         actual = run_browsergym_model(
             trace.dataset,
             trace.plan,
             verified.source_suite,
-            verified.response_provider(),
-            **verified._settings.to_dict(),
+            recorded,
+            max_calls=settings.max_calls,
+            max_case_calls=settings.max_case_calls,
+            visual=settings.visual,
+            token_budget=settings.token_budget,
+            record_usage=verified.usage is not None,
+            prices=None if verified.usage is None else verified.usage.prices,
         )
-        if actual.calls == verified.calls:
-            actual = replace(actual, usage=verified.usage)
         receipt["rerun"] = {
             "model_run_id": actual.id,
             "trace_id": actual.trace.id,
