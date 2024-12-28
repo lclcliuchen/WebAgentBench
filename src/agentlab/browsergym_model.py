@@ -362,7 +362,7 @@ class BrowserGymModelRun:
                     "grade": grade,
                 }
             )
-        return {
+        summary = {
             "model_run_id": self.id,
             "trace_id": self.trace.id,
             "model_calls": len(self.calls),
@@ -370,6 +370,14 @@ class BrowserGymModelRun:
             "cases": rows,
             "usage": None if self.usage is None else _totals(self.usage.records, self.usage.prices),
         }
+        if self._settings.token_budget is not None:
+            meter = _TokenMeter(self._settings.token_budget)
+            for call, record in zip(self.calls, self.usage.records, strict=True):
+                meter.observe(call.request.case_id, record.usage)
+            summary["token_budget"] = meter.summary(
+                case.case_id for case in self.source_suite.cases
+            )
+        return summary
 
     @classmethod
     def load(cls, path: Path):

@@ -34,6 +34,16 @@ class BrowserGymTokenBudget:
         return {"total_tokens": self.total_tokens, "case_tokens": self.case_tokens}
 
 
+def _scope_usage(limit, used, unknown):
+    return {
+        "threshold": limit,
+        "reported_tokens": used,
+        "calls_without_usage": unknown,
+        "remaining_tokens": None if limit is None or unknown else max(0, limit - used),
+        "reported_overage_tokens": None if limit is None else max(0, used - limit),
+    }
+
+
 class _TokenMeter:
     def __init__(self, budget):
         self.budget = budget
@@ -71,3 +81,16 @@ class _TokenMeter:
             if used >= limit:
                 return f"{scope}_token_budget"
         return None
+
+    def summary(self, cases):
+        return {
+            "run": _scope_usage(self.budget.total_tokens, self.total, self.unreported),
+            "cases": {
+                case_id: _scope_usage(
+                    self.budget.case_tokens,
+                    self.case_totals[case_id],
+                    self.case_unreported[case_id],
+                )
+                for case_id in cases
+            },
+        }

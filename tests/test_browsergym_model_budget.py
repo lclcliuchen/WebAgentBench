@@ -28,12 +28,23 @@ class BrowserGymTokenBudgetTests(unittest.TestCase):
         self.assertIsNone(meter.stop("two"))
         meter.observe("two", _TokenUsage(1, 0, None))
         self.assertEqual(meter.stop("two"), "total_token_budget")
+        self.assertEqual(
+            meter.summary(("one", "two"))["cases"]["one"],
+            {
+                "threshold": 9,
+                "reported_tokens": 9,
+                "calls_without_usage": 0,
+                "remaining_tokens": 0,
+                "reported_overage_tokens": 0,
+            },
+        )
 
     def test_missing_usage_stops_only_the_budgeted_scope(self):
         local = _TokenMeter(BrowserGymTokenBudget(case_tokens=8))
         local.observe("one", None)
         self.assertEqual(local.stop("one"), "case_token_usage_unavailable")
         self.assertIsNone(local.stop("two"))
+        self.assertIsNone(local.summary(("one",))["cases"]["one"]["remaining_tokens"])
         overall = _TokenMeter(BrowserGymTokenBudget(20, 8))
         overall.observe("one", None)
         self.assertEqual(overall.stop("two"), "total_token_usage_unavailable")
@@ -56,6 +67,16 @@ class BrowserGymTokenBudgetChromiumTests(unittest.TestCase):
             )
         self.assertEqual(len(requests), 3)
         self.assertEqual(run.summary()["usage"]["reported_total_tokens"], 66)
+        self.assertEqual(
+            run.summary()["token_budget"]["run"],
+            {
+                "threshold": 45,
+                "reported_tokens": 66,
+                "calls_without_usage": 0,
+                "remaining_tokens": 0,
+                "reported_overage_tokens": 21,
+            },
+        )
         self.assertEqual({reason for _, reason in run.stops}, {"total_token_budget"})
         receipt = replay_browsergym_model(run, rerun=True)
         self.assertTrue(receipt["rerun"]["equal"])
@@ -101,4 +122,7 @@ class BrowserGymTokenBudgetChromiumTests(unittest.TestCase):
             },
         )
         self.assertEqual(run.summary()["usage"]["reported_total_tokens"], 66)
+        budget = run.summary()["token_budget"]
+        self.assertEqual(budget["run"]["calls_without_usage"], 1)
+        self.assertEqual(budget["cases"]["heldout-routing-script"]["reported_overage_tokens"], 9)
         self.assertTrue(replay_browsergym_model(run, rerun=True)["rerun"]["equal"])
