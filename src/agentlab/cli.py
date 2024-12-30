@@ -97,6 +97,7 @@ from .browsergym_model import (
     replay_browsergym_model,
     run_browsergym_model,
 )
+from .browsergym_model_budget import BrowserGymTokenBudget
 from .browsergym_model_call_table import (
     verify_browsergym_model_calls,
     write_browsergym_model_calls,
@@ -1155,6 +1156,16 @@ def _add_browsergym_model_commands(commands):
     )
     http.add_argument("--record-usage", action="store_true")
     http.add_argument("--prices", type=Path, metavar="RATE_CARD_JSON")
+    http.add_argument(
+        "--max-reported-tokens",
+        type=_nonnegative,
+        help="stop admitting model calls at this reported run token threshold",
+    )
+    http.add_argument(
+        "--max-case-reported-tokens",
+        type=_nonnegative,
+        help="stop admitting model calls at this reported threshold within each case",
+    )
     replay = commands.add_parser(
         "browsergym-model-replay", help="verify native model decisions and optionally rerun offline"
     )
@@ -1240,6 +1251,13 @@ def _browsergym_model(args):
             timeout_ms=args.request_timeout_ms,
             max_response_bytes=args.max_response_bytes,
         )
+    token_budget = None
+    if not recorded and (
+        args.max_reported_tokens is not None or args.max_case_reported_tokens is not None
+    ):
+        token_budget = BrowserGymTokenBudget(
+            args.max_reported_tokens, args.max_case_reported_tokens
+        )
     evidence = run_browsergym_model(
         BenchmarkDataset.load(args.dataset),
         plan,
@@ -1251,6 +1269,7 @@ def _browsergym_model(args):
         record_usage=not recorded and args.record_usage,
         prices=None if price_path is None else BrowserPolicyPrices.load(price_path),
         checkpoint=args.checkpoint,
+        token_budget=token_budget,
     )
     evidence.save(args.output)
     return evidence.summary()
