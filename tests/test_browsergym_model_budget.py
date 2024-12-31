@@ -10,6 +10,7 @@ from test_browsergym_model import _inputs, _model
 from agentlab import (
     BrowserGymModelRun,
     BrowserGymTokenBudget,
+    BrowserPolicyHTTPError,
     HTTPBrowserPolicyProvider,
     replay_browsergym_model,
     run_browsergym_model,
@@ -126,3 +127,60 @@ class BrowserGymTokenBudgetChromiumTests(unittest.TestCase):
         self.assertEqual(budget["run"]["calls_without_usage"], 1)
         self.assertEqual(budget["cases"]["heldout-routing-script"]["reported_overage_tokens"], 9)
         self.assertTrue(replay_browsergym_model(run, rerun=True)["rerun"]["equal"])
+
+    def test_checkpoint_recounts_accepted_usage_before_admitting_fresh_calls(self):
+        dataset, plan, suite = _inputs()
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        checkpoint = directory / "decisions.sqlite"
+        interrupted = True
+
+        def model(handler, request):
+            if interrupted and request["call_index"] == 1:
+                _reply(handler, b"", status=503, length=0)
+            else:
+                _model(handler, request)
+
+        with _server(model) as (endpoint, requests):
+            budget = BrowserGymTokenBudget(45)
+            with self.assertRaises(BrowserPolicyHTTPError):
+                run_browsergym_model(
+                    dataset,
+                    plan,
+                    suite,
+                    HTTPBrowserPolicyProvider(endpoint, "quota-fixture"),
+                    token_budget=budget,
+                    checkpoint=checkpoint,
+                )
+            self.assertEqual(len(requests), 2)
+            interrupted = False
+            resumed = run_browsergym_model(
+                dataset,
+                plan,
+                suite,
+                HTTPBrowserPolicyProvider(endpoint, "quota-fixture"),
+                token_budget=budget,
+                checkpoint=checkpoint,
+            )
+            self.assertEqual(len(requests), 4)
+            typed = [json.loads(body["messages"][1]["content"]) for _, _, body in requests]
+            self.assertEqual([call["call_index"] for call in typed], [0, 1, 1, 2])
+            self.assertEqual(typed[1]["request_id"], typed[2]["request_id"])
+            with self.assertRaisesRegex(ValueError, "another workload or runtime"):
+                run_browsergym_model(
+                    dataset,
+                    plan,
+                    suite,
+                    HTTPBrowserPolicyProvider(endpoint, "quota-fixture"),
+                    token_budget=BrowserGymTokenBudget(46),
+                    checkpoint=checkpoint,
+                )
+            self.assertEqual(len(requests), 4)
+            reference = run_browsergym_model(
+                dataset,
+                plan,
+                suite,
+                HTTPBrowserPolicyProvider(endpoint, "quota-fixture"),
+                token_budget=budget,
+            )
+        self.assertEqual(resumed.to_dict(), reference.to_dict())
+        self.assertEqual(resumed.summary()["token_budget"]["run"]["reported_tokens"], 66)
