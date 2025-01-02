@@ -6,6 +6,7 @@ from .browser_policy_comparison import _delta
 from .browser_policy_usage import BrowserPolicyPrices, _totals, _UsageRecord
 from .browsergym_comparison import _matched_stats, compare_browsergym_traces
 from .browsergym_model import BrowserGymModelRun, _validated_model_evidence
+from .browsergym_model_budget import _TokenMeter
 from .model import _fields, fingerprint, json_text
 
 _FORMAT = "agentlab.browsergym-model-comparison.v1"
@@ -36,26 +37,29 @@ def _case_inventory(run, prices):
 
     cases = {}
     used = 0
+    tokens = _TokenMeter(run._settings.token_budget)
     for case, trace, (identifier, stop) in zip(
         run.source_suite.cases, run.trace.to_dict()["cases"], run.stops, strict=True
     ):
         records = tuple(grouped[identifier])
         capacity = min(run._settings.max_calls - used, run._settings.max_case_calls, case.max_steps)
         used += len(records)
-        cases[case.case_id] = (
-            {
-                "seed": case.seed,
-                "reset_id": fingerprint(trace["reset"]),
-                "model_stop": stop,
-                "effective_call_limit": capacity,
-                "usage": _accounting(records, prices),
-                "exchanges": [
-                    {"request_id": record.request_id, "response_id": record.response_id}
-                    for record in records
-                ],
-            },
-            records,
-        )
+        row = {
+            "seed": case.seed,
+            "reset_id": fingerprint(trace["reset"]),
+            "model_stop": stop,
+            "effective_call_limit": capacity,
+            "usage": _accounting(records, prices),
+            "exchanges": [
+                {"request_id": record.request_id, "response_id": record.response_id}
+                for record in records
+            ],
+        }
+        if run._settings.token_budget is not None:
+            row["token_admission"] = tokens.admission(case.case_id)
+            for record in records:
+                tokens.observe(case.case_id, record.usage)
+        cases[case.case_id] = (row, records)
     return cases
 
 
@@ -100,8 +104,11 @@ def _paired_rows(native, baseline, candidate):
         left, _ = baseline.get(key, (None, ()))
         right, _ = candidate.get(key, (None, ()))
         exclusion = quality["exclusion"]
-        if exclusion is None and left["effective_call_limit"] != right["effective_call_limit"]:
-            exclusion = "effective_model_call_limit_changed"
+        if exclusion is None:
+            if left["effective_call_limit"] != right["effective_call_limit"]:
+                exclusion = "effective_model_call_limit_changed"
+            elif left.get("token_admission") != right.get("token_admission"):
+                exclusion = "effective_model_token_limit_changed"
         yield {
             **quality,
             "baseline": None if left is None else {**quality["baseline"], **left},

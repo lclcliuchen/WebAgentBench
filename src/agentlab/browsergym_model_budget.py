@@ -34,12 +34,16 @@ class BrowserGymTokenBudget:
         return {"total_tokens": self.total_tokens, "case_tokens": self.case_tokens}
 
 
+def _remaining_tokens(limit, used, unknown):
+    return None if limit is None or unknown else max(0, limit - used)
+
+
 def _scope_usage(limit, used, unknown):
     return {
         "threshold": limit,
         "reported_tokens": used,
         "calls_without_usage": unknown,
-        "remaining_tokens": None if limit is None or unknown else max(0, limit - used),
+        "remaining_tokens": _remaining_tokens(limit, used, unknown),
         "reported_overage_tokens": None if limit is None else max(0, used - limit),
     }
 
@@ -93,4 +97,15 @@ class _TokenMeter:
                 )
                 for case_id in cases
             },
+        }
+
+    def admission(self, case_id):
+        return {
+            "remaining_total_tokens": _remaining_tokens(
+                self.budget.total_tokens, self.total, self.unreported
+            ),
+            "remaining_case_tokens": _remaining_tokens(
+                self.budget.case_tokens, self.case_totals[case_id], self.case_unreported[case_id]
+            ),
+            "stop": self.stop(case_id),
         }
