@@ -35,6 +35,28 @@ call limit. The archive records each stop reason alongside the native trace.
 browser policy runs. It captures provider-reported token usage and totals for
 the completed archive under those rates.
 
+## Set reported-token thresholds
+
+Add `--max-reported-tokens 45` to the HTTP capture command to stop starting
+requests once the run reaches 45 reported tokens. Set
+`--max-case-reported-tokens 35` to give each case its own threshold. Either
+option enables usage capture. A value of zero skips all requests in that
+scope.
+
+The provider reports usage after each response, so the last accepted
+exchange can cross the threshold. Three exchanges reporting 22 tokens each
+reach 66 tokens with a reported overage of 21 under a 45-token threshold.
+The summary records that overage and calls without usage. Missing usage
+stops requests in the affected budget scope after recording the decision.
+When the run also has a total threshold, missing usage stops further requests
+throughout the run.
+
+Checkpoint recovery reapplies the usage from accepted decisions before
+admitting another request. Paired comparisons check the token allowance
+available at the start of each case, which can change as earlier cases
+consume the run budget. Python callers can pass
+`BrowserGymTokenBudget(total_tokens=45, case_tokens=35)` as `token_budget`.
+
 ## Resume an interrupted model run
 
 Rerun the same command with the same `--checkpoint` file. Chromium starts
