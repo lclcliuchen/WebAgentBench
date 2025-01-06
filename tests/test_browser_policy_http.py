@@ -184,6 +184,25 @@ class HTTPBrowserPolicyTests(unittest.TestCase):
         self.assertNotIn(_SECRET, repr(provider))
         self.assertNotIn(_SECRET, str(sent))
 
+    def test_smaller_completion_limits_reach_the_endpoint_and_bind_the_checkpoint(self):
+        def respond(handler, doc):
+            body = _json(_answer(_json(_choice(doc)).decode("utf-8")))
+            _reply(handler, body, length=len(body))
+
+        with _server(respond) as (host, exchanges):
+            default = HTTPBrowserPolicyProvider(host, "local-model")
+            limited = HTTPBrowserPolicyProvider(host, "local-model", max_completion_tokens=64)
+            self.assertEqual(limited._checkpoint_scope, (*default._checkpoint_scope, 64))
+            self.assertEqual(limited.predict(_request()), _choice(_request().to_dict()))
+            self.assertEqual(exchanges[0][2]["max_completion_tokens"], 64)
+            for invalid in (0, 257, True):
+                with (
+                    self.subTest(limit=invalid),
+                    self.assertRaisesRegex(ValueError, "completion tokens"),
+                ):
+                    HTTPBrowserPolicyProvider(host, "local-model", max_completion_tokens=invalid)
+            self.assertEqual(len(exchanges), 1)
+
     def test_redirect_and_unavailable_endpoint_do_not_reveal_provider_data(self):
         request = _request()
 
