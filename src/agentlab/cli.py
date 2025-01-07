@@ -32,6 +32,7 @@ from .browser_policy_comparison import (
 from .browser_policy_http import (
     DEFAULT_HTTP_POLICY_RESPONSE_BYTES,
     DEFAULT_HTTP_POLICY_TIMEOUT_MS,
+    MAX_HTTP_POLICY_COMPLETION_TOKENS,
     HTTPBrowserPolicyProvider,
 )
 from .browser_policy_usage import BrowserPolicyPrices, summarize_browser_policy_usage
@@ -394,20 +395,12 @@ def _parser():
     )
     for name in ("dataset", "plan", "spec", "output"):
         policy_http.add_argument(name, type=Path)
-    policy_http.add_argument("--endpoint", required=True)
-    policy_http.add_argument("--model", required=True)
-    policy_http.add_argument("--api-key-env", metavar="NAME")
+    _add_http_policy_options(policy_http)
     policy_http.add_argument("--visual-viewport", metavar="WIDTHxHEIGHT")
     policy_http.add_argument("--record-usage", action="store_true")
     policy_http.add_argument("--prices", type=Path, metavar="RATE_CARD_JSON")
     policy_http.add_argument("--fixture-root", type=Path)
     policy_http.add_argument("--timeout-ms", type=_nonnegative, default=DEFAULT_TIMEOUT_MS)
-    policy_http.add_argument(
-        "--request-timeout-ms", type=_nonnegative, default=DEFAULT_HTTP_POLICY_TIMEOUT_MS
-    )
-    policy_http.add_argument(
-        "--max-response-bytes", type=_nonnegative, default=DEFAULT_HTTP_POLICY_RESPONSE_BYTES
-    )
     policy_replay = benchmark_commands.add_parser(
         "browser-replay-policy", help="verify a portable browser policy archive"
     )
@@ -878,6 +871,40 @@ def _visual_html(args):
     )
 
 
+def _add_http_policy_options(command):
+    command.add_argument("--endpoint", required=True)
+    command.add_argument("--model", required=True)
+    command.add_argument("--api-key-env", metavar="NAME")
+    command.add_argument(
+        "--request-timeout-ms", type=_nonnegative, default=DEFAULT_HTTP_POLICY_TIMEOUT_MS
+    )
+    command.add_argument(
+        "--max-response-bytes", type=_nonnegative, default=DEFAULT_HTTP_POLICY_RESPONSE_BYTES
+    )
+    command.add_argument(
+        "--max-completion-tokens",
+        type=_nonnegative,
+        default=MAX_HTTP_POLICY_COMPLETION_TOKENS,
+        help="maximum completion tokens to request for each decision",
+    )
+
+
+def _http_policy_provider(args):
+    key = None
+    if args.api_key_env is not None:
+        key = os.environ.get(args.api_key_env)
+        if not key:
+            raise ValueError("Configured model bearer environment variable is unset or empty")
+    return HTTPBrowserPolicyProvider(
+        args.endpoint,
+        args.model,
+        api_key=key,
+        timeout_ms=args.request_timeout_ms,
+        max_response_bytes=args.max_response_bytes,
+        max_completion_tokens=args.max_completion_tokens,
+    )
+
+
 def _browser_policy(args):
     plan = BrowserPlan.load(args.plan, fixture_root=args.fixture_root)
     root = args.fixture_root if args.fixture_root is not None else args.plan.parent
@@ -908,18 +935,7 @@ def _browser_policy(args):
             ):
                 raise ValueError("Policy visual viewport must use WIDTHxHEIGHT")
             viewport = BrowserPolicyViewport(int(width), int(height))
-        key = None
-        if args.api_key_env is not None:
-            key = os.environ.get(args.api_key_env)
-            if not key:
-                raise ValueError("Configured model bearer environment variable is unset or empty")
-        provider = HTTPBrowserPolicyProvider(
-            args.endpoint,
-            args.model,
-            api_key=key,
-            timeout_ms=args.request_timeout_ms,
-            max_response_bytes=args.max_response_bytes,
-        )
+        provider = _http_policy_provider(args)
     evidence = run_browser_policy(
         BenchmarkDataset.load(args.dataset),
         plan,
@@ -1145,15 +1161,7 @@ def _add_browsergym_model_commands(commands):
             "--checkpoint", type=Path, help="retain and resume verified model decisions in SQLite"
         )
     recorded.add_argument("--responses", type=Path, required=True)
-    http.add_argument("--endpoint", required=True)
-    http.add_argument("--model", required=True)
-    http.add_argument("--api-key-env", metavar="NAME")
-    http.add_argument(
-        "--request-timeout-ms", type=_nonnegative, default=DEFAULT_HTTP_POLICY_TIMEOUT_MS
-    )
-    http.add_argument(
-        "--max-response-bytes", type=_nonnegative, default=DEFAULT_HTTP_POLICY_RESPONSE_BYTES
-    )
+    _add_http_policy_options(http)
     http.add_argument("--record-usage", action="store_true")
     http.add_argument("--prices", type=Path, metavar="RATE_CARD_JSON")
     http.add_argument(
@@ -1239,18 +1247,7 @@ def _browsergym_model(args):
     if recorded:
         provider = RecordedBrowserPolicyProvider.load(args.responses)
     else:
-        key = None
-        if args.api_key_env is not None:
-            key = os.environ.get(args.api_key_env)
-            if not key:
-                raise ValueError("Configured model bearer environment variable is unset or empty")
-        provider = HTTPBrowserPolicyProvider(
-            args.endpoint,
-            args.model,
-            api_key=key,
-            timeout_ms=args.request_timeout_ms,
-            max_response_bytes=args.max_response_bytes,
-        )
+        provider = _http_policy_provider(args)
     token_budget = None
     if not recorded and (
         args.max_reported_tokens is not None or args.max_case_reported_tokens is not None

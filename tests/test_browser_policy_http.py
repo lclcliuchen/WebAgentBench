@@ -203,6 +203,56 @@ class HTTPBrowserPolicyTests(unittest.TestCase):
                     HTTPBrowserPolicyProvider(host, "local-model", max_completion_tokens=invalid)
             self.assertEqual(len(exchanges), 1)
 
+    def test_both_browser_http_commands_forward_the_completion_limit(self):
+        gym = _EXAMPLE.parent / "browsergym"
+        recipes = (
+            (
+                "browser-policy-http",
+                "run_browser_policy",
+                _EXAMPLE / "visual" / "dataset.json",
+                _EXAMPLE / "visual" / "plan.json",
+                _EXAMPLE / "policy" / "spec.json",
+            ),
+            (
+                "browsergym-model-http",
+                "run_browsergym_model",
+                gym / "dataset.json",
+                gym / "plan.json",
+                gym / "suite.json",
+            ),
+        )
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for command, runner, dataset, plan, manifest in recipes:
+            with (
+                self.subTest(command=command),
+                patch("agentlab.cli.HTTPBrowserPolicyProvider") as transport,
+                patch(f"agentlab.cli.{runner}") as run,
+                redirect_stdout(StringIO()),
+            ):
+                run.return_value.to_dict.return_value = {}
+                run.return_value.summary.return_value = {}
+                self.assertEqual(
+                    main(
+                        [
+                            "benchmark",
+                            command,
+                            str(dataset),
+                            str(plan),
+                            str(manifest),
+                            str(directory / command),
+                            "--endpoint",
+                            "http://127.0.0.1:1/local",
+                            "--model",
+                            "fixture",
+                            "--max-completion-tokens",
+                            "64",
+                        ]
+                    ),
+                    0,
+                )
+                self.assertEqual(transport.call_args.kwargs["max_completion_tokens"], 64)
+                self.assertIs(run.call_args.args[3], transport.return_value)
+
     def test_redirect_and_unavailable_endpoint_do_not_reveal_provider_data(self):
         request = _request()
 
