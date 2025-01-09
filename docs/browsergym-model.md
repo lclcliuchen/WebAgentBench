@@ -43,6 +43,10 @@ requests once the run reaches 45 reported tokens. Set
 option enables usage capture. A value of zero skips all requests in that
 scope.
 
+Use `--max-completion-tokens 64` to set the requested completion limit for
+each response. Keep this setting with the checkpoint when resuming the same
+model run.
+
 The provider reports usage after each response, so the last accepted
 exchange can cross the threshold. Three exchanges reporting 22 tokens each
 reach 66 tokens with a reported overage of 21 under a 45-token threshold.

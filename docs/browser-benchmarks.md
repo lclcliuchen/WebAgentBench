@@ -188,6 +188,8 @@ configured model. It validates one complete JSON decision, enforces response
 size and request deadlines, and leaves the browser within the same local fixture
 scope. Use `--request-timeout-ms` to set the request deadline and `--timeout-ms`
 for the whole case. Each request uses the earlier deadline.
+Set `--max-completion-tokens 64` to request a shorter response for each
+decision. The default is 256, and accepted settings range from 1 to 256.
 
 Add `--visual-viewport WIDTHxHEIGHT` to send one lossless viewport PNG with each
 model decision. Use a vision-capable endpoint. The screenshot is sent as an
