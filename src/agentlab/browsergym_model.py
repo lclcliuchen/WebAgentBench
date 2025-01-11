@@ -37,7 +37,12 @@ from .browsergym import (
     _validated_evidence,
     _write_archive,
 )
-from .browsergym_model_budget import BrowserGymTokenBudget, _TokenMeter
+from .browsergym_model_budget import (
+    BrowserGymCostBudget,
+    BrowserGymTokenBudget,
+    _CostMeter,
+    _TokenMeter,
+)
 from .browsergym_model_checkpoint import _DecisionCheckpoint
 from .browsergym_runtime import _HEIGHT, _WIDTH
 from .browsergym_suite import _MAX_STEPS, BrowserGymSuite, _bounded_int, _read_json
@@ -53,6 +58,7 @@ class _ModelSettings:
     max_case_calls: int
     visual: bool
     token_budget: BrowserGymTokenBudget | None = None
+    cost_budget: BrowserGymCostBudget | None = None
 
     def __post_init__(self):
         _bounded_int(self.max_calls, 1, _MAX_CALLS, "BrowserGym model call budget")
@@ -63,10 +69,14 @@ class _ModelSettings:
             self.token_budget, BrowserGymTokenBudget
         ):
             raise ValueError("BrowserGym model requires a valid token budget")
+        if self.cost_budget is not None and not isinstance(self.cost_budget, BrowserGymCostBudget):
+            raise ValueError("BrowserGym model requires a valid cost budget")
 
     @classmethod
     def from_dict(cls, data):
-        optional = {"token_budget"} & data.keys() if isinstance(data, dict) else set()
+        optional = (
+            {"token_budget", "cost_budget"} & data.keys() if isinstance(data, dict) else set()
+        )
         _fields(
             data, {"max_calls", "max_case_calls", "visual", *optional}, "BrowserGym model settings"
         )
@@ -74,7 +84,16 @@ class _ModelSettings:
             data["max_calls"],
             data["max_case_calls"],
             data["visual"],
-            BrowserGymTokenBudget.from_dict(data["token_budget"]) if optional else None,
+            (
+                BrowserGymTokenBudget.from_dict(data["token_budget"])
+                if "token_budget" in optional
+                else None
+            ),
+            (
+                BrowserGymCostBudget.from_dict(data["cost_budget"])
+                if "cost_budget" in optional
+                else None
+            ),
         )
 
     def to_dict(self):
@@ -85,6 +104,8 @@ class _ModelSettings:
         }
         if self.token_budget is not None:
             settings["token_budget"] = self.token_budget.to_dict()
+        if self.cost_budget is not None:
+            settings["cost_budget"] = self.cost_budget.to_dict()
         return settings
 
 
@@ -165,6 +186,7 @@ class _Controller:
         self.calls = []
         self.records = []
         self.tokens = _TokenMeter(settings.token_budget)
+        self.costs = _CostMeter(settings.cost_budget)
 
     def _predict(self, request, deadline):
         _remaining(deadline)
@@ -180,8 +202,10 @@ class _Controller:
         return _action(request, response), details
 
     def choose(self, case, fixture, index, observation, png, deadline):
-        if _stop(self.settings, index, len(self.calls), observation) or self.tokens.stop(
-            case.case_id
+        if (
+            _stop(self.settings, index, len(self.calls), observation)
+            or self.tokens.stop(case.case_id)
+            or self.costs.stop(case.case_id)
         ):
             return None
         image = None if self.viewport is None else BrowserPolicyImage(self.viewport, png)
@@ -208,6 +232,7 @@ class _Controller:
             )
         self.calls.append(_PolicyCall(request, selected))
         self.tokens.observe(case.case_id, details)
+        self.costs.observe(case.case_id, details)
         return selected
 
 
@@ -221,6 +246,10 @@ def _reconstruct(source, trace, settings, exchanges, usage=None):
     _exchange_count(settings, exchanges)
     if settings.token_budget is not None and usage is None:
         raise ValueError("BrowserGym token thresholds require an archived usage ledger")
+    if settings.cost_budget is not None and (
+        usage is None or usage.prices != settings.cost_budget.prices
+    ):
+        raise ValueError("BrowserGym cost thresholds require their archived rate card and usage")
     source.require_plan(trace.plan)
     outcomes = trace.to_dict()["cases"]
     if _scripted_suite(source, outcomes).to_dict() != trace.suite.to_dict():
@@ -230,6 +259,7 @@ def _reconstruct(source, trace, settings, exchanges, usage=None):
     viewport = BrowserPolicyViewport(_WIDTH, _HEIGHT) if settings.visual else None
     records, stops = [], []
     tokens = _TokenMeter(settings.token_budget)
+    costs = _CostMeter(settings.cost_budget)
 
     def expect(case, index, observation):
         call_index = len(records)
@@ -258,13 +288,19 @@ def _reconstruct(source, trace, settings, exchanges, usage=None):
         selected = _action(request, raw["response"])
         records.append(_PolicyCall(request, selected))
         if usage is not None:
-            tokens.observe(case.case_id, usage.records[call_index].usage)
+            measured = usage.records[call_index].usage
+            tokens.observe(case.case_id, measured)
+            costs.observe(case.case_id, measured)
         return selected
 
     for case, row in zip(source.cases, outcomes, strict=True):
         previous = row["reset"]
         for index, step in enumerate(row["steps"]):
-            if _stop(settings, index, len(records), previous) or tokens.stop(case.case_id):
+            if (
+                _stop(settings, index, len(records), previous)
+                or tokens.stop(case.case_id)
+                or costs.stop(case.case_id)
+            ):
                 raise ValueError(
                     "BrowserGym model trace continues beyond a decision or stop boundary"
                 )
@@ -274,7 +310,11 @@ def _reconstruct(source, trace, settings, exchanges, usage=None):
         end = row["end"]
         if end == "script_exhausted":
             index = len(row["steps"])
-            end = _stop(settings, index, len(records), previous) or tokens.stop(case.case_id)
+            end = (
+                _stop(settings, index, len(records), previous)
+                or tokens.stop(case.case_id)
+                or costs.stop(case.case_id)
+            )
             if end is None:
                 if expect(case, index, previous) is not None:
                     raise ValueError(
@@ -370,13 +410,17 @@ class BrowserGymModelRun:
             "cases": rows,
             "usage": None if self.usage is None else _totals(self.usage.records, self.usage.prices),
         }
-        if self._settings.token_budget is not None:
-            meter = _TokenMeter(self._settings.token_budget)
+        if self._settings.token_budget is not None or self._settings.cost_budget is not None:
+            tokens = _TokenMeter(self._settings.token_budget)
+            costs = _CostMeter(self._settings.cost_budget)
             for call, record in zip(self.calls, self.usage.records, strict=True):
-                meter.observe(call.request.case_id, record.usage)
-            summary["token_budget"] = meter.summary(
-                case.case_id for case in self.source_suite.cases
-            )
+                tokens.observe(call.request.case_id, record.usage)
+                costs.observe(call.request.case_id, record.usage)
+            case_ids = tuple(case.case_id for case in self.source_suite.cases)
+            if self._settings.token_budget is not None:
+                summary["token_budget"] = tokens.summary(case_ids)
+            if self._settings.cost_budget is not None:
+                summary["cost_budget"] = costs.summary(case_ids)
         return summary
 
     @classmethod
@@ -462,13 +506,18 @@ def run_browsergym_model(
     prices: BrowserPolicyPrices | None = None,
     checkpoint: Path | None = None,
     token_budget: BrowserGymTokenBudget | None = None,
+    cost_budget: BrowserGymCostBudget | None = None,
 ) -> BrowserGymModelRun:
     """Select declared BrowserGym actions from native DOM and accessibility observations."""
-    settings = _ModelSettings(max_calls, max_case_calls, visual, token_budget)
+    settings = _ModelSettings(max_calls, max_case_calls, visual, token_budget, cost_budget)
     if type(record_usage) is not bool:
         raise ValueError("BrowserGym model usage capture requires a boolean flag")
     if prices is not None and not isinstance(prices, BrowserPolicyPrices):
         raise ValueError("BrowserGym model pricing requires a BrowserPolicyPrices rate card")
+    if cost_budget is not None:
+        if prices is not None and prices != cost_budget.prices:
+            raise ValueError("BrowserGym cost threshold and run pricing require the same rate card")
+        prices = cost_budget.prices
     source = BrowserGymSuite.from_dict(suite.to_dict())
     identity = _provider_labels(provider.provider_id, provider.model_id)
     capture = record_usage or prices is not None or token_budget is not None
@@ -543,6 +592,7 @@ def replay_browsergym_model(run: BrowserGymModelRun, *, rerun=False):
             max_case_calls=settings.max_case_calls,
             visual=settings.visual,
             token_budget=settings.token_budget,
+            cost_budget=settings.cost_budget,
             record_usage=verified.usage is not None,
             prices=None if verified.usage is None else verified.usage.prices,
         )

@@ -86,7 +86,7 @@ from .browsergym_model import (
     replay_browsergym_model,
     run_browsergym_model,
 )
-from .browsergym_model_budget import BrowserGymTokenBudget
+from .browsergym_model_budget import BrowserGymCostBudget, BrowserGymTokenBudget
 from .browsergym_model_call_table import (
     verify_browsergym_model_calls,
     write_browsergym_model_calls,
@@ -163,6 +163,7 @@ __all__ = [
     "BrowserGymPolicy",
     "BrowserGymProtocol",
     "BrowserGymModelRun",
+    "BrowserGymCostBudget",
     "BrowserGymTokenBudget",
     "BrowserGymPolicyEvaluation",
     "BrowserGymPolicyFit",

@@ -6,7 +6,7 @@ from .browser_policy_comparison import _delta
 from .browser_policy_usage import BrowserPolicyPrices, _totals, _UsageRecord
 from .browsergym_comparison import _matched_stats, compare_browsergym_traces
 from .browsergym_model import BrowserGymModelRun, _validated_model_evidence
-from .browsergym_model_budget import _TokenMeter
+from .browsergym_model_budget import _CostMeter, _TokenMeter
 from .model import _fields, fingerprint, json_text
 
 _FORMAT = "agentlab.browsergym-model-comparison.v1"
@@ -38,6 +38,7 @@ def _case_inventory(run, prices):
     cases = {}
     used = 0
     tokens = _TokenMeter(run._settings.token_budget)
+    costs = _CostMeter(run._settings.cost_budget)
     for case, trace, (identifier, stop) in zip(
         run.source_suite.cases, run.trace.to_dict()["cases"], run.stops, strict=True
     ):
@@ -59,6 +60,10 @@ def _case_inventory(run, prices):
             row["token_admission"] = tokens.admission(case.case_id)
             for record in records:
                 tokens.observe(case.case_id, record.usage)
+        if run._settings.cost_budget is not None:
+            row["cost_admission"] = costs.admission(case.case_id)
+            for record in records:
+                costs.observe(case.case_id, record.usage)
         cases[case.case_id] = (row, records)
     return cases
 
@@ -109,6 +114,8 @@ def _paired_rows(native, baseline, candidate):
                 exclusion = "effective_model_call_limit_changed"
             elif left.get("token_admission") != right.get("token_admission"):
                 exclusion = "effective_model_token_limit_changed"
+            elif left.get("cost_admission") != right.get("cost_admission"):
+                exclusion = "effective_model_cost_limit_changed"
         yield {
             **quality,
             "baseline": None if left is None else {**quality["baseline"], **left},

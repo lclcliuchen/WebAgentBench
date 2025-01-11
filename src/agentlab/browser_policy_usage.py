@@ -211,6 +211,17 @@ def _amount(usage, input_rate, output_rate, cached_rate):
     )
 
 
+def _unit_rates(prices):
+    prompt = _price(prices.prompt_per_million)
+    completion = _price(prices.completion_per_million)
+    cached = (
+        prompt
+        if prices.cached_prompt_per_million is None
+        else _price(prices.cached_prompt_per_million)
+    )
+    return prompt, completion, cached
+
+
 def _totals(records, prices):
     reported = [record.usage for record in records if record.usage is not None]
     known_cache = [
@@ -227,14 +238,8 @@ def _totals(records, prices):
         "estimated_cost": None,
     }
     if prices is not None:
-        input_rate = _price(prices.prompt_per_million)
-        output_rate = _price(prices.completion_per_million)
-        cached_rate = (
-            input_rate
-            if prices.cached_prompt_per_million is None
-            else _price(prices.cached_prompt_per_million)
-        )
-        subtotals = [_amount(usage, input_rate, output_rate, cached_rate) for usage in reported]
+        rates = _unit_rates(prices)
+        subtotals = [_amount(usage, *rates) for usage in reported]
         costed = [amount for amount in subtotals if amount is not None]
         counts["estimated_cost"] = {
             "currency": prices.currency,
