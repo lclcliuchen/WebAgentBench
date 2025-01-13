@@ -98,7 +98,7 @@ from .browsergym_model import (
     replay_browsergym_model,
     run_browsergym_model,
 )
-from .browsergym_model_budget import BrowserGymTokenBudget
+from .browsergym_model_budget import BrowserGymCostBudget, BrowserGymTokenBudget
 from .browsergym_model_call_table import (
     verify_browsergym_model_calls,
     write_browsergym_model_calls,
@@ -1174,6 +1174,16 @@ def _add_browsergym_model_commands(commands):
         type=_nonnegative,
         help="stop admitting model calls at this reported threshold within each case",
     )
+    http.add_argument(
+        "--max-estimated-cost",
+        metavar="AMOUNT",
+        help="stop admitting model calls at this estimated run cost under --prices",
+    )
+    http.add_argument(
+        "--max-case-estimated-cost",
+        metavar="AMOUNT",
+        help="stop admitting model calls at this estimated case cost under --prices",
+    )
     replay = commands.add_parser(
         "browsergym-model-replay", help="verify native model decisions and optionally rerun offline"
     )
@@ -1255,6 +1265,16 @@ def _browsergym_model(args):
         token_budget = BrowserGymTokenBudget(
             args.max_reported_tokens, args.max_case_reported_tokens
         )
+    prices = None if price_path is None else BrowserPolicyPrices.load(price_path)
+    cost_budget = None
+    if not recorded and (
+        args.max_estimated_cost is not None or args.max_case_estimated_cost is not None
+    ):
+        if prices is None:
+            raise ValueError("Estimated cost thresholds require --prices")
+        cost_budget = BrowserGymCostBudget(
+            prices, args.max_estimated_cost, args.max_case_estimated_cost
+        )
     evidence = run_browsergym_model(
         BenchmarkDataset.load(args.dataset),
         plan,
@@ -1264,9 +1284,10 @@ def _browsergym_model(args):
         max_case_calls=args.max_case_calls,
         visual=args.visual,
         record_usage=not recorded and args.record_usage,
-        prices=None if price_path is None else BrowserPolicyPrices.load(price_path),
+        prices=prices,
         checkpoint=args.checkpoint,
         token_budget=token_budget,
+        cost_budget=cost_budget,
     )
     evidence.save(args.output)
     return evidence.summary()
