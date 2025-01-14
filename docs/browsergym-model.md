@@ -61,6 +61,24 @@ available at the start of each case, which can change as earlier cases
 consume the run budget. Python callers can pass
 `BrowserGymTokenBudget(total_tokens=45, case_tokens=35)` as `token_budget`.
 
+## Set estimated cost thresholds
+
+Supply a [rate card](browser-policy-usage.md#estimate-costs-from-explicit-rates)
+with `--prices rates.json`, then set `--max-estimated-cost 0.00005` for
+the run or `--max-case-estimated-cost 0.00005` for each case. The amounts use
+the rate card's currency and are stored as exact decimal strings.
+
+Each estimate uses the prompt, completion, and cached token counts from the
+provider. A required count that is unavailable stops further requests in
+the budgeted scope. The summary records each priced subtotal and the
+estimated overage from the final accepted call. Checkpoint recovery
+recalculates those values with the same archived rates.
+
+When comparing quota-bound runs, the report uses each case's original
+available cost allowance. A price override for comparison changes the
+retrospective estimate. Python callers can pass
+`BrowserGymCostBudget(prices, total_cost="0.00005")` as `cost_budget`.
+
 ## Resume an interrupted model run
 
 Rerun the same command with the same `--checkpoint` file. Chromium starts
