@@ -8,7 +8,7 @@ from .benchmark import BenchmarkDataset
 from .browser import _MAX_FILE_BYTES, _MAX_FILES, _MAX_TOTAL_BYTES, BrowserPlan
 from .browser_report import _validated_plan
 from .browser_store import _validate_shard
-from .browser_worker import _LeaseWatch, _validate_worker_timeout, _WorkerStopped
+from .browser_worker import _monitor_leases, _validate_worker_timeout, _WorkerStopped
 from .browsergym import (
     _MAX_ARCHIVE_BYTES,
     _MAX_IMAGE_BYTES,
@@ -144,6 +144,7 @@ class _Claim:
     position: int
     case_id: str
     token: str
+    lease_seconds: int
 
 
 class BrowserGymRunStore(_LeasedStore):
@@ -466,7 +467,7 @@ class BrowserGymRunStore(_LeasedStore):
             if not 0 <= position < len(suite.cases) or suite.cases[position].case_id != case_id:
                 raise ValueError("BrowserGym store claim differs from the bound case")
             token = self._lease_position(position, now + lease_seconds * 1000)
-        return _Claim(position, case_id, token)
+        return _Claim(position, case_id, token, lease_seconds)
 
     def _record_failure(self, claim, runtime_id, kind):
         if kind not in _FAILURE_KINDS:
@@ -587,13 +588,17 @@ class BrowserGymRunStore(_LeasedStore):
     @contextmanager
     def _session(self, snapshot, worker_timeout, stop=None):
         if worker_timeout is not None:
-            watch = _LeaseWatch(self.connection, stop=stop)
-            with _BrowserGymWorker(
-                self._path, snapshot.workload_id, worker_timeout, watch
-            ) as worker:
+            with (
+                _monitor_leases(self._path, stop) as watch,
+                _BrowserGymWorker(
+                    self._path, snapshot.workload_id, worker_timeout, watch
+                ) as worker,
+            ):
 
                 def execute_case(claim, add_image):
-                    with watch.claim(claim.position, claim.token):
+                    with watch.claim(
+                        claim.position, claim.token, lease_seconds=claim.lease_seconds
+                    ):
                         return worker.execute(claim.position, claim.case_id, add_image)
 
                 yield worker.version, execute_case

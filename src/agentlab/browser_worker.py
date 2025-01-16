@@ -4,17 +4,18 @@ import os
 import signal
 import subprocess
 import sys
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from selectors import EVENT_READ, DefaultSelector
-from sqlite3 import Connection
+from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, Connection, OperationalError, connect
 from threading import Event
 from time import monotonic
 
 from .browser import BrowserOutcome, _open_chromium
 from .browser_episode import _MAX_CASE_TRACE_BYTES
 from .model import _fields, json_text, load_json
+from .store import _now_ms
 
 _COMMAND_BYTES = 256
 _RESPONSE_BYTES = _MAX_CASE_TRACE_BYTES + (16 << 10)
@@ -45,26 +46,56 @@ class _LeaseWatch:
     connection: Connection
     stop: Event | None = None
     _lease: tuple[int, str] | None = field(default=None, init=False)
+    _duration_ms: int | None = field(default=None, init=False)
+    _renew_after: float = field(default=0, init=False)
 
     def is_set(self):
         if self.stop is not None and self.stop.is_set():
             return True
         if self._lease is None:
             return False
-        row = self.connection.execute(
-            "SELECT 1 FROM worker_leases WHERE position = ? AND token = ?", self._lease
-        ).fetchone()
-        return row is None
+        try:
+            if self._duration_ms is not None and monotonic() >= self._renew_after:
+                now = _now_ms()
+                renewed = self.connection.execute(
+                    "UPDATE worker_leases SET expires_at_ms = MAX(expires_at_ms, ?) "
+                    "WHERE position = ? AND token = ? AND expires_at_ms > ?",
+                    (now + self._duration_ms, *self._lease, now),
+                ).rowcount
+                self._renew_after = monotonic() + self._duration_ms / 3_000
+                return renewed != 1
+            row = self.connection.execute(
+                "SELECT expires_at_ms FROM worker_leases WHERE position = ? AND token = ?",
+                self._lease,
+            ).fetchone()
+        except OperationalError as error:
+            if (getattr(error, "sqlite_errorcode", 0) & 0xFF) not in (SQLITE_BUSY, SQLITE_LOCKED):
+                raise
+            # The supervisor still checks its deadline while another writer holds SQLite.
+            return False
+        return row is None or (self._duration_ms is not None and row[0] <= _now_ms())
 
     @contextmanager
-    def claim(self, position, token):
+    def claim(self, position, token, *, lease_seconds=None):
         self._lease = (position, token)
+        self._duration_ms = None if lease_seconds is None else lease_seconds * 1_000
+        self._renew_after = (
+            monotonic() if lease_seconds is None else monotonic() + lease_seconds / 3
+        )
         try:
             if self.is_set():
                 raise _WorkerStopped
             yield
         finally:
             self._lease = None
+            self._duration_ms = None
+
+
+@contextmanager
+def _monitor_leases(path, stop=None):
+    uri = Path(path).resolve().as_uri() + "?mode=rw"
+    with closing(connect(uri, uri=True, isolation_level=None, timeout=0)) as database:
+        yield _LeaseWatch(database, stop=stop)
 
 
 def _validate_worker_timeout(seconds):
