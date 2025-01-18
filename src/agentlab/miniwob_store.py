@@ -7,7 +7,7 @@ from pathlib import Path
 from .browser import _MAX_FILE_BYTES, _MAX_TOTAL_BYTES
 from .browser_store import _job_id
 from .browser_worker import (
-    _LeaseWatch,
+    _monitor_leases,
     _validate_worker_timeout,
     _WorkerStopped,
     _WorkerUnavailable,
@@ -110,6 +110,7 @@ class _Claim:
     position: int
     case_id: str
     token: str
+    lease_seconds: int
 
 
 class MiniWoBRunStore(_LeasedStore):
@@ -258,7 +259,7 @@ class MiniWoBRunStore(_LeasedStore):
             if not 0 <= position < len(suite.cases) or suite.cases[position].identifier != case_id:
                 raise ValueError("MiniWoB store claim differs from the sealed case")
             token = self._lease_position(position, now + lease_seconds * 1000)
-        return _Claim(position, case_id, token)
+        return _Claim(position, case_id, token, lease_seconds)
 
     def _commit(self, claim, runtime_id, episode):
         with self._transaction(write=True):
@@ -409,11 +410,13 @@ class MiniWoBRunStore(_LeasedStore):
 
                 yield runtime["chromium"], execute_claim
             return
-        watch = _LeaseWatch(self.connection)
-        with _MiniWoBWorker(self._path, snapshot.workload_id, worker_timeout, watch) as worker:
+        with (
+            _monitor_leases(self._path) as watch,
+            _MiniWoBWorker(self._path, snapshot.workload_id, worker_timeout, watch) as worker,
+        ):
 
             def execute_claim(claim):
-                with watch.claim(claim.position, claim.token):
+                with watch.claim(claim.position, claim.token, lease_seconds=claim.lease_seconds):
                     return worker.execute(claim.position, claim.case_id)
 
             yield worker.version, execute_claim
@@ -430,7 +433,7 @@ class MiniWoBRunStore(_LeasedStore):
 
         Args:
             limit: Maximum case claims for this invocation.
-            lease_seconds: Duration of each claim before another worker can reclaim it.
+            lease_seconds: Reclaim window renewed while a supervised worker remains active.
             worker_timeout: Optional POSIX subprocess deadline for startup and each case.
             shard: Optional zero-based index and count for case-position sharding.
 

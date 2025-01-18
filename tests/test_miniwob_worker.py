@@ -5,6 +5,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
+from time import sleep
 from unittest.mock import patch
 
 from agentlab import MiniWoBRunStore, MiniWoBSuite, partition_miniwob_suite, run_miniwob
@@ -147,3 +148,39 @@ class OfficialMiniWoBWorkerTests(unittest.TestCase):
             self.assertEqual(resumed.run(worker_timeout=15)["completed"], 2)
             self.assertEqual(resumed.export(), expected)
             self.assertTrue(all(job["worker_failure"] is None for job in resumed.jobs()["jobs"]))
+
+    def test_short_lease_remains_owned_until_official_episode_finishes(self):
+        shard = (0, 3)
+        expected = run_miniwob(partition_miniwob_suite(self.suite, shard), self.assets)
+        execute = _MiniWoBWorker.execute
+        ready = Event()
+        children = []
+
+        def pause(worker, position, case_id):
+            child = worker._process
+            children.append(child)
+            os.kill(child.pid, signal.SIGSTOP)
+            ready.set()
+            return execute(worker, position, case_id)
+
+        def run_worker():
+            with MiniWoBRunStore(self.store) as worker:
+                return worker.run(shard=shard, lease_seconds=1, worker_timeout=15)
+
+        with (
+            patch.object(_MiniWoBWorker, "execute", pause),
+            ThreadPoolExecutor(max_workers=1) as executor,
+            MiniWoBRunStore(self.store) as operator,
+        ):
+            pending = executor.submit(run_worker)
+            self.assertTrue(ready.wait(10))
+            try:
+                sleep(1.2)
+                self.assertEqual(operator.status()["leased"], 1)
+                self.assertIsNone(operator._claim_next(self.suite, 1, shard=shard))
+            finally:
+                os.kill(children[0].pid, signal.SIGCONT)
+            self.assertEqual(
+                pending.result(timeout=10), {"claimed": 1, "completed": 1, "discarded": 0}
+            )
+            self.assertEqual(operator.export(shard=shard), expected)
