@@ -18,7 +18,12 @@ from .browser import (
     _validate_timeout,
     _verify_outcome,
 )
-from .browser_worker import _BrowserWorker, _validate_worker_timeout, _WorkerStopped
+from .browser_worker import (
+    _BrowserWorker,
+    _monitor_leases,
+    _validate_worker_timeout,
+    _WorkerStopped,
+)
 from .model import fingerprint, json_text, load_json
 from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms, _outcome_hash
 
@@ -123,6 +128,7 @@ class _Claim:
     job_id: str
     token: str
     attempts: int
+    lease_seconds: int
 
 
 class BrowserRunStore(_LeasedStore):
@@ -286,7 +292,7 @@ class BrowserRunStore(_LeasedStore):
             self._validate_task_row(snapshot, row)
             position = row["position"]
             token = self._lease_position(position, now + lease_seconds * 1000)
-        return _Claim(position, row["job_id"], token, row["attempts"] + 1)
+        return _Claim(position, row["job_id"], token, row["attempts"] + 1, lease_seconds)
 
     def _commit_claim(self, claim, browser_id, state, outcome):
         with self._transaction(write=True):
@@ -323,12 +329,18 @@ class BrowserRunStore(_LeasedStore):
         documents = {
             fixture.path for fixture in snapshot.plan.fixtures if fixture.resource[1] == "document"
         }
-        with _BrowserWorker(self._path, snapshot.configuration_id, worker_timeout, stop) as worker:
+        with (
+            _monitor_leases(self._path, stop) as watch,
+            _BrowserWorker(self._path, snapshot.configuration_id, worker_timeout, watch) as worker,
+        ):
 
             def execute_isolated(claim):
                 task = snapshot.plan.tasks[claim.position]
                 try:
-                    outcome = worker.execute(claim.position, claim.job_id)
+                    with watch.claim(
+                        claim.position, claim.token, lease_seconds=claim.lease_seconds
+                    ):
+                        outcome = worker.execute(claim.position, claim.job_id)
                     _verify_outcome(task, outcome, documents)
                     return outcome
                 except ValueError as error:

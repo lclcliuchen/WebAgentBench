@@ -5,7 +5,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
+from time import sleep
 from unittest.mock import patch
 
 from test_browser_store import EXAMPLE, FAKE_VERSION, _browser, _command
@@ -16,6 +19,7 @@ from agentlab import (
     BrowserRunStore,
     BrowserStudy,
     BrowserStudyStore,
+    run_browser_benchmark,
 )
 from agentlab.browser_worker import _BrowserWorker
 
@@ -150,6 +154,47 @@ class BrowserWorkerDeadlineTests(unittest.TestCase):
         self.assertEqual(
             json.loads(_command("browser-export", self.database, "--trace").stdout), serial
         )
+
+    @unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSER") == "1", "requires local Chromium")
+    def test_short_lease_survives_a_pause_without_duplicating_the_case(self):
+        serial = run_browser_benchmark(self.dataset, self.plan).to_dict()
+        execute = _BrowserWorker.execute
+        ready = Event()
+        children = []
+
+        def pause(worker, position, job_id):
+            child = worker._process
+            children.append(child)
+            os.kill(child.pid, signal.SIGSTOP)
+            ready.set()
+            return execute(worker, position, job_id)
+
+        def run_worker():
+            with BrowserRunStore(self.database) as worker:
+                return worker.run(shard=(0, 4), lease_seconds=1, worker_timeout=15)
+
+        with (
+            patch.object(_BrowserWorker, "execute", pause),
+            ThreadPoolExecutor(max_workers=1) as executor,
+            BrowserRunStore(self.database) as operator,
+        ):
+            pending = executor.submit(run_worker)
+            self.assertTrue(ready.wait(10))
+            try:
+                sleep(1.2)
+                self.assertEqual(operator.status()["leased"], 1)
+                with operator._transaction():
+                    snapshot = operator._load_snapshot()
+                self.assertIsNone(operator._claim_next(snapshot, 0, 4, 1))
+            finally:
+                os.kill(children[0].pid, signal.SIGCONT)
+            progress = pending.result(timeout=10)
+            self.assertEqual(
+                (progress["claimed"], progress["completed"], progress["discarded"]), (1, 1, 0)
+            )
+        with BrowserRunStore(self.database) as store:
+            self.assertEqual(store.run(worker_timeout=15)["completed"], 3)
+            self.assertEqual(store.export().to_dict(), serial)
 
     @unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSER") == "1", "requires local Chromium")
     def test_supervised_fork_join_preserves_verified_gate_and_member_traces(self):
