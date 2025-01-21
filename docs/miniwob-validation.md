@@ -177,8 +177,9 @@ atomically with its official raw reward and termination reason. After an
 abrupt worker exit, its claim remains reserved until its lease expires.
 Run `miniwob-status` to see queued, leased, expired, and completed counts.
 The default lease lasts 180 seconds. `--lease-seconds` changes that duration
-for new claims. When a worker takes over an expired claim, its result is the
-only one authorized for that case.
+for new claims and renewals. A coordinator using `--worker-timeout` renews its
+claim while it waits for the supervised episode. When a worker takes over an
+expired claim, its result is the only one authorized for that case.
 
 `miniwob-verify` checks the fixture digests, case order, and recorded episodes.
 By default, trace export requires a completed suite and emits its episodes in

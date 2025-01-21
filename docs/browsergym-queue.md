@@ -60,6 +60,9 @@ When the child exceeds the deadline, the parent terminates the child's process g
 and logs `worker_deadline`. A child that closes its connection early records
 `worker_exited`. A later worker starts with fresh browser state. Verified
 cases keep their existing outcomes and restart uses the original seed.
+The parent renews each supervised claim while it waits for a response. The
+lease controls when another process can reclaim the case after renewals stop.
+The deadline still applies even if another SQLite connection holds a write lock.
 
 ## Coordinate and cancel jobs on one machine
 

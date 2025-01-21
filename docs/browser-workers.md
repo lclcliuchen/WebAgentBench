@@ -31,10 +31,12 @@ inside a responsive worker is a saved abstention and follows `--retry-failed`.
 
 The coordinator verifies the captured configuration and Chromium version
 before claiming work. It verifies the case identity and typed outcome before
-publishing a result with the existing SQLite lease. Choose a lease long
-enough for the deadline when running multiple workers on the same store.
-If a coordinator itself is forcibly killed, the lease still lets another
-worker claim the task after expiration.
+publishing a result with the existing SQLite lease. During supervised
+execution, the coordinator renews the claim while it waits for the child.
+`--lease-seconds` controls how long a stalled or interrupted coordinator can
+hold the job after its last renewal. `--worker-timeout` controls how long a
+responsive coordinator waits for the child. With inline execution, choose a
+lease long enough to cover the case.
 
 ## Use a deadline in a study
 
