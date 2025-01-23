@@ -21,7 +21,7 @@ from agentlab import (
     BrowserStudyStore,
     run_browser_benchmark,
 )
-from agentlab.browser_worker import _BrowserWorker
+from agentlab.browser_worker import _BrowserWorker, _WorkerUnavailable
 
 _REAL_POPEN = subprocess.Popen
 _FIXTURE_WORKER = """
@@ -101,6 +101,16 @@ class BrowserWorkerDeadlineTests(unittest.TestCase):
             with patch("agentlab.browser_store._open_chromium", _browser):
                 self.assertEqual(store.run()["completed"], 3)
             self.assertEqual(store.score(require_complete=True)["metrics"]["passed"], 4)
+
+    def test_deadline_terminates_child_before_handling_the_failure(self):
+        processes = []
+        with (
+            _replace_worker("stall", processes),
+            _BrowserWorker(self.database, "configuration", 1) as worker,
+        ):
+            with self.assertRaisesRegex(_WorkerUnavailable, "1s deadline"):
+                worker.execute(1, "stalled-case")
+            self.assertEqual(processes[0].wait(timeout=2), -signal.SIGKILL)
 
     def test_rejects_an_oversized_request_without_poisoning_the_worker_connection(self):
         processes = []

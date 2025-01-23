@@ -204,6 +204,7 @@ class BrowserGymWorkerLiveTests(unittest.TestCase):
         suite = replace(suite, cases=(*suite.cases[:2], suite.cases[-1]))
         reference = run_browsergym_suite(dataset, plan, suite)
         execute = _BrowserGymWorker.execute
+        record_failure = BrowserGymRunStore._record_failure
         stopped = []
 
         def freeze(worker, position, case_id, add_image):
@@ -212,11 +213,18 @@ class BrowserGymWorkerLiveTests(unittest.TestCase):
                 os.kill(worker._process.pid, signal.SIGSTOP)
             return execute(worker, position, case_id, add_image)
 
+        def persist_after_process_exit(store, claim, runtime_id, kind):
+            self.assertEqual(stopped[0].wait(timeout=2), -signal.SIGKILL)
+            return record_failure(store, claim, runtime_id, kind)
+
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "study.db"
             with BrowserGymRunStore(database, create=True) as store:
                 store.initialize(dataset, plan, suite)
-                with patch.object(_BrowserGymWorker, "execute", freeze):
+                with (
+                    patch.object(_BrowserGymWorker, "execute", freeze),
+                    patch.object(BrowserGymRunStore, "_record_failure", persist_after_process_exit),
+                ):
                     self.assertEqual(
                         store.run(worker_timeout=5),
                         {"claimed": 2, "completed": 1, "discarded": 0, "failed": 1},

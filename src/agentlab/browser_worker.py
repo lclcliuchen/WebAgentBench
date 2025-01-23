@@ -143,6 +143,7 @@ class _FramedBrowserWorker:
             raise _WorkerStopped
         self._selector = DefaultSelector()
         self._process = None
+        self._termination_sent = False
         try:
             self._process = subprocess.Popen(
                 [
@@ -184,22 +185,24 @@ class _FramedBrowserWorker:
         data = bytearray()
         while True:
             if self.stop is not None and self.stop.is_set():
-                raise _WorkerStopped
+                raise self._interrupt(_WorkerStopped())
             remaining = deadline - monotonic()
             if remaining <= 0:
-                self._unavailable = True
-                raise _WorkerUnavailable(
-                    "deadline",
-                    f"Browser worker exceeded its {self.seconds}s deadline while {stage}",
+                raise self._interrupt(
+                    _WorkerUnavailable(
+                        "deadline",
+                        f"Browser worker exceeded its {self.seconds}s deadline while {stage}",
+                    )
                 )
             wait = remaining if self.stop is None else min(0.1, remaining)
             if not self._selector.select(wait):
                 continue
             chunk = os.read(self._process.stdout.fileno(), _READ_BYTES)
             if not chunk:
-                self._unavailable = True
-                raise _WorkerUnavailable(
-                    "exited", f"Browser worker exited without a response while {stage}"
+                raise self._interrupt(
+                    _WorkerUnavailable(
+                        "exited", f"Browser worker exited without a response while {stage}"
+                    )
                 )
             data.extend(chunk)
             if len(data) > self.response_bytes:
@@ -218,9 +221,10 @@ class _FramedBrowserWorker:
             if self._process.stdin.write(request) != len(request):
                 raise OSError("Incomplete browser worker request")
         except OSError as error:
-            self._unavailable = True
-            raise _WorkerUnavailable(
-                "exited", "Browser worker disconnected before accepting its case"
+            raise self._interrupt(
+                _WorkerUnavailable(
+                    "exited", "Browser worker disconnected before accepting its case"
+                )
             ) from error
         response = self._receive("outcome", {"position", "job_id", "outcome"}, "running a case")
         if type(response["position"]) is not int or (response["position"], response["job_id"]) != (
@@ -229,6 +233,20 @@ class _FramedBrowserWorker:
         ):
             raise ValueError("Browser worker returned an outcome for a different case")
         return response["outcome"]
+
+    def _kill_group(self):
+        if not self._termination_sent:
+            with suppress(ProcessLookupError):
+                os.killpg(self._process.pid, signal.SIGKILL)
+            self._termination_sent = True
+
+    def _interrupt(self, cause):
+        self._unavailable = True
+        try:
+            self._kill_group()
+        except OSError:
+            cause.add_note("Browser worker process-group termination could not be signaled")
+        return cause
 
     def _close(self, *, force):
         process = self._process
@@ -242,8 +260,7 @@ class _FramedBrowserWorker:
                 except subprocess.TimeoutExpired:
                     pass
             # A child that never entered Playwright's cleanup can still own Chromium.
-            with suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
+            self._kill_group()
             process.wait(timeout=_EXIT_GRACE_SECONDS)
         finally:
             process.stdout.close()
