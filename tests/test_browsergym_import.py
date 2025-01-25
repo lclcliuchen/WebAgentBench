@@ -38,6 +38,7 @@ class BrowserGymImportTests(unittest.TestCase):
         self.assertEqual(self.store.import_trace(second)["imported"], 1)
         self.assertEqual(self.store.export(), self.reference)
         self.assertEqual(self.store.verify()["images"], len(self.reference._images))
+        self.assertEqual(self.store.verify()["timing_records"], 0)
 
     def test_rejects_conflicting_duplicate_and_rolls_back_other_cases_in_its_batch(self):
         first, second = self.parts

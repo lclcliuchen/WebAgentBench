@@ -113,11 +113,12 @@ class BrowserGymStoreTests(unittest.TestCase):
             self.assertNotEqual(current.token, first.token)
             images = _Images()
             row = _case_evidence(self.suite.cases[0], self.execute(self.suite.cases[0], images.add))
-            self.assertFalse(self.store._commit(first, runtime, row, images))
-            self.assertFalse(self.store._record_failure(first, runtime, "deadline"))
+            self.assertFalse(self.store._commit(first, runtime, row, images, elapsed_us=40))
+            self.assertFalse(self.store._record_failure(first, runtime, "deadline", elapsed_us=50))
             self.assertEqual(resumed.status()["images"], 0)
             self.assertTrue(resumed._commit(current, runtime, row, images))
         self.assertEqual(self.store.verify()["completed"], 1)
+        self.assertEqual(self.store.verify()["timing_records"], 0)
 
     def test_interrupted_worker_releases_claim_and_incompatible_browser_is_rejected(self):
         self.initialize()
@@ -179,13 +180,15 @@ class BrowserGymStoreTests(unittest.TestCase):
         workload = self.store.status()["workload_id"]
         self.store.connection.execute("DROP TABLE case_failures")
         self.store.connection.execute("DROP TABLE case_controls")
+        self.store.connection.execute("DROP TABLE case_timings")
         self.store.connection.execute("PRAGMA user_version = 1")
         with BrowserGymRunStore(self.path, readonly=True) as older:
             self.assertEqual(older.verify()["completed"], 1)
             self.assertEqual(older.status()["last_failures"], [])
         self.assertEqual(self.store._format()[1], 1)
         self.assertEqual(self.store.run()["completed"], 1)
-        self.assertEqual(self.store._format()[1], 3)
+        self.assertEqual(self.store._format()[1], 4)
+        self.assertEqual(self.store.verify()["timing_records"], 1)
         self.assertEqual(self.store.status()["workload_id"], workload)
         self.assertEqual(self.store.export().suite.id, self.suite.id)
 
@@ -230,6 +233,7 @@ class BrowserGymStoreTests(unittest.TestCase):
         ):
             self.store.run(limit=1)
         self.store.connection.execute("DROP TABLE case_controls")
+        self.store.connection.execute("DROP TABLE case_timings")
         self.store.connection.execute("PRAGMA user_version = 2")
         job = self.store.jobs()["jobs"][0]
         self.assertEqual(job["state"], "failed")
@@ -237,10 +241,49 @@ class BrowserGymStoreTests(unittest.TestCase):
         self.assertTrue(self.store.cancel(job["job_id"]))
         self.assertEqual(self.store.verify()["failure_records"], 1)
         self.assertEqual(self.store.verify()["control_events"], 1)
-        self.assertEqual(self.store._format()[1], 3)
+        self.assertEqual(self.store._format()[1], 4)
         self.store.connection.execute("UPDATE case_controls SET control_id = 'changed'")
         with self.assertRaisesRegex(ValueError, "sealed history"):
             self.store.verify()
+
+    def test_timing_tracks_durable_failure_and_retry_without_changing_the_trace(self):
+        self.initialize()
+        elapsed = patch(
+            "agentlab.browsergym_store.monotonic_ns", side_effect=[1000, 42000, 50000, 139000]
+        )
+        with elapsed:
+            with patch.object(
+                self, "execute", side_effect=_BrowserGymCaseError("deadline", "Browser deadline")
+            ):
+                self.assertEqual(self.store.run(limit=1)["failed"], 1)
+            self.assertEqual(self.store.run(limit=1, retry_failed=True)["completed"], 1)
+        records = self.store._timings()
+        self.assertEqual(
+            [
+                (row["position"], row["attempt"], row["failure_kind"], row["elapsed_us"])
+                for row in records
+            ],
+            [(0, 1, "deadline", 41), (0, 2, None, 89)],
+        )
+        self.assertEqual(self.store.export(allow_partial=True).to_dict(), self.trace.to_dict())
+        self.assertEqual(self.store.verify()["timing_records"], 2)
+        self.store.connection.execute("UPDATE case_timings SET event_id = 'different-event'")
+        with self.assertRaisesRegex(ValueError, "timing disagrees"):
+            self.store.verify()
+
+    def test_timing_write_and_outcome_publish_share_one_transaction(self):
+        self.initialize()
+        with (
+            patch("agentlab.browsergym_store._save_timing", side_effect=ValueError("disk write")),
+            self.assertRaisesRegex(ValueError, "disk write"),
+        ):
+            self.store.run(limit=1)
+        verified = self.store.verify()
+        self.assertEqual(
+            (verified["completed"], verified["images"], verified["timing_records"]), (0, 0, 0)
+        )
+        self.assertEqual(self.store.status()["leased"], 0)
+        self.assertEqual(self.store.run(limit=1)["completed"], 1)
 
     @unittest.skipUnless(os.name == "posix", "worker process groups require POSIX")
     def test_parallel_workers_obey_one_total_limit_and_use_distinct_claims(self):
@@ -296,8 +339,8 @@ class BrowserGymStoreTests(unittest.TestCase):
         failure_committed = Event()
         record = BrowserGymRunStore._record_failure
 
-        def record_failure(store, claim, runtime, kind):
-            saved = record(store, claim, runtime, kind)
+        def record_failure(store, claim, runtime, kind, *, elapsed_us=None):
+            saved = record(store, claim, runtime, kind, elapsed_us=elapsed_us)
             failure_committed.set()
             return saved
 

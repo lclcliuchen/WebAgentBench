@@ -213,9 +213,9 @@ class BrowserGymWorkerLiveTests(unittest.TestCase):
                 os.kill(worker._process.pid, signal.SIGSTOP)
             return execute(worker, position, case_id, add_image)
 
-        def persist_after_process_exit(store, claim, runtime_id, kind):
+        def persist_after_process_exit(store, claim, runtime_id, kind, *, elapsed_us=None):
             self.assertEqual(stopped[0].wait(timeout=2), -signal.SIGKILL)
-            return record_failure(store, claim, runtime_id, kind)
+            return record_failure(store, claim, runtime_id, kind, elapsed_us=elapsed_us)
 
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "study.db"

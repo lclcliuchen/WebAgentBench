@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
+from time import monotonic_ns
 
 from .benchmark import BenchmarkDataset
 from .browser import _MAX_FILE_BYTES, _MAX_FILES, _MAX_TOTAL_BYTES, BrowserPlan
@@ -27,6 +28,7 @@ from .browsergym_coordinator import (
     MAX_BROWSERGYM_WORKERS,
     _LocalWorkers,
 )
+from .browsergym_execution import _TIMING_SCHEMA, _read_timings, _save_timing
 from .browsergym_merge import _require_suite_subset
 from .browsergym_runtime import (
     BROWSERGYM_CASE_FAILURES,
@@ -46,7 +48,9 @@ from .model import _fields, _label, fingerprint, json_text, load_json
 from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
 
 _APPLICATION_ID = 0x414C4731  # ALG1
-_SCHEMA_VERSION = 3
+_CONTROL_VERSION = 3
+_TIMING_VERSION = 4
+_SCHEMA_VERSION = _TIMING_VERSION
 _FORMATS = {(_APPLICATION_ID, version) for version in range(1, _SCHEMA_VERSION + 1)}
 DEFAULT_BROWSERGYM_LEASE_SECONDS = 90
 DEFAULT_BROWSERGYM_ATTEMPTS = 3
@@ -92,6 +96,7 @@ _SCHEMA = (
        ) WITHOUT ROWID""",
     _FAILURE_SCHEMA,
     _CONTROL_SCHEMA,
+    _TIMING_SCHEMA,
     _LEASE_SCHEMA,
 )
 _READY = (
@@ -240,8 +245,11 @@ class BrowserGymRunStore(_LeasedStore):
         version = self._format()[1]
         if version == 1:
             self.connection.execute(_FAILURE_SCHEMA)
-        if version < _SCHEMA_VERSION:
+        if version < _CONTROL_VERSION:
             self.connection.execute(_CONTROL_SCHEMA)
+        if version < _TIMING_VERSION:
+            self.connection.execute(_TIMING_SCHEMA)
+        if version < _SCHEMA_VERSION:
             self.connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
     def _load_plan(self, manifest):
@@ -338,7 +346,7 @@ class BrowserGymRunStore(_LeasedStore):
 
     def _controls(self, snapshot):
         controls, occupied = {}, set()
-        if self._format()[1] < _SCHEMA_VERSION:
+        if self._format()[1] < _CONTROL_VERSION:
             return controls
         for position, sequence, transition, checksum, busy in self.connection.execute(
             "SELECT case_controls.position, sequence, transition, control_id, "
@@ -469,46 +477,60 @@ class BrowserGymRunStore(_LeasedStore):
             token = self._lease_position(position, now + lease_seconds * 1000)
         return _Claim(position, case_id, token, lease_seconds)
 
-    def _record_failure(self, claim, runtime_id, kind):
+    def _record_failure(self, claim, runtime_id, kind, *, elapsed_us=None):
         if kind not in _FAILURE_KINDS:
             raise ValueError("Invalid BrowserGym execution failure kind")
         with self._transaction(write=True):
             if not self._delete_claim(claim.position, claim.token):
                 return False
-            row = self.connection.execute(
-                "SELECT COUNT(*) + 1 FROM case_failures WHERE position = ?", (claim.position,)
-            ).fetchone()
-            attempt = row[0]
+            attempt = self._next_attempt(claim.position)
+            event_id = _failure_id(runtime_id, claim.position, attempt, kind)
             changed = self.connection.execute(
                 "INSERT INTO case_failures SELECT ?, ?, ?, ? FROM workload WHERE runtime_id = ?",
                 (
                     claim.position,
                     attempt,
                     kind,
-                    _failure_id(runtime_id, claim.position, attempt, kind),
+                    event_id,
                     runtime_id,
                 ),
             ).rowcount
             if changed != 1:
                 raise ValueError("BrowserGym store runtime changed during the claim")
+            if elapsed_us is not None:
+                _save_timing(self.connection, claim.position, attempt, event_id, elapsed_us)
         return True
 
-    def _commit(self, claim, runtime_id, evidence, images):
+    def _next_attempt(self, position):
+        return self.connection.execute(
+            "SELECT COUNT(*) + 1 FROM case_failures WHERE position = ?", (position,)
+        ).fetchone()[0]
+
+    def _commit(self, claim, runtime_id, evidence, images, *, elapsed_us=None):
         with self._transaction(write=True):
             if not self._delete_claim(claim.position, claim.token):
                 return False
-            self._store_evidence(claim.position, claim.case_id, runtime_id, evidence)
+            event_id = self._store_evidence(claim.position, claim.case_id, runtime_id, evidence)
             self._store_images(images.pngs.items())
+            if elapsed_us is not None:
+                _save_timing(
+                    self.connection,
+                    claim.position,
+                    self._next_attempt(claim.position),
+                    event_id,
+                    elapsed_us,
+                )
         return True
 
     def _store_evidence(self, position, case_id, runtime_id, evidence):
+        event_id = _evidence_id(runtime_id, position, evidence)
         changed = self.connection.execute(
             "UPDATE cases SET evidence = ?, evidence_id = ? "
             "WHERE position = ? AND case_id = ? AND evidence IS NULL "
             "AND ? = (SELECT runtime_id FROM workload WHERE id = 1)",
             (
                 json_text(evidence),
-                _evidence_id(runtime_id, position, evidence),
+                event_id,
                 position,
                 case_id,
                 runtime_id,
@@ -516,6 +538,7 @@ class BrowserGymRunStore(_LeasedStore):
         ).rowcount
         if changed != 1:
             raise ValueError("BrowserGym store case or runtime changed before publishing evidence")
+        return event_id
 
     def _store_images(self, images):
         for digest, data in images:
@@ -613,16 +636,25 @@ class BrowserGymRunStore(_LeasedStore):
     def _execute_claim(self, snapshot, claim, execute):
         case = snapshot.suite.cases[claim.position]
         images = _Images()
+        started = monotonic_ns()
         try:
             observation = execute(claim, images.add)
         except _BrowserGymCaseError as error:
-            recorded = self._record_failure(claim, snapshot.runtime_id, error.kind)
+            recorded = self._record_failure(
+                claim,
+                snapshot.runtime_id,
+                error.kind,
+                elapsed_us=(monotonic_ns() - started) // 1000,
+            )
             return ("failed" if recorded else "discarded"), error.kind in BROWSERGYM_STOP_ERRORS
+        elapsed_us = (monotonic_ns() - started) // 1000
         evidence = _case_evidence(case, observation)
         one = replace(snapshot.suite, cases=(case,))
         report = _identity(snapshot.dataset, snapshot.plan, one, snapshot.runtime, [evidence])
         _verify_trace(snapshot.dataset, snapshot.plan, one, report, images)
-        completed = self._commit(claim, snapshot.runtime_id, evidence, images)
+        completed = self._commit(
+            claim, snapshot.runtime_id, evidence, images, elapsed_us=elapsed_us
+        )
         return ("completed" if completed else "discarded"), False
 
     def run(
@@ -864,6 +896,7 @@ class BrowserGymRunStore(_LeasedStore):
             failures = self._failures(snapshot)
             controls = self._controls(snapshot)
             trace = self._verified_trace(snapshot)
+            timings = self._timings()
         return {
             "suite_id": snapshot.suite.id,
             "workload_id": snapshot.workload_id,
@@ -872,7 +905,11 @@ class BrowserGymRunStore(_LeasedStore):
             "images": len(trace._images) if trace is not None else 0,
             "failure_records": sum(entry["attempt"] for entry in failures.values()),
             "control_events": sum(entry["sequence"] for entry in controls.values()),
+            "timing_records": len(timings),
         }
+
+    def _timings(self):
+        return _read_timings(self.connection) if self._format()[1] >= _TIMING_VERSION else []
 
     def export(self, *, allow_partial=False, shard=(0, 1)) -> BrowserGymTrace:
         """Reconstruct the portable trace of recorded cases in a selected shard."""
