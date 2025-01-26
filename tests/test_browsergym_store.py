@@ -17,7 +17,7 @@ from agentlab.browsergym import _case_evidence, _identity, _Images
 from agentlab.browsergym_runtime import _BrowserGymCaseError
 from agentlab.browsergym_store import _evidence_id
 from agentlab.cli import main
-from agentlab.model import json_text
+from agentlab.model import fingerprint, json_text
 
 
 class BrowserGymStoreTests(unittest.TestCase):
@@ -284,6 +284,53 @@ class BrowserGymStoreTests(unittest.TestCase):
         )
         self.assertEqual(self.store.status()["leased"], 0)
         self.assertEqual(self.store.run(limit=1)["completed"], 1)
+
+    def test_execution_report_distinguishes_imported_results_from_measured_attempts(self):
+        self.initialize()
+        self.store.import_trace(self.trace)
+        with patch(
+            "agentlab.browsergym_store.monotonic_ns", side_effect=[0, 33_000, 33_000, 121_000]
+        ):
+            with patch.object(
+                self, "execute", side_effect=_BrowserGymCaseError("deadline", "Browser deadline")
+            ):
+                self.assertEqual(self.store.run()["failed"], 1)
+            self.assertEqual(self.store.run(retry_failed=True)["completed"], 1)
+
+        with BrowserGymRunStore(self.path, readonly=True) as reader:
+            overall = reader.execution_report()
+            detailed = reader.execution_report(details=True)
+            imported = reader.execution_report(shard=(0, 2), details=True)
+            local = reader.execution_report(shard=(1, 2), details=True)
+            self.assertEqual(local, reader.execution_report(shard=(1, 2), details=True))
+            self.assertEqual(reader.execution_report(shard=(2, 3))["tasks"], {})
+            with self.assertRaisesRegex(ValueError, "selection must be boolean"):
+                reader.execution_report(details=1)
+
+        self.assertEqual(overall["totals"], detailed["totals"])
+        self.assertEqual(
+            overall["totals"]["completed"],
+            {
+                "recorded": 2,
+                "measured": 1,
+                "without_timing": 1,
+                "total_us": 88,
+                "min_us": 88,
+                "p50_us": 88,
+                "p95_us": 88,
+                "max_us": 88,
+            },
+        )
+        self.assertNotIn("attempts", overall)
+        self.assertEqual(imported["attempts"], [])
+        self.assertIsNone(imported["totals"]["completed"]["p95_us"])
+        self.assertEqual(local["totals"]["completed"]["without_timing"], 0)
+        self.assertEqual(local["totals"]["failed"]["total_us"], 33)
+        self.assertEqual(detailed["attempts"], local["attempts"])
+        self.assertEqual([row["failure_kind"] for row in local["attempts"]], ["deadline", None])
+        self.assertEqual(
+            local["report_id"], fingerprint({k: v for k, v in local.items() if k != "report_id"})
+        )
 
     @unittest.skipUnless(os.name == "posix", "worker process groups require POSIX")
     def test_parallel_workers_obey_one_total_limit_and_use_distinct_claims(self):

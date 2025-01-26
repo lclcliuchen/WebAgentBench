@@ -28,7 +28,12 @@ from .browsergym_coordinator import (
     MAX_BROWSERGYM_WORKERS,
     _LocalWorkers,
 )
-from .browsergym_execution import _TIMING_SCHEMA, _read_timings, _save_timing
+from .browsergym_execution import (
+    _TIMING_SCHEMA,
+    _execution_report,
+    _read_timings,
+    _save_timing,
+)
 from .browsergym_merge import _require_suite_subset
 from .browsergym_runtime import (
     BROWSERGYM_CASE_FAILURES,
@@ -910,6 +915,20 @@ class BrowserGymRunStore(_LeasedStore):
 
     def _timings(self):
         return _read_timings(self.connection) if self._format()[1] >= _TIMING_VERSION else []
+
+    def execution_report(self, *, shard=(0, 1), details=False):
+        """Summarize verified attempt durations and timing coverage for a sealed workload."""
+        if type(details) is not bool:
+            raise ValueError("BrowserGym execution report details selection must be boolean")
+        shard = _validate_shard(shard)
+        with self._transaction():
+            snapshot = self._load_snapshot()
+            failures = self._failures(snapshot)
+            self._controls(snapshot)
+            trace = self._verified_trace(snapshot)
+            completed = {case.case_id for case in trace.suite.cases} if trace is not None else set()
+            timings = self._timings()
+        return _execution_report(snapshot, shard, completed, failures, timings, details)
 
     def export(self, *, allow_partial=False, shard=(0, 1)) -> BrowserGymTrace:
         """Reconstruct the portable trace of recorded cases in a selected shard."""
