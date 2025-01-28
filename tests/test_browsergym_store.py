@@ -332,6 +332,26 @@ class BrowserGymStoreTests(unittest.TestCase):
             local["report_id"], fingerprint({k: v for k, v in local.items() if k != "report_id"})
         )
 
+    def test_execution_report_command_reads_a_shard_without_mutating_the_queue(self):
+        self.initialize()
+        self.store.run(shard=(1, 2))
+        prior = self.path.read_bytes()
+        with redirect_stdout(StringIO()) as stdout:
+            main(
+                [
+                    "benchmark",
+                    "browsergym-execution-report",
+                    str(self.path),
+                    "--shard",
+                    "1/2",
+                    "--details",
+                ]
+            )
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(report, self.store.execution_report(shard=(1, 2), details=True))
+        self.assertEqual([row["case_id"] for row in report["attempts"]], ["second-cutoff"])
+        self.assertEqual(self.path.read_bytes(), prior)
+
     @unittest.skipUnless(os.name == "posix", "worker process groups require POSIX")
     def test_parallel_workers_obey_one_total_limit_and_use_distinct_claims(self):
         original = self.suite.cases[0]

@@ -956,6 +956,7 @@ _BROWSERGYM_STORE_COMMANDS = {
     "browsergym-work": "run available BrowserGym cases through local Chromium",
     "browsergym-status": "read BrowserGym queue progress and lease state",
     "browsergym-jobs": "list sealed BrowserGym job IDs and their current state",
+    "browsergym-execution-report": "summarize measured BrowserGym attempts and timing coverage",
     "browsergym-partitions": "list the nonempty shards of the sealed BrowserGym schedule",
     "browsergym-pack": "write a portable package with the sealed workload and fixture bytes",
     "browsergym-cancel": "cancel an unfinished BrowserGym job by its sealed ID",
@@ -987,8 +988,10 @@ def _add_browsergym_store_commands(commands):
             )
             command.add_argument("--retry-failed", action="store_true")
             command.add_argument("--max-attempts", type=int, default=DEFAULT_BROWSERGYM_ATTEMPTS)
-        if name in ("browsergym-work", "browsergym-export"):
+        if name in ("browsergym-work", "browsergym-export", "browsergym-execution-report"):
             command.add_argument("--shard", type=_shard, default=(0, 1), metavar="INDEX/COUNT")
+        if name == "browsergym-execution-report":
+            command.add_argument("--details", action="store_true", help="include timed attempts")
         if name == "browsergym-partitions":
             command.add_argument("--count", type=int, required=True)
         if name == "browsergym-pack":
@@ -1113,6 +1116,8 @@ def _browsergym_store(args):
             return store.status()
         if command == "browsergym-jobs":
             return store.jobs()
+        if command == "browsergym-execution-report":
+            return store.execution_report(shard=args.shard, details=args.details)
         if command == "browsergym-partitions":
             return store.partitions(args.count)
         if command == "browsergym-pack":
