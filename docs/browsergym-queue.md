@@ -64,6 +64,33 @@ The parent renews each supervised claim while it waits for a response. The
 lease controls when another process can reclaim the case after renewals stop.
 The deadline still applies even if another SQLite connection holds a write lock.
 
+## Inspect elapsed execution
+
+```sh
+agentlab benchmark browsergym-execution-report workload.db
+agentlab benchmark browsergym-execution-report workload.db --shard 0/2 --details > timings.json
+```
+
+The report reads verified queue records without launching Chromium. It groups
+completed cases and execution failures by task and shows how many recorded
+outcomes have measured durations. `without_timing` counts imported results and
+older outcomes without local measurements. The summaries show totals, the
+range, and nearest-rank p50 and p95 in microseconds for measured attempts.
+`--details` includes timed attempts in case order, with their seeds, attempt
+numbers, outcome checksums, and failure categories when applicable.
+
+Each duration measures case execution through its returned outcome or error.
+It includes IPC for supervised workers. Browser startup, outcome verification,
+database writes, and gaps between cases happen outside that interval. Durations
+add across attempts, including overlapping attempts from separate workers.
+Completion means a verified native case result was saved. The portable trace
+still carries the native grade and step-limit outcome.
+
+The Python entry point is `BrowserGymRunStore.execution_report()`. The
+[execution timing example](../examples/browsergym/execution-timing.py) runs a
+queue in two batches and restores its exact trace into a second queue, where
+imported results are reported with no local duration.
+
 ## Coordinate and cancel jobs on one machine
 
 `--workers 2` starts at most two supervised Chromium processes on POSIX. They
