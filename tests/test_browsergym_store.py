@@ -174,6 +174,41 @@ class BrowserGymStoreTests(unittest.TestCase):
         self.assertEqual(self.store.run()["completed"], 1)
         self.assertEqual(self.store.run(retry_failed=True)["completed"], 1)
 
+    def test_fewest_failures_order_preserves_shards_and_publishes_in_suite_order(self):
+        first, second = self.suite.cases
+        third = replace(first, case_id="third-cutoff", seed=second.seed + 1)
+        self.suite = replace(self.suite, cases=(first, second, third))
+        self.initialize()
+        with patch.object(
+            self, "execute", side_effect=_BrowserGymCaseError("deadline", "Browser deadline")
+        ):
+            self.assertEqual(self.store.run(limit=1)["failed"], 1)
+            self.assertEqual(self.store.run(limit=1, retry_failed=True)["failed"], 1)
+            self.assertEqual(self.store.run(limit=1, shard=(1, 3))["failed"], 1)
+        self.assertEqual([row["attempt"] for row in self.store.status()["last_failures"]], [2, 1])
+        self.assertEqual(
+            self.store.run(limit=1, retry_failed=True, retry_order="fewest-failures", shard=(0, 2))[
+                "completed"
+            ],
+            1,
+        )
+        self.assertEqual(
+            self.store.run(retry_failed=True, retry_order="fewest-failures")["completed"], 2
+        )
+        self.assertEqual(self.executed, [third.case_id, second.case_id, first.case_id])
+        self.assertEqual(self.store.export().suite.cases, (first, second, third))
+
+    def test_fewest_failures_order_attempts_each_failed_case_only_once_per_invocation(self):
+        self.initialize()
+        with patch.object(
+            self, "execute", side_effect=_BrowserGymCaseError("deadline", "Browser deadline")
+        ):
+            receipt = self.store.run(retry_failed=True, retry_order="fewest-failures")
+        self.assertEqual((receipt["claimed"], receipt["failed"]), (2, 2))
+        self.assertEqual([row["attempt"] for row in self.store.status()["last_failures"]], [1, 1])
+        with self.assertRaisesRegex(ValueError, "retry order"):
+            self.store.run(limit=0, retry_order="unknown")
+
     def test_original_store_is_readable_and_upgrades_without_changing_completed_evidence(self):
         self.initialize()
         self.store.run(limit=1)
@@ -425,7 +460,7 @@ class BrowserGymStoreTests(unittest.TestCase):
             patch("agentlab.browsergym_store._BrowserGymWorker", worker),
             patch.object(BrowserGymRunStore, "_record_failure", record_failure),
         ):
-            receipt = self.store.run(workers=2, retry_failed=True)
+            receipt = self.store.run(workers=2, retry_failed=True, retry_order="fewest-failures")
         self.assertEqual(receipt, {"claimed": 2, "completed": 1, "discarded": 0, "failed": 1})
         self.assertEqual(self.store.verify()["failure_records"], 1)
         self.assertEqual(self.store.run(retry_failed=True)["completed"], 1)

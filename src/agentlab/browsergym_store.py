@@ -59,6 +59,7 @@ _SCHEMA_VERSION = _TIMING_VERSION
 _FORMATS = {(_APPLICATION_ID, version) for version in range(1, _SCHEMA_VERSION + 1)}
 DEFAULT_BROWSERGYM_LEASE_SECONDS = 90
 DEFAULT_BROWSERGYM_ATTEMPTS = 3
+BROWSERGYM_RETRY_ORDERS = ("suite", "fewest-failures")
 _MAX_ATTEMPTS = 32
 _FAILURE_KINDS = BROWSERGYM_WORKER_FAILURES | set(BROWSERGYM_CASE_FAILURES)
 _FAILURE_SCHEMA = """CREATE TABLE case_failures (
@@ -104,10 +105,13 @@ _SCHEMA = (
     _TIMING_SCHEMA,
     _LEASE_SCHEMA,
 )
+_FAILURE_COUNT = (
+    "(SELECT COUNT(*) FROM case_failures WHERE case_failures.position = cases.position)"
+)
 _READY = (
     "FROM cases LEFT JOIN worker_leases USING (position) WHERE evidence IS NULL "
     "AND (expires_at_ms IS NULL OR expires_at_ms <= ?) AND cases.position > ? "
-    "AND (SELECT COUNT(*) FROM case_failures WHERE case_failures.position = cases.position) < ? "
+    f"AND {_FAILURE_COUNT} < ? "
     "AND COALESCE((SELECT transition FROM case_controls WHERE case_controls.position = cases.position "
     "ORDER BY sequence DESC LIMIT 1), 'requeued') = 'requeued' "
     "AND cases.position % ? = ? "
@@ -459,11 +463,20 @@ class BrowserGymRunStore(_LeasedStore):
         return runtime_id
 
     def _claim_next(
-        self, suite, lease_seconds, *, after=-1, attempt_limit=1, skipped=(), shard=(0, 1)
+        self,
+        suite,
+        lease_seconds,
+        *,
+        after=-1,
+        attempt_limit=1,
+        skipped=(),
+        shard=(0, 1),
+        retry_order="suite",
     ):
         exclusions = (
             f"AND cases.position NOT IN ({', '.join('?' for _ in skipped)}) " if skipped else ""
         )
+        order = "position" if retry_order == "suite" else f"{_FAILURE_COUNT}, cases.position"
         index, count = shard
         with self._transaction(write=True):
             now = _now_ms()
@@ -471,7 +484,7 @@ class BrowserGymRunStore(_LeasedStore):
                 "SELECT cases.position, case_id "
                 + _READY
                 + exclusions
-                + "ORDER BY position LIMIT 1",
+                + f"ORDER BY {order} LIMIT 1",
                 (now, after, attempt_limit, count, index, *skipped),
             ).fetchone()
             if row is None:
@@ -669,6 +682,7 @@ class BrowserGymRunStore(_LeasedStore):
         lease_seconds=DEFAULT_BROWSERGYM_LEASE_SECONDS,
         retry_failed=False,
         max_attempts=DEFAULT_BROWSERGYM_ATTEMPTS,
+        retry_order="suite",
         worker_timeout=None,
         workers=1,
         shard=(0, 1),
@@ -680,6 +694,8 @@ class BrowserGymRunStore(_LeasedStore):
             raise ValueError("BrowserGym lease duration must be an integer from 1 to 86400 seconds")
         if type(retry_failed) is not bool:
             raise ValueError("BrowserGym retry selection must be boolean")
+        if retry_order not in BROWSERGYM_RETRY_ORDERS:
+            raise ValueError("BrowserGym retry order must be 'suite' or 'fewest-failures'")
         if type(max_attempts) is not int or not 1 <= max_attempts <= _MAX_ATTEMPTS:
             raise ValueError(
                 f"BrowserGym attempt limit must be an integer from 1 to {_MAX_ATTEMPTS}"
@@ -696,6 +712,7 @@ class BrowserGymRunStore(_LeasedStore):
             "lease_seconds": lease_seconds,
             "worker_timeout": worker_timeout,
             "attempt_limit": max_attempts if retry_failed else 1,
+            "retry_order": retry_order,
             "shard": shard,
         }
         if workers == 1 or limit in (0, 1):
@@ -710,7 +727,7 @@ class BrowserGymRunStore(_LeasedStore):
         return group.run(worker)
 
     def _run_available(
-        self, *, limit, lease_seconds, worker_timeout, attempt_limit, shard, group=None
+        self, *, limit, lease_seconds, worker_timeout, attempt_limit, retry_order, shard, group=None
     ):
         counts = {"claimed": 0, "completed": 0, "discarded": 0}
         index, count = shard
@@ -739,28 +756,34 @@ class BrowserGymRunStore(_LeasedStore):
             ):
                 runtime_id = self._bind_chromium(snapshot.workload_id, version)
                 snapshot = replace(snapshot, chromium=version, runtime_id=runtime_id)
-                after = -1
+                selection = {
+                    "after": -1,
+                    "attempt_limit": attempt_limit,
+                    "retry_order": retry_order,
+                    "shard": shard,
+                }
+                skipped = []
                 while limit is None or counts["claimed"] < limit:
                     if group is None:
                         claim = self._claim_next(
                             snapshot.suite,
                             lease_seconds,
-                            after=after,
-                            attempt_limit=attempt_limit,
-                            shard=shard,
+                            skipped=skipped,
+                            **selection,
                         )
                     else:
                         claim = group.claim(
                             self._claim_next,
                             snapshot.suite,
                             lease_seconds,
-                            after=after,
-                            attempt_limit=attempt_limit,
-                            shard=shard,
+                            **selection,
                         )
                     if claim is None:
                         break
-                    after = claim.position
+                    if retry_order == "suite":
+                        selection["after"] = claim.position
+                    elif group is None:
+                        skipped.append(claim.position)
                     counts["claimed"] += 1
                     try:
                         state, stopped = self._execute_claim(snapshot, claim, execute)
