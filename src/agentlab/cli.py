@@ -136,6 +136,7 @@ from .browsergym_review_ui import (
     write_browsergym_review_ui,
 )
 from .browsergym_store import (
+    BROWSERGYM_RETRY_ORDERS,
     DEFAULT_BROWSERGYM_ATTEMPTS,
     DEFAULT_BROWSERGYM_LEASE_SECONDS,
     BrowserGymRunStore,
@@ -988,6 +989,12 @@ def _add_browsergym_store_commands(commands):
             )
             command.add_argument("--retry-failed", action="store_true")
             command.add_argument("--max-attempts", type=int, default=DEFAULT_BROWSERGYM_ATTEMPTS)
+            command.add_argument(
+                "--retry-order",
+                choices=BROWSERGYM_RETRY_ORDERS,
+                default="suite",
+                help="choose suite order or give work with fewer recorded failures priority",
+            )
         if name in ("browsergym-work", "browsergym-export", "browsergym-execution-report"):
             command.add_argument("--shard", type=_shard, default=(0, 1), metavar="INDEX/COUNT")
         if name == "browsergym-execution-report":
@@ -1108,6 +1115,7 @@ def _browsergym_store(args):
                 lease_seconds=args.lease_seconds,
                 retry_failed=args.retry_failed,
                 max_attempts=args.max_attempts,
+                retry_order=args.retry_order,
                 worker_timeout=args.worker_timeout,
                 workers=args.workers,
                 shard=args.shard,

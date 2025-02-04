@@ -387,6 +387,30 @@ class BrowserGymStoreTests(unittest.TestCase):
         self.assertEqual([row["case_id"] for row in report["attempts"]], ["second-cutoff"])
         self.assertEqual(self.path.read_bytes(), prior)
 
+    def test_worker_command_can_prioritize_an_untried_case_over_a_retry(self):
+        self.initialize()
+        with patch.object(
+            self, "execute", side_effect=_BrowserGymCaseError("deadline", "Browser deadline")
+        ):
+            self.assertEqual(self.store.run(limit=1)["failed"], 1)
+        with redirect_stdout(StringIO()) as stdout:
+            main(
+                [
+                    "benchmark",
+                    "browsergym-work",
+                    str(self.path),
+                    "--limit",
+                    "1",
+                    "--retry-failed",
+                    "--retry-order",
+                    "fewest-failures",
+                ]
+            )
+        self.assertEqual(json.loads(stdout.getvalue())["completed"], 1)
+        self.assertEqual(
+            [row["state"] for row in self.store.jobs()["jobs"]], ["failed", "completed"]
+        )
+
     @unittest.skipUnless(os.name == "posix", "worker process groups require POSIX")
     def test_parallel_workers_obey_one_total_limit_and_use_distinct_claims(self):
         original = self.suite.cases[0]
