@@ -46,6 +46,17 @@ affected case. Verification checks the failure entries, fixture hashes, runtime
 bindings, and the relationship between screenshots, actions, and native rewards.
 Both commands work without installing the optional browser packages.
 
+With a small claim limit, use `--retry-order fewest-failures` to admit untried
+cases ahead of retries. Cases with the same number of failures keep their
+relative suite order, and `--max-attempts` still caps eligible retries. The
+default is suite order. Both settings export verified results in the order of
+the sealed suite.
+
+```sh
+agentlab benchmark browsergym-work workload.db --limit 2 --retry-failed \
+  --retry-order fewest-failures --max-attempts 3
+```
+
 On POSIX, set a worker deadline to supervise Chromium in a separate process
 group. The limit applies independently to startup and each case.
 
