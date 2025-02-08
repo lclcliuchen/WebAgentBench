@@ -108,12 +108,14 @@ _SCHEMA = (
 _FAILURE_COUNT = (
     "(SELECT COUNT(*) FROM case_failures WHERE case_failures.position = cases.position)"
 )
+_ACTIVE_CONTROL = (
+    "COALESCE((SELECT transition FROM case_controls WHERE case_controls.position = cases.position "
+    "ORDER BY sequence DESC LIMIT 1), 'requeued') = 'requeued'"
+)
 _READY = (
     "FROM cases LEFT JOIN worker_leases USING (position) WHERE evidence IS NULL "
     "AND (expires_at_ms IS NULL OR expires_at_ms <= ?) AND cases.position > ? "
-    f"AND {_FAILURE_COUNT} < ? "
-    "AND COALESCE((SELECT transition FROM case_controls WHERE case_controls.position = cases.position "
-    "ORDER BY sequence DESC LIMIT 1), 'requeued') = 'requeued' "
+    "AND {failure_count} < ? AND {active_control} "
     "AND cases.position % ? = ? "
 )
 
@@ -136,6 +138,18 @@ def _control_id(job_id, sequence, transition, previous):
     return fingerprint(
         {"job_id": job_id, "sequence": sequence, "transition": transition, "previous": previous}
     )
+
+
+def _attempt_limit(limit, retry_failed, max_attempts, retry_order):
+    if limit is not None and (type(limit) is not int or limit < 0):
+        raise ValueError("BrowserGym worker limit must be a nonnegative integer")
+    if type(retry_failed) is not bool:
+        raise ValueError("BrowserGym retry selection must be boolean")
+    if type(retry_order) is not str or retry_order not in BROWSERGYM_RETRY_ORDERS:
+        raise ValueError("BrowserGym retry order must be 'suite' or 'fewest-failures'")
+    if type(max_attempts) is not int or not 1 <= max_attempts <= _MAX_ATTEMPTS:
+        raise ValueError(f"BrowserGym attempt limit must be an integer from 1 to {_MAX_ATTEMPTS}")
+    return max_attempts if retry_failed else 1
 
 
 @dataclass(frozen=True)
@@ -462,34 +476,41 @@ class BrowserGymRunStore(_LeasedStore):
             )
         return runtime_id
 
-    def _claim_next(
+    def _ready_cases(
         self,
-        suite,
-        lease_seconds,
+        now,
         *,
         after=-1,
         attempt_limit=1,
         skipped=(),
         shard=(0, 1),
         retry_order="suite",
+        limit=-1,
+        version=_SCHEMA_VERSION,
     ):
         exclusions = (
             f"AND cases.position NOT IN ({', '.join('?' for _ in skipped)}) " if skipped else ""
         )
-        order = "position" if retry_order == "suite" else f"{_FAILURE_COUNT}, cases.position"
+        order = "position" if retry_order == "suite" else "prior_failures, position"
         index, count = shard
+        failure_count = "0" if version == 1 else _FAILURE_COUNT
+        active_control = "1" if version < _CONTROL_VERSION else _ACTIVE_CONTROL
+        ready = _READY.format(failure_count=failure_count, active_control=active_control)
+        return self.connection.execute(
+            f"SELECT cases.position, case_id, expires_at_ms, {failure_count} AS prior_failures "
+            + ready
+            + exclusions
+            + f"ORDER BY {order} LIMIT ?",
+            (now, after, attempt_limit, count, index, *skipped, limit),
+        )
+
+    def _claim_next(self, suite, lease_seconds, **selection):
         with self._transaction(write=True):
             now = _now_ms()
-            row = self.connection.execute(
-                "SELECT cases.position, case_id "
-                + _READY
-                + exclusions
-                + f"ORDER BY {order} LIMIT 1",
-                (now, after, attempt_limit, count, index, *skipped),
-            ).fetchone()
+            row = self._ready_cases(now, limit=1, **selection).fetchone()
             if row is None:
                 return None
-            position, case_id = row
+            position, case_id = row["position"], row["case_id"]
             if not 0 <= position < len(suite.cases) or suite.cases[position].case_id != case_id:
                 raise ValueError("BrowserGym store claim differs from the bound case")
             token = self._lease_position(position, now + lease_seconds * 1000)
@@ -688,18 +709,9 @@ class BrowserGymRunStore(_LeasedStore):
         shard=(0, 1),
     ):
         """Run available cases with a shared claim limit and bounded local browser workers."""
-        if limit is not None and (type(limit) is not int or limit < 0):
-            raise ValueError("BrowserGym worker limit must be a nonnegative integer")
+        attempt_limit = _attempt_limit(limit, retry_failed, max_attempts, retry_order)
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 86_400:
             raise ValueError("BrowserGym lease duration must be an integer from 1 to 86400 seconds")
-        if type(retry_failed) is not bool:
-            raise ValueError("BrowserGym retry selection must be boolean")
-        if retry_order not in BROWSERGYM_RETRY_ORDERS:
-            raise ValueError("BrowserGym retry order must be 'suite' or 'fewest-failures'")
-        if type(max_attempts) is not int or not 1 <= max_attempts <= _MAX_ATTEMPTS:
-            raise ValueError(
-                f"BrowserGym attempt limit must be an integer from 1 to {_MAX_ATTEMPTS}"
-            )
         if type(workers) is not int or not 1 <= workers <= MAX_BROWSERGYM_WORKERS:
             raise ValueError(
                 f"BrowserGym workers must be an integer from 1 to {MAX_BROWSERGYM_WORKERS}"
@@ -711,7 +723,7 @@ class BrowserGymRunStore(_LeasedStore):
         options = {
             "lease_seconds": lease_seconds,
             "worker_timeout": worker_timeout,
-            "attempt_limit": max_attempts if retry_failed else 1,
+            "attempt_limit": attempt_limit,
             "retry_order": retry_order,
             "shard": shard,
         }
@@ -730,7 +742,6 @@ class BrowserGymRunStore(_LeasedStore):
         self, *, limit, lease_seconds, worker_timeout, attempt_limit, retry_order, shard, group=None
     ):
         counts = {"claimed": 0, "completed": 0, "discarded": 0}
-        index, count = shard
         with self._transaction(write=True):
             snapshot = self._load_snapshot()
             self._check_queue(snapshot.suite)
@@ -740,8 +751,8 @@ class BrowserGymRunStore(_LeasedStore):
                 return counts
             self._upgrade()
             if (
-                self.connection.execute(
-                    "SELECT 1 " + _READY + "LIMIT 1", (_now_ms(), -1, attempt_limit, count, index)
+                self._ready_cases(
+                    _now_ms(), attempt_limit=attempt_limit, shard=shard, limit=1
                 ).fetchone()
                 is None
             ):
@@ -796,6 +807,53 @@ class BrowserGymRunStore(_LeasedStore):
         except _WorkerStopped:
             counts["discarded"] = counts["claimed"] - counts["completed"] - counts.get("failed", 0)
         return counts
+
+    def preview(
+        self,
+        *,
+        limit=None,
+        retry_failed=False,
+        max_attempts=DEFAULT_BROWSERGYM_ATTEMPTS,
+        retry_order="suite",
+        shard=(0, 1),
+    ):
+        """Read the eligible jobs in scheduler order without reserving them."""
+        attempt_limit = _attempt_limit(limit, retry_failed, max_attempts, retry_order)
+        index, count = _validate_shard(shard)
+        with self._transaction():
+            snapshot = self._load_snapshot()
+            self._check_queue(snapshot.suite)
+            self._failures(snapshot)
+            self._controls(snapshot)
+            eligible = self._ready_cases(
+                _now_ms(),
+                attempt_limit=attempt_limit,
+                shard=shard,
+                retry_order=retry_order,
+                version=self._format()[1],
+            ).fetchall()
+        selected = []
+        for row in eligible[:limit]:
+            position = row["position"]
+            case = snapshot.suite.cases[position]
+            selected.append(
+                {
+                    "job_id": _job_id(snapshot.workload_id, position, case.case_id),
+                    "case_id": case.case_id,
+                    "task_id": case.task_id,
+                    "seed": case.seed,
+                    "prior_failures": row["prior_failures"],
+                    "reclaims_expired_lease": row["expires_at_ms"] is not None,
+                }
+            )
+        return {
+            "workload_id": snapshot.workload_id,
+            "shard": {"index": index, "count": count},
+            "eligible": len(eligible),
+            "selected": selected,
+            "retry_order": retry_order,
+            "effective_attempt_limit": attempt_limit,
+        }
 
     def status(self):
         """Read queue and lease state without requiring the BrowserGym runtime."""

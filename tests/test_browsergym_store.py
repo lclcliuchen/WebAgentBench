@@ -209,6 +209,40 @@ class BrowserGymStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "retry order"):
             self.store.run(limit=0, retry_order="unknown")
 
+    def test_preview_matches_claim_order_and_filters_active_or_cancelled_jobs(self):
+        first, second = self.suite.cases
+        third = replace(first, case_id="third-cutoff", seed=second.seed + 1)
+        fourth = replace(first, case_id="fourth-cutoff", seed=second.seed + 2)
+        self.suite = replace(self.suite, cases=(first, second, third, fourth))
+        self.initialize()
+        with patch.object(
+            self, "execute", side_effect=_BrowserGymCaseError("deadline", "Browser deadline")
+        ):
+            self.assertEqual(self.store.run(limit=1)["failed"], 1)
+        self.store.cancel(self.store.jobs()["jobs"][1]["job_id"])
+        with patch("agentlab.browsergym_store._now_ms", return_value=1000):
+            self.store._claim_next(self.suite, 90, shard=(2, 4))
+            self.store._claim_next(self.suite, 1, shard=(3, 4))
+        prior = self.path.read_bytes()
+        options = {"retry_failed": True, "retry_order": "fewest-failures"}
+        with (
+            patch("agentlab.browsergym_store._now_ms", return_value=2000),
+            BrowserGymRunStore(self.path, readonly=True) as reader,
+        ):
+            selection = reader.preview(limit=1, **options)
+            self.assertEqual(selection["eligible"], 2)
+            self.assertEqual(selection["selected"][0]["case_id"], fourth.case_id)
+            self.assertTrue(selection["selected"][0]["reclaims_expired_lease"])
+            self.assertEqual(reader.preview(limit=0, **options)["selected"], [])
+            self.assertEqual(reader.preview(max_attempts=1, **options)["eligible"], 1)
+            retry = reader.preview(shard=(0, 2), **options)["selected"]
+            self.assertEqual(
+                [(job["case_id"], job["prior_failures"]) for job in retry], [(first.case_id, 1)]
+            )
+            self.assertEqual(self.path.read_bytes(), prior)
+            self.assertEqual(self.store.run(limit=1, **options)["completed"], 1)
+        self.assertEqual(self.executed, [fourth.case_id])
+
     def test_original_store_is_readable_and_upgrades_without_changing_completed_evidence(self):
         self.initialize()
         self.store.run(limit=1)
@@ -220,6 +254,7 @@ class BrowserGymStoreTests(unittest.TestCase):
         with BrowserGymRunStore(self.path, readonly=True) as older:
             self.assertEqual(older.verify()["completed"], 1)
             self.assertEqual(older.status()["last_failures"], [])
+            self.assertEqual(older.preview()["selected"][0]["case_id"], self.suite.cases[1].case_id)
         self.assertEqual(self.store._format()[1], 1)
         self.assertEqual(self.store.run()["completed"], 1)
         self.assertEqual(self.store._format()[1], 4)
