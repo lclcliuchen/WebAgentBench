@@ -428,19 +428,24 @@ class BrowserGymStoreTests(unittest.TestCase):
             self, "execute", side_effect=_BrowserGymCaseError("deadline", "Browser deadline")
         ):
             self.assertEqual(self.store.run(limit=1)["failed"], 1)
+        command = [
+            "benchmark",
+            "browsergym-work",
+            str(self.path),
+            "--limit",
+            "1",
+            "--retry-failed",
+            "--retry-order",
+            "fewest-failures",
+        ]
+        before = self.path.read_bytes()
+        with redirect_stdout(StringIO()) as preview:
+            main([*command, "--dry-run"])
+        self.assertEqual(self.path.read_bytes(), before)
+        selected = json.loads(preview.getvalue())["selected"]
+        self.assertEqual([row["case_id"] for row in selected], ["second-cutoff"])
         with redirect_stdout(StringIO()) as stdout:
-            main(
-                [
-                    "benchmark",
-                    "browsergym-work",
-                    str(self.path),
-                    "--limit",
-                    "1",
-                    "--retry-failed",
-                    "--retry-order",
-                    "fewest-failures",
-                ]
-            )
+            main(command)
         self.assertEqual(json.loads(stdout.getvalue())["completed"], 1)
         self.assertEqual(
             [row["state"] for row in self.store.jobs()["jobs"]], ["failed", "completed"]

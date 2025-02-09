@@ -979,6 +979,11 @@ def _add_browsergym_store_commands(commands):
         if name == "browsergym-work":
             command.add_argument("--limit", type=_nonnegative)
             command.add_argument(
+                "--dry-run",
+                action="store_true",
+                help="preview eligible jobs without reserving them",
+            )
+            command.add_argument(
                 "--lease-seconds", type=int, default=DEFAULT_BROWSERGYM_LEASE_SECONDS
             )
             command.add_argument(
@@ -1102,23 +1107,27 @@ def _browsergym_store(args):
             status["study_id"] = study.id
         return status
 
-    mutating = command in (
-        "browsergym-work",
+    mutating = (command == "browsergym-work" and not args.dry_run) or command in (
         "browsergym-cancel",
         "browsergym-requeue",
         "browsergym-import",
     )
     with BrowserGymRunStore(args.store, readonly=not mutating) as store:
         if command == "browsergym-work":
+            selection = {
+                "limit": args.limit,
+                "retry_failed": args.retry_failed,
+                "max_attempts": args.max_attempts,
+                "retry_order": args.retry_order,
+                "shard": args.shard,
+            }
+            if args.dry_run:
+                return store.preview(**selection)
             return store.run(
-                limit=args.limit,
                 lease_seconds=args.lease_seconds,
-                retry_failed=args.retry_failed,
-                max_attempts=args.max_attempts,
-                retry_order=args.retry_order,
                 worker_timeout=args.worker_timeout,
                 workers=args.workers,
-                shard=args.shard,
+                **selection,
             )
         if command == "browsergym-status":
             return store.status()
