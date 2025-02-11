@@ -54,8 +54,16 @@ the sealed suite.
 
 ```sh
 agentlab benchmark browsergym-work workload.db --limit 2 --retry-failed \
+  --retry-order fewest-failures --max-attempts 3 --dry-run
+agentlab benchmark browsergym-work workload.db --limit 2 --retry-failed \
   --retry-order fewest-failures --max-attempts 3
 ```
+
+`--dry-run` uses the same retry, shard, and limit rules as the worker. The
+report gives the number of eligible cases, the selected job IDs and seeds, and
+the prior failure count for each job. It reads the current queue without
+reserving jobs or starting Chromium. Use `BrowserGymRunStore.preview()` for
+the same selection in Python.
 
 On POSIX, set a worker deadline to supervise Chromium in a separate process
 group. The limit applies independently to startup and each case.
