@@ -9,8 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from selectors import EVENT_READ, DefaultSelector
 from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, Connection, OperationalError, connect
-from threading import Event
 from time import monotonic
+from typing import Protocol
 
 from .browser import BrowserOutcome, _open_chromium
 from .browser_episode import _MAX_CASE_TRACE_BYTES
@@ -33,6 +33,10 @@ class _WorkerStopped(Exception):
     """A coordinator requested that an uncommitted case be left pending."""
 
 
+class _StopSignal(Protocol):
+    def is_set(self) -> bool: ...
+
+
 class _WorkerUnavailable(ValueError):
     """A local worker missed its deadline or lost its protocol connection."""
 
@@ -44,7 +48,7 @@ class _WorkerUnavailable(ValueError):
 @dataclass
 class _LeaseWatch:
     connection: Connection
-    stop: Event | None = None
+    stop: _StopSignal | None = None
     _lease: tuple[int, str] | None = field(default=None, init=False)
     _duration_ms: int | None = field(default=None, init=False)
     _renew_after: float = field(default=0, init=False)

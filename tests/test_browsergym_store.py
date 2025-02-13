@@ -13,6 +13,7 @@ from unittest.mock import patch
 from test_browsergym import _FIXTURE, _cutoff_trace, _inputs
 
 from agentlab import BrowserGymRunStore, BrowserGymTrace
+from agentlab.browser_worker import _WorkerStopped
 from agentlab.browsergym import _case_evidence, _identity, _Images
 from agentlab.browsergym_runtime import _BrowserGymCaseError
 from agentlab.browsergym_store import _evidence_id
@@ -528,6 +529,42 @@ class BrowserGymStoreTests(unittest.TestCase):
         self.assertEqual(receipt, {"claimed": 2, "completed": 1, "discarded": 0, "failed": 1})
         self.assertEqual(self.store.verify()["failure_records"], 1)
         self.assertEqual(self.store.run(retry_failed=True)["completed"], 1)
+
+    @unittest.skipUnless(os.name == "posix", "worker process groups require POSIX")
+    def test_workers_share_one_run_deadline_without_recording_case_failures(self):
+        self.initialize()
+        both_claimed = Barrier(2)
+        clock_advanced = Barrier(2)
+        deadline_clock = patch("agentlab.browsergym_coordinator.monotonic", return_value=10)
+        with deadline_clock as clock:
+
+            @contextmanager
+            def worker(path, workload, seconds, stop):
+                self.assertEqual(seconds, 2)
+
+                def execute(position, case_id, add_image):
+                    both_claimed.wait(timeout=5)
+                    if position == 0:
+                        clock.return_value = 12
+                    clock_advanced.wait(timeout=5)
+                    self.assertTrue(stop.is_set())
+                    raise _WorkerStopped
+
+                yield SimpleNamespace(version="test-core", execute=execute)
+
+            with patch("agentlab.browsergym_store._BrowserGymWorker", worker):
+                receipt = self.store.run(workers=2, run_timeout=2)
+        self.assertEqual(
+            receipt, {"claimed": 2, "completed": 0, "discarded": 2, "run_deadline_reached": True}
+        )
+        self.assertEqual(self.store.verify()["failure_records"], 0)
+        self.assertEqual(self.store.status()["queued"], 2)
+        self.assertEqual(self.store.run()["completed"], 2)
+
+    def test_run_timeout_is_validated_even_with_no_cases_selected(self):
+        self.initialize()
+        with self.assertRaisesRegex(ValueError, "run timeout"):
+            self.store.run(limit=0, run_timeout=0)
 
     def test_rejects_tampered_attempt_state_even_before_starting_browser(self):
         self.initialize()

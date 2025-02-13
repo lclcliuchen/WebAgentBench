@@ -27,6 +27,7 @@ from .browsergym_coordinator import (
     DEFAULT_BROWSERGYM_PARALLEL_DEADLINE_SECONDS,
     MAX_BROWSERGYM_WORKERS,
     _LocalWorkers,
+    _RunDeadline,
 )
 from .browsergym_execution import (
     _TIMING_SCHEMA,
@@ -705,6 +706,7 @@ class BrowserGymRunStore(_LeasedStore):
         max_attempts=DEFAULT_BROWSERGYM_ATTEMPTS,
         retry_order="suite",
         worker_timeout=None,
+        run_timeout=None,
         workers=1,
         shard=(0, 1),
     ):
@@ -717,9 +719,16 @@ class BrowserGymRunStore(_LeasedStore):
                 f"BrowserGym workers must be an integer from 1 to {MAX_BROWSERGYM_WORKERS}"
             )
         shard = _validate_shard(shard)
-        if workers > 1 and worker_timeout is None:
-            worker_timeout = DEFAULT_BROWSERGYM_PARALLEL_DEADLINE_SECONDS
+        if run_timeout is not None and (
+            type(run_timeout) is not int or not 1 <= run_timeout <= 86_400
+        ):
+            raise ValueError("BrowserGym run timeout must be an integer from 1 to 86400 seconds")
+        if worker_timeout is None:
+            worker_timeout = run_timeout
+            if worker_timeout is None and workers > 1:
+                worker_timeout = DEFAULT_BROWSERGYM_PARALLEL_DEADLINE_SECONDS
         _validate_worker_timeout(worker_timeout)
+        deadline = _RunDeadline(run_timeout) if run_timeout is not None else None
         options = {
             "lease_seconds": lease_seconds,
             "worker_timeout": worker_timeout,
@@ -728,18 +737,30 @@ class BrowserGymRunStore(_LeasedStore):
             "shard": shard,
         }
         if workers == 1 or limit in (0, 1):
-            return self._run_available(limit=limit, **options)
+            receipt = self._run_available(limit=limit, stop=deadline, **options)
+        else:
+            group = _LocalWorkers(workers, limit, stop=deadline)
 
-        group = _LocalWorkers(workers, limit)
+            def worker():
+                with BrowserGymRunStore(self._path) as lane:
+                    return lane._run_available(limit=None, group=group, stop=group.stop, **options)
 
-        def worker():
-            with BrowserGymRunStore(self._path) as lane:
-                return lane._run_available(limit=None, group=group, **options)
-
-        return group.run(worker)
+            receipt = group.run(worker)
+        if deadline is not None:
+            receipt["run_deadline_reached"] = deadline.reached
+        return receipt
 
     def _run_available(
-        self, *, limit, lease_seconds, worker_timeout, attempt_limit, retry_order, shard, group=None
+        self,
+        *,
+        limit,
+        lease_seconds,
+        worker_timeout,
+        attempt_limit,
+        retry_order,
+        shard,
+        group=None,
+        stop=None,
     ):
         counts = {"claimed": 0, "completed": 0, "discarded": 0}
         with self._transaction(write=True):
@@ -747,7 +768,7 @@ class BrowserGymRunStore(_LeasedStore):
             self._check_queue(snapshot.suite)
             self._failures(snapshot)
             self._controls(snapshot)
-            if limit == 0:
+            if limit == 0 or (stop is not None and stop.is_set()):
                 return counts
             self._upgrade()
             if (
@@ -761,7 +782,7 @@ class BrowserGymRunStore(_LeasedStore):
         if packages != snapshot.packages:
             raise ValueError("BrowserGym worker package versions differ from the sealed workload")
         try:
-            with self._session(snapshot, worker_timeout, group.stop if group else None) as (
+            with self._session(snapshot, worker_timeout, stop) as (
                 version,
                 execute,
             ):
@@ -775,6 +796,8 @@ class BrowserGymRunStore(_LeasedStore):
                 }
                 skipped = []
                 while limit is None or counts["claimed"] < limit:
+                    if stop is not None and stop.is_set():
+                        break
                     if group is None:
                         claim = self._claim_next(
                             snapshot.suite,

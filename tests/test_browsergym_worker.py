@@ -247,3 +247,36 @@ class BrowserGymWorkerLiveTests(unittest.TestCase):
                 resumed.export().save(archive)
                 reference.save(direct)
                 self.assertEqual(archive.read_bytes(), direct.read_bytes())
+
+    def test_run_deadline_discards_only_the_active_native_case_and_keeps_it_retryable(self):
+        dataset, plan, suite = _inputs()
+        suite = replace(suite, cases=suite.cases[:2])
+        reference = run_browsergym_suite(dataset, plan, suite)
+        execute = _BrowserGymWorker.execute
+        stopped = []
+
+        with patch("agentlab.browsergym_coordinator.monotonic", return_value=100) as clock:
+
+            def freeze(worker, position, case_id, add_image):
+                if position == 1:
+                    stopped.append(worker._process)
+                    os.kill(worker._process.pid, signal.SIGSTOP)
+                    clock.return_value = 104
+                return execute(worker, position, case_id, add_image)
+
+            with (
+                tempfile.TemporaryDirectory() as directory,
+                BrowserGymRunStore(Path(directory) / "run.db", create=True) as store,
+            ):
+                store.initialize(dataset, plan, suite)
+                with patch.object(_BrowserGymWorker, "execute", freeze):
+                    receipt = store.run(run_timeout=4, worker_timeout=15)
+                self.assertEqual(receipt["completed"], 1)
+                self.assertEqual(receipt["discarded"], 1)
+                self.assertTrue(receipt["run_deadline_reached"])
+                self.assertEqual(stopped[0].poll(), -signal.SIGKILL)
+                self.assertEqual(store.verify()["failure_records"], 0)
+                self.assertEqual(store.verify()["timing_records"], 1)
+                self.assertEqual(store.status()["queued"], 1)
+                self.assertEqual(store.run(worker_timeout=15)["completed"], 1)
+                self.assertEqual(store.export().id, reference.id)

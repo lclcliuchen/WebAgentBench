@@ -3,16 +3,38 @@
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from threading import Event, Lock
+from time import monotonic
 
 MAX_BROWSERGYM_WORKERS = 2
 DEFAULT_BROWSERGYM_PARALLEL_DEADLINE_SECONDS = 60
 
 
+class _RunDeadline:
+    def __init__(self, seconds):
+        self._deadline = monotonic() + seconds
+        self._cancelled = Event()
+        self._reached = Event()
+
+    @property
+    def reached(self):
+        return self._reached.is_set()
+
+    def is_set(self):
+        if self._cancelled.is_set():
+            return True
+        if monotonic() >= self._deadline:
+            self._reached.set()
+        return self.reached
+
+    def set(self):
+        self._cancelled.set()
+
+
 class _LocalWorkers:
-    def __init__(self, workers, limit):
+    def __init__(self, workers, limit, *, stop=None):
         self.workers = workers
         self.limit = limit
-        self.stop = Event()
+        self.stop = Event() if stop is None else stop
         self._positions = []
         self._lock = Lock()
 
