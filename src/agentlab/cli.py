@@ -990,6 +990,9 @@ def _add_browsergym_store_commands(commands):
                 "--worker-timeout", type=int, metavar="SECONDS", help="supervise Chromium on POSIX"
             )
             command.add_argument(
+                "--run-timeout", type=int, metavar="SECONDS", help="bound the entire worker batch"
+            )
+            command.add_argument(
                 "--workers", type=int, choices=range(1, MAX_BROWSERGYM_WORKERS + 1), default=1
             )
             command.add_argument("--retry-failed", action="store_true")
@@ -1126,6 +1129,7 @@ def _browsergym_store(args):
             return store.run(
                 lease_seconds=args.lease_seconds,
                 worker_timeout=args.worker_timeout,
+                run_timeout=args.run_timeout,
                 workers=args.workers,
                 **selection,
             )

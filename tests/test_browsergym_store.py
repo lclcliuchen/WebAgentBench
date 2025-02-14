@@ -627,22 +627,18 @@ class BrowserGymStoreTests(unittest.TestCase):
         self.assertEqual(refused.exception.code, 2)
         self.assertIn("BrowserGym trace output must differ", errors.getvalue())
 
-    def test_cli_validates_worker_deadline_even_with_a_zero_case_limit(self):
+    def test_cli_validates_deadlines_even_with_a_zero_case_limit(self):
         self.initialize()
-        with redirect_stderr(StringIO()) as errors, self.assertRaises(SystemExit) as refused:
-            main(
-                [
-                    "benchmark",
-                    "browsergym-work",
-                    str(self.path),
-                    "--limit",
-                    "0",
-                    "--worker-timeout",
-                    "0",
-                ]
-            )
-        self.assertEqual(refused.exception.code, 2)
-        self.assertIn("worker timeout must be an integer", errors.getvalue())
+        command = ["benchmark", "browsergym-work", str(self.path), "--limit", "0"]
+        for kind in ("worker", "run"):
+            with (
+                self.subTest(kind=kind),
+                redirect_stderr(StringIO()) as errors,
+                self.assertRaises(SystemExit) as refused,
+            ):
+                main([*command, f"--{kind}-timeout", "0"])
+            self.assertEqual(refused.exception.code, 2)
+            self.assertIn(f"{kind} timeout must be an integer", errors.getvalue())
         self.assertEqual(self.started, [])
 
 
