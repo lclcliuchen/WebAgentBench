@@ -44,7 +44,8 @@ without recording an execution failure. Status reports queued, leased, expired,
 failed, and completed cases and shows the latest error category for each
 affected case. Verification checks the failure entries, fixture hashes, runtime
 bindings, and the relationship between screenshots, actions, and native rewards.
-Both commands work without installing the optional browser packages.
+`browsergym-status` and `browsergym-verify` work without installing the optional
+browser packages.
 
 With a small claim limit, use `--retry-order fewest-failures` to admit untried
 cases ahead of retries. Cases with the same number of failures keep their
@@ -82,6 +83,23 @@ cases keep their existing outcomes and restart uses the original seed.
 The parent renews each supervised claim while it waits for a response. The
 lease controls when another process can reclaim the case after renewals stop.
 The deadline still applies even if another SQLite connection holds a write lock.
+
+## Bound a complete worker batch
+
+```sh
+agentlab benchmark browsergym-work supervised.db --run-timeout 60 --worker-timeout 20
+agentlab benchmark browsergym-status supervised.db
+agentlab benchmark browsergym-work supervised.db --worker-timeout 20
+```
+
+On POSIX, `--run-timeout` gives all Chromium workers in the batch one elapsed
+time budget. When it expires, the coordinator stops supervised browser work
+and reports `run_deadline_reached`. Completed cases remain committed. An
+interrupted case returns to the queue without recording a case failure, so a
+later worker can start that case from its original seed. A shorter
+`--worker-timeout` still applies independently to startup and each case.
+If you supply only `--run-timeout`, its value also becomes the worker deadline.
+Database work and process cleanup can finish after the browser deadline.
 
 ## Inspect elapsed execution
 
