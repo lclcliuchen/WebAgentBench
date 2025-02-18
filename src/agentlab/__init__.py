@@ -113,6 +113,7 @@ from .browsergym_protocol_audit import (
     verify_browsergym_protocol_audit,
 )
 from .browsergym_review_ui import write_browsergym_review_ui
+from .browsergym_step_table import verify_browsergym_steps, write_browsergym_steps
 from .browsergym_store import BrowserGymRunStore
 from .browsergym_study import (
     BrowserGymStudy,
@@ -235,6 +236,7 @@ __all__ = [
     "verify_browsergym_model_comparison",
     "verify_browsergym_model_diagnostics",
     "verify_browsergym_protocol_audit",
+    "verify_browsergym_steps",
     "verify_browsergym_study",
     "verify_browsergym_study_cases",
     "verify_browsergym_study_inference",
@@ -245,6 +247,7 @@ __all__ = [
     "write_browsergym_review_ui",
     "write_browsergym_model_calls",
     "write_browsergym_model_diagnostics_html",
+    "write_browsergym_steps",
     "write_browsergym_study_cases",
     "write_miniwob_cases",
     "write_miniwob_steps",
