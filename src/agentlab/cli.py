@@ -135,6 +135,7 @@ from .browsergym_review_ui import (
     DEFAULT_BROWSERGYM_REVIEW_UI_BYTES,
     write_browsergym_review_ui,
 )
+from .browsergym_step_table import verify_browsergym_steps, write_browsergym_steps
 from .browsergym_store import (
     BROWSERGYM_RETRY_ORDERS,
     DEFAULT_BROWSERGYM_ATTEMPTS,
@@ -438,6 +439,14 @@ def _parser():
     _add_browsergym_store_commands(benchmark_commands)
     _add_browsergym_protocol_commands(benchmark_commands)
     _add_browsergym_model_commands(benchmark_commands)
+    for name, help_text in (
+        ("browsergym-export-steps", "export verified BrowserGym resets and transitions"),
+        ("browsergym-verify-steps", "recompute a saved BrowserGym step table byte for byte"),
+    ):
+        steps = benchmark_commands.add_parser(name, help=help_text)
+        steps.add_argument("archive", type=Path)
+        steps.add_argument("table", type=Path)
+        steps.add_argument("--case", dest="case_id")
     browsergym_review_args = benchmark_commands.add_parser(
         "browsergym-review", help="inspect verified BrowserGym observations and label templates"
     )
@@ -1602,6 +1611,13 @@ def _benchmark(args):
             _require_visual_output(args.png, (args.source,), label="BrowserGym review PNG")
             save_browsergym_review_png(source, args.png, case_id=args.case_id, step=args.step)
         return browsergym_review(source, case_id=args.case_id, step=args.step)
+    if command in ("browsergym-export-steps", "browsergym-verify-steps"):
+        if command == "browsergym-export-steps":
+            _require_visual_output(args.table, (args.archive,), label="BrowserGym step table")
+            step_operation = write_browsergym_steps
+        else:
+            step_operation = verify_browsergym_steps
+        return step_operation(BrowserGymTrace.load(args.archive), args.table, case_id=args.case_id)
     if command == "browsergym-review-ui":
         _require_visual_output(args.output, (args.source,), label="BrowserGym review page")
         source = BrowserGymTrace.load(args.source)

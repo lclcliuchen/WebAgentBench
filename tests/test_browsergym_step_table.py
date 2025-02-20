@@ -1,8 +1,10 @@
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,6 +12,7 @@ from test_browsergym import _cutoff_trace
 
 from agentlab import verify_browsergym_steps, write_browsergym_steps
 from agentlab.browsergym import _case_evidence, _identity, _Images, _verify_trace
+from agentlab.cli import main
 from agentlab.model import fingerprint
 
 
@@ -87,3 +90,21 @@ class BrowserGymStepTableTests(unittest.TestCase):
                 self.path.write_bytes(changed)
                 with self.assertRaisesRegex(ValueError, message):
                     verify_browsergym_steps(self.trace, self.path)
+
+    def test_cli_verifies_named_case_and_protects_its_archive(self):
+        archive = self.root / "trace.json"
+        self.trace.save(archive)
+        commands = ("browsergym-export-steps", "browsergym-verify-steps")
+        receipts = []
+        for name in commands:
+            with redirect_stdout(StringIO()) as output:
+                main(["benchmark", name, str(archive), str(self.path), "--case", "reset-only"])
+            receipts.append(json.loads(output.getvalue()))
+        self.assertEqual(receipts[0], receipts[1])
+        self.assertEqual(receipts[0]["selected_case_id"], "reset-only")
+        prior = archive.read_bytes()
+        with redirect_stderr(StringIO()) as errors, self.assertRaises(SystemExit) as refused:
+            main(["benchmark", commands[0], str(archive), str(archive)])
+        self.assertEqual(refused.exception.code, 2)
+        self.assertIn("output must differ", errors.getvalue())
+        self.assertEqual(archive.read_bytes(), prior)
