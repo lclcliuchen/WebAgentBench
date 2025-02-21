@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from test_browsergym import _cutoff_trace
+from test_browsergym_policy import _governed_cutoff
 
 from agentlab import verify_browsergym_steps, write_browsergym_steps
 from agentlab.browsergym import _case_evidence, _identity, _Images, _verify_trace
@@ -76,6 +77,17 @@ class BrowserGymStepTableTests(unittest.TestCase):
             write_browsergym_steps(self.trace, self.path)
         self.assertEqual(self.path.read_bytes(), prior)
         self.assertEqual(list(self.root.iterdir()), [self.path])
+
+    def test_observation_policy_preserves_which_rule_selected_each_action(self):
+        trace = _governed_cutoff()
+        receipt = write_browsergym_steps(trace, self.path)
+        rows = [json.loads(line) for line in self.path.read_bytes().splitlines()]
+        self.assertEqual(receipt, verify_browsergym_steps(trace, self.path))
+        self.assertIsNone(rows[0]["decision"])
+        self.assertEqual(rows[0]["goal"], trace.suite.cases[0].goal)
+        for index, row in enumerate(rows[1:]):
+            self.assertEqual(row["decision"]["rule"], 0)
+            self.assertEqual(row["decision"]["observation_id"], rows[index]["observation_id"])
 
     def test_verifier_rejects_edited_reordered_or_appended_rows(self):
         write_browsergym_steps(self.trace, self.path)
