@@ -73,6 +73,16 @@ def _compare_cases(before, after, previous_contracts, next_contracts, expected):
         }
 
 
+def _paired_traces(baseline, candidate):
+    previous, before, previous_contracts, expected = _snapshot(baseline)
+    current, after, next_contracts, _ = _snapshot(candidate)
+    for field in _ENVIRONMENT_FIELDS:
+        if previous[field] != current[field]:
+            raise ValueError(f"BrowserGym comparison requires matching {field} values")
+    rows = list(_compare_cases(before, after, previous_contracts, next_contracts, expected))
+    return previous, current, before, after, rows
+
+
 def _effect(value):
     if value is None:
         return None
@@ -153,13 +163,7 @@ def compare_browsergym_traces(
     if type(details) is not bool:
         raise ValueError("BrowserGym comparison details must be boolean")
     confidence = _confidence(confidence)
-    previous, before, previous_contracts, expected = _snapshot(baseline)
-    current, after, next_contracts, _ = _snapshot(candidate)
-    for field in _ENVIRONMENT_FIELDS:
-        if previous[field] != current[field]:
-            raise ValueError(f"BrowserGym comparison requires matching {field} values")
-
-    all_rows = list(_compare_cases(before, after, previous_contracts, next_contracts, expected))
+    previous, current, before, after, all_rows = _paired_traces(baseline, candidate)
     matched = [row for row in all_rows if row["exclusion"] is None]
     tasks = defaultdict(list)
     for row in matched:

@@ -68,6 +68,10 @@ from .browsergym_comparison import (
     compare_browsergym_traces,
     verify_browsergym_comparison,
 )
+from .browsergym_diagnostics import (
+    diagnose_browsergym_traces,
+    verify_browsergym_diagnostics,
+)
 from .browsergym_feedback import (
     BrowserGymFeedback,
     BrowserGymFeedbackRun,
@@ -204,6 +208,7 @@ __all__ = [
     "compare_miniwob_runs",
     "decode_viewport_png",
     "diagnose_browsergym_model_runs",
+    "diagnose_browsergym_traces",
     "evaluate_predictions",
     "evaluate_browsergym_policy_fit",
     "load_browser_study_analysis",
@@ -232,6 +237,7 @@ __all__ = [
     "verify_browser_study_cases",
     "verify_browser_variants",
     "verify_browsergym_comparison",
+    "verify_browsergym_diagnostics",
     "verify_browsergym_model_calls",
     "verify_browsergym_model_comparison",
     "verify_browsergym_model_diagnostics",
