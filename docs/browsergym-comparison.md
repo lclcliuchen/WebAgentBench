@@ -81,3 +81,24 @@ evidence in the archives without launching a browser. The comparison ID is a
 content checksum and verification independently recomputes the saved report
 with its original options. Use `browsergym-replay --rerun` when you need to
 repeat Chromium execution against the sealed fixture bytes.
+
+## Export observations and decisions
+
+```sh
+agentlab benchmark browsergym-export-steps "$work/baseline.json" "$work/steps.jsonl" \
+  --case stock-cutoff
+agentlab benchmark browsergym-verify-steps "$work/baseline.json" "$work/steps.jsonl" \
+  --case stock-cutoff
+```
+
+The table starts each case at observation index zero, including cases that stop
+without an action. Each following row gives the declared action, recorded
+reward and termination flags, observed state, and both observation checksums.
+The final row carries the native end reason. For an observation policy, the
+decision records the selected rule and the checksum of the prior observation.
+The screenshot checksum refers to a PNG in the source archive.
+
+Omit `--case` to export all recorded cases. The supplied `stock-cutoff` trace
+exports one reset and two transitions. Verification recomputes the same
+selection and checks every row. In Python, use `write_browsergym_steps` and
+`verify_browsergym_steps` for the same JSON Lines format.
