@@ -80,6 +80,10 @@ from .browsergym_comparison import (
     verify_browsergym_comparison,
 )
 from .browsergym_coordinator import MAX_BROWSERGYM_WORKERS
+from .browsergym_diagnostics import (
+    diagnose_browsergym_traces,
+    verify_browsergym_diagnostics,
+)
 from .browsergym_feedback import (
     BrowserGymFeedback,
     BrowserGymFeedbackRun,
@@ -510,12 +514,25 @@ def _parser():
     browsergym_verify_comparison = benchmark_commands.add_parser(
         "browsergym-verify-comparison", help="recompute a saved BrowserGym comparison"
     )
-    for comparison in (browsergym_compare, browsergym_verify_comparison):
+    browsergym_diagnose = benchmark_commands.add_parser(
+        "browsergym-diagnose", help="find the first behavioral difference between verified cases"
+    )
+    browsergym_verify_diagnostics = benchmark_commands.add_parser(
+        "browsergym-verify-diagnostics", help="recompute a saved BrowserGym diagnostic report"
+    )
+    for comparison in (
+        browsergym_compare,
+        browsergym_verify_comparison,
+        browsergym_diagnose,
+        browsergym_verify_diagnostics,
+    ):
         comparison.add_argument("baseline", type=Path)
         comparison.add_argument("candidate", type=Path)
     browsergym_compare.add_argument("--confidence", type=float, default=0.95)
     browsergym_compare.add_argument("--details", action="store_true")
     browsergym_verify_comparison.add_argument("report", type=Path)
+    browsergym_diagnose.add_argument("--case", dest="case_id")
+    browsergym_verify_diagnostics.add_argument("report", type=Path)
     study = benchmark_commands.add_parser("study", help="run a local browser study")
     study_commands = study.add_subparsers(dest="study_command", required=True)
     study_init = study_commands.add_parser("init", help="snapshot the study manifest and fixtures")
@@ -1654,6 +1671,14 @@ def _benchmark(args):
         return compare_browsergym_traces(
             baseline, candidate, confidence=args.confidence, details=args.details
         )
+    if command in ("browsergym-diagnose", "browsergym-verify-diagnostics"):
+        baseline = BrowserGymTrace.load(args.baseline)
+        candidate = BrowserGymTrace.load(args.candidate)
+        if command == "browsergym-verify-diagnostics":
+            return verify_browsergym_diagnostics(
+                baseline, candidate, load_browser_study_analysis(args.report)
+            )
+        return diagnose_browsergym_traces(baseline, candidate, case_id=args.case_id)
     if command == "miniwob":
         return run_miniwob(MiniWoBSuite.load(args.suite), args.assets)
     if command == "miniwob-audit":

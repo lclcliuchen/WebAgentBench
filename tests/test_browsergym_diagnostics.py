@@ -1,6 +1,11 @@
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from dataclasses import replace
 from hashlib import sha256
+from io import StringIO
+from pathlib import Path
 
 from test_browser_visual import _png
 from test_browsergym import _cutoff_trace
@@ -14,10 +19,29 @@ from agentlab import (
     verify_browsergym_diagnostics,
 )
 from agentlab.browsergym import _case_evidence
+from agentlab.cli import main
 from agentlab.model import fingerprint
 
 
 class BrowserGymDiagnosticsTests(unittest.TestCase):
+    def test_cli_recomputes_the_original_named_case_diagnosis_offline(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        baseline, candidate, report = [
+            directory / name for name in ("a.json", "b.json", "diff.json")
+        ]
+        _terminal_trace(accepted=True).save(baseline)
+        _terminal_trace(accepted=False).save(candidate)
+        arguments = (str(baseline), str(candidate))
+        with redirect_stdout(StringIO()) as output:
+            main(["benchmark", "browsergym-diagnose", *arguments, "--case", "stock-limit-success"])
+        report.write_text(output.getvalue())
+        with redirect_stdout(StringIO()) as check:
+            main(["benchmark", "browsergym-verify-diagnostics", *arguments, str(report)])
+        self.assertEqual(
+            json.loads(check.getvalue())["diagnostics_id"],
+            json.loads(report.read_text())["diagnostics_id"],
+        )
+
     def test_first_action_reports_both_typed_transition_checksums(self):
         baseline = _terminal_trace(accepted=True)
         candidate = _terminal_trace(accepted=False)
