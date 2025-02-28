@@ -82,6 +82,27 @@ content checksum and verification independently recomputes the saved report
 with its original options. Use `browsergym-replay --rerun` when you need to
 repeat Chromium execution against the sealed fixture bytes.
 
+## Find the first behavioral difference
+
+```sh
+agentlab benchmark browsergym-diagnose "$work/baseline.json" "$work/candidate.json" \
+  > "$work/diagnostics.json"
+agentlab benchmark browsergym-verify-diagnostics "$work/baseline.json" \
+  "$work/candidate.json" "$work/diagnostics.json"
+```
+
+The diagnostic uses the same case contracts and reset checks as the outcome
+comparison. For a matched case it reports how many transitions agree, then
+which fields first change. A difference may come from the action, reward or
+termination flags, observed state, screenshot, or the end of a transition
+sequence. It records the action index starting at zero and links both sides
+to their before and after observation and screenshot checksums.
+
+The example changes the first action in two of five matched cases.
+`stock-success` changes from `add` to `record`, and `routing-wrong` changes
+from `select-east` to `select-west`. The other three cases have the same
+behavior. Use `--case stock-success` to retain one case in a saved diagnostic.
+
 ## Export observations and decisions
 
 ```sh
