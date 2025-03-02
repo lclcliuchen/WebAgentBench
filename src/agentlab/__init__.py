@@ -72,6 +72,7 @@ from .browsergym_diagnostics import (
     diagnose_browsergym_traces,
     verify_browsergym_diagnostics,
 )
+from .browsergym_diagnostics_html import write_browsergym_diagnostics_html
 from .browsergym_feedback import (
     BrowserGymFeedback,
     BrowserGymFeedbackRun,
@@ -251,6 +252,7 @@ __all__ = [
     "verify_miniwob_steps",
     "write_browser_report",
     "write_browsergym_review_ui",
+    "write_browsergym_diagnostics_html",
     "write_browsergym_model_calls",
     "write_browsergym_model_diagnostics_html",
     "write_browsergym_steps",

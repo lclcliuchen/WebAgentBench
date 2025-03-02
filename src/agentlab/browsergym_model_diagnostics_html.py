@@ -1,46 +1,22 @@
 """Render archived BrowserGym decision differences in a standalone review."""
 
-from base64 import b64encode
-from hashlib import sha256
 from html import escape
 from typing import TextIO
 
-from .browser_html import _STYLE, _write_fields
-from .browser_visual_report import _MAX_REPORT_BYTES, _image, _ReportBuffer
+from .browser_html import _write_fields
+from .browser_visual_report import _MAX_REPORT_BYTES
+from .browsergym_diagnostics_html import (
+    _finish_review,
+    _frame,
+    _label,
+    _open_review,
+    _review_metrics,
+    _window,
+)
 from .browsergym_model import BrowserGymModelRun
 from .browsergym_model_diagnostics import diagnose_browsergym_model_runs
-from .browsergym_runtime import _HEIGHT, _WIDTH
-from .model import json_text
 
 DEFAULT_MODEL_DIAGNOSTICS_HTML_BYTES = 20 << 20
-_DIAGNOSTIC_STYLE = """
-.arms { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }
-.arm { padding: .8rem; border: 1px solid var(--line); border-radius: .3rem; min-width: 0; }
-figure { margin: .6rem 0; }
-img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); }
-figcaption { margin-top: .25rem; color: var(--muted); }
-"""
-
-
-def _label(value):
-    return value.replace("_", " ").capitalize()
-
-
-def _frame(output, trace, observation, caption):
-    output.write("<figure>")
-    _image(output, trace.png(observation["image_id"]), _WIDTH, _HEIGHT, caption)
-    output.write(f"<figcaption>{escape(caption)}</figcaption></figure>")
-    output.write("<details><summary>Observed values</summary>")
-    _write_fields(output, ((key, json_text(value)) for key, value in observation["values"].items()))
-    output.write("</details>")
-
-
-def _window(trace_case, position):
-    steps = trace_case["steps"]
-    preceding = steps[:position]
-    before = preceding[-1]["observation"] if preceding else trace_case["reset"]
-    after = steps[position]["observation"] if position < len(steps) else None
-    return before, after
 
 
 def _case(output, row, models, native):
@@ -131,36 +107,7 @@ def write_browsergym_model_diagnostics_html(
         arm: {case["id"]: case for case in run.trace.to_dict()["cases"]}
         for arm, run in models.items()
     }
-    style = _STYLE + _DIAGNOSTIC_STYLE
-    css_hash = b64encode(sha256(style.encode("utf-8")).digest()).decode("ascii")
-    output = _ReportBuffer(max_bytes)
-    output.write(
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
-        f"img-src data:; style-src 'sha256-{css_hash}'; base-uri 'none'; form-action 'none'\">"
-        f"<title>BrowserGym model review</title><style>{style}</style>"
-        "</head><body><main><h1>BrowserGym model review</h1>\n"
-    )
-    coverage = report["coverage"]
-    _write_fields(
-        output,
-        (
-            ("Paired cases", coverage["matched_cases"]),
-            ("Behavior changed", coverage["differing_cases"]),
-            ("Excluded cases", coverage["selected_cases"] - coverage["matched_cases"]),
-        ),
-        css="metrics",
-    )
+    output = _open_review("BrowserGym model review", max_bytes)
+    _review_metrics(output, report["coverage"])
     frames = sum(_case(output, row, models, native) for row in report["cases"])
-    output.write(
-        f"<p>Diagnostics ID <code>{report['diagnostics_id']}</code></p></main></body></html>\n"
-    )
-    destination.writelines(output.parts)
-    return {
-        "diagnostics_id": report["diagnostics_id"],
-        "case_id": case_id,
-        "cases": len(report["cases"]),
-        "embedded_frames": frames,
-        "html_bytes": output.byte_count,
-    }
+    return _finish_review(output, destination, report, case_id, frames)
