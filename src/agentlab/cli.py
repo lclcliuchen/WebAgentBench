@@ -84,6 +84,10 @@ from .browsergym_diagnostics import (
     diagnose_browsergym_traces,
     verify_browsergym_diagnostics,
 )
+from .browsergym_diagnostics_html import (
+    DEFAULT_BROWSERGYM_DIAGNOSTICS_HTML_BYTES,
+    write_browsergym_diagnostics_html,
+)
 from .browsergym_feedback import (
     BrowserGymFeedback,
     BrowserGymFeedbackRun,
@@ -520,11 +524,16 @@ def _parser():
     browsergym_verify_diagnostics = benchmark_commands.add_parser(
         "browsergym-verify-diagnostics", help="recompute a saved BrowserGym diagnostic report"
     )
+    browsergym_diagnostics_html = benchmark_commands.add_parser(
+        "browsergym-diagnostics-html",
+        help="write an offline review of paired BrowserGym screenshots",
+    )
     for comparison in (
         browsergym_compare,
         browsergym_verify_comparison,
         browsergym_diagnose,
         browsergym_verify_diagnostics,
+        browsergym_diagnostics_html,
     ):
         comparison.add_argument("baseline", type=Path)
         comparison.add_argument("candidate", type=Path)
@@ -533,6 +542,11 @@ def _parser():
     browsergym_verify_comparison.add_argument("report", type=Path)
     browsergym_diagnose.add_argument("--case", dest="case_id")
     browsergym_verify_diagnostics.add_argument("report", type=Path)
+    browsergym_diagnostics_html.add_argument("output", type=Path)
+    browsergym_diagnostics_html.add_argument("--case", dest="case_id")
+    browsergym_diagnostics_html.add_argument(
+        "--max-bytes", type=_nonnegative, default=DEFAULT_BROWSERGYM_DIAGNOSTICS_HTML_BYTES
+    )
     study = benchmark_commands.add_parser("study", help="run a local browser study")
     study_commands = study.add_subparsers(dest="study_command", required=True)
     study_init = study_commands.add_parser("init", help="snapshot the study manifest and fixtures")
@@ -1671,12 +1685,26 @@ def _benchmark(args):
         return compare_browsergym_traces(
             baseline, candidate, confidence=args.confidence, details=args.details
         )
-    if command in ("browsergym-diagnose", "browsergym-verify-diagnostics"):
+    if command in (
+        "browsergym-diagnose",
+        "browsergym-verify-diagnostics",
+        "browsergym-diagnostics-html",
+    ):
         baseline = BrowserGymTrace.load(args.baseline)
         candidate = BrowserGymTrace.load(args.candidate)
         if command == "browsergym-verify-diagnostics":
             return verify_browsergym_diagnostics(
                 baseline, candidate, load_browser_study_analysis(args.report)
+            )
+        if command == "browsergym-diagnostics-html":
+            _require_visual_output(
+                args.output, (args.baseline, args.candidate), label="BrowserGym review page"
+            )
+            return _publish_html(
+                args.output,
+                lambda stream: write_browsergym_diagnostics_html(
+                    baseline, candidate, stream, case_id=args.case_id, max_bytes=args.max_bytes
+                ),
             )
         return diagnose_browsergym_traces(baseline, candidate, case_id=args.case_id)
     if command == "miniwob":

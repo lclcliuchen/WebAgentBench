@@ -1,12 +1,17 @@
+import json
+import tempfile
 import unittest
 from base64 import b64encode
+from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
 from io import StringIO
+from pathlib import Path
 
 from test_browsergym import _cutoff_trace
 from test_browsergym_comparison import _reframe, _terminal_trace
 
 from agentlab import diagnose_browsergym_traces, write_browsergym_diagnostics_html
+from agentlab.cli import main
 
 
 class BrowserGymDiagnosticsHTMLTests(unittest.TestCase):
@@ -57,3 +62,27 @@ class BrowserGymDiagnosticsHTMLTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds its byte budget"):
             write_browsergym_diagnostics_html(baseline, candidate, destination, max_bytes=64)
         self.assertEqual(destination.getvalue(), "saved output")
+
+    def test_cli_atomically_publishes_the_selected_review_and_keeps_both_archives(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        baseline, candidate, destination = [
+            root / name for name in ("a.json", "b.json", "review.html")
+        ]
+        _terminal_trace(accepted=True).save(baseline)
+        _terminal_trace(accepted=False).save(candidate)
+        arguments = ["benchmark", "browsergym-diagnostics-html", str(baseline), str(candidate)]
+        with redirect_stdout(StringIO()) as output:
+            main([*arguments, str(destination), "--case", "stock-limit-success"])
+        self.assertEqual(json.loads(output.getvalue())["embedded_frames"], 3)
+        prior = destination.read_bytes()
+        old_archive = baseline.read_bytes()
+        for path, flags, error in (
+            (destination, ["--max-bytes", "64"], "exceeds its byte budget"),
+            (baseline, [], "output must differ"),
+        ):
+            with redirect_stderr(StringIO()) as failure, self.assertRaises(SystemExit) as stopped:
+                main([*arguments, str(path), *flags])
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertIn(error, failure.getvalue())
+        self.assertEqual(destination.read_bytes(), prior)
+        self.assertEqual(baseline.read_bytes(), old_archive)
