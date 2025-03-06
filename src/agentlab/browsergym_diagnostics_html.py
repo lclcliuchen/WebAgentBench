@@ -20,6 +20,13 @@ figure { margin: .6rem 0; }
 img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); }
 figcaption { margin-top: .25rem; color: var(--muted); }
 """
+_NATIVE_REVIEW_STYLE = """
+@media (max-width: 35rem) {
+  .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .metrics div { padding: .5rem; }
+  .fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr)); }
+}
+"""
 
 
 def _label(value):
@@ -43,8 +50,8 @@ def _window(trace_case, position):
     return before, after
 
 
-def _open_review(title, max_bytes):
-    style = _STYLE + _DIAGNOSTIC_STYLE
+def _open_review(title, max_bytes, *, extra_style=""):
+    style = _STYLE + _DIAGNOSTIC_STYLE + extra_style
     css_hash = b64encode(sha256(style.encode("utf-8")).digest()).decode("ascii")
     output = _ReportBuffer(max_bytes)
     title = escape(title)
@@ -172,7 +179,9 @@ def write_browsergym_diagnostics_html(
     records = {
         arm: {case["id"]: case for case in run.to_dict()["cases"]} for arm, run in traces.items()
     }
-    output = _open_review("BrowserGym transition review", max_bytes)
+    output = _open_review(
+        "BrowserGym transition review", max_bytes, extra_style=_NATIVE_REVIEW_STYLE
+    )
     _review_metrics(output, report["coverage"])
     frames = sum(_case(output, row, traces, records) for row in report["cases"])
     return _finish_review(output, destination, report, case_id, frames)
