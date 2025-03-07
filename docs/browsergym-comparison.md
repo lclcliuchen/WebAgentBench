@@ -103,6 +103,17 @@ The example changes the first action in two of five matched cases.
 from `select-east` to `select-west`. The other three cases have the same
 behavior. Use `--case stock-success` to retain one case in a saved diagnostic.
 
+```sh
+agentlab benchmark browsergym-diagnostics-html "$work/baseline.json" \
+  "$work/candidate.json" "$work/trajectory-review.html"
+```
+
+Open `trajectory-review.html` in a browser. For each changed case, it shows
+the shared viewport immediately before the difference and the two archived
+viewports after it. The final outcome and the reward at the changed step are
+listed separately. This example embeds six screenshots. The page works
+offline and keeps each case and observation panel accessible from the keyboard.
+
 ## Export observations and decisions
 
 ```sh
