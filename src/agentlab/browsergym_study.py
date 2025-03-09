@@ -186,6 +186,56 @@ def _recorded_cases(study, records):
         yield case, {arm: records[_scheduled_id(study_id, arm, case.case_id)] for arm in arms}
 
 
+def extract_browsergym_study_arm(
+    study: BrowserGymStudy, trace: BrowserGymTrace, arm: str, *, allow_partial=False
+) -> BrowserGymTrace:
+    """Restore one arm's original case IDs and verified native observations."""
+    if type(allow_partial) is not bool:
+        raise ValueError("BrowserGym study arm partial selection must be boolean")
+    study, verified, records, runtime = _checked_study_source(
+        study, trace, allow_partial=allow_partial
+    )
+    suites = dict(((study.baseline, study.cohort), *study.variants))
+    if not isinstance(arm, str) or arm not in suites:
+        raise ValueError(f"BrowserGym study has no declared arm {arm!r}")
+    selected = _arm_trace(study.id, arm, suites[arm], verified, records, runtime)
+    if selected is None:
+        raise ValueError(f"BrowserGym study arm {arm!r} has no recorded cases")
+    return selected
+
+
+def _arm_receipt(study, schedule, arm, selected):
+    recorded = _completed(selected)
+    return {
+        "study_id": study.id,
+        "schedule_trace_id": schedule.id,
+        "arm": arm,
+        "arm_trace_id": selected.id,
+        "recorded_cases": len(recorded),
+        "missing_cases": [
+            case.case_id for case in study.cohort.cases if case.case_id not in recorded
+        ],
+    }
+
+
+def verify_browsergym_study_arm(
+    study: BrowserGymStudy,
+    trace: BrowserGymTrace,
+    arm: str,
+    extracted: BrowserGymTrace,
+    *,
+    allow_partial=False,
+) -> dict:
+    """Rebuild an exported arm from its original interleaved workload archive."""
+    if not isinstance(extracted, BrowserGymTrace):
+        raise ValueError("BrowserGym study arm verification requires a portable extracted trace")
+    observed = _validated_evidence(extracted)
+    expected = extract_browsergym_study_arm(study, trace, arm, allow_partial=allow_partial)
+    if observed.id != expected.id:
+        raise ValueError("BrowserGym extracted study arm differs from recomputed evidence")
+    return _arm_receipt(study, trace, arm, expected)
+
+
 def compare_browsergym_study(
     study: BrowserGymStudy,
     trace: BrowserGymTrace,

@@ -8,7 +8,13 @@ from pathlib import Path
 
 from test_browsergym import _FIXTURE, _cutoff_trace
 
-from agentlab import BrowserGymStudy, compare_browsergym_study, verify_browsergym_study
+from agentlab import (
+    BrowserGymStudy,
+    compare_browsergym_study,
+    extract_browsergym_study_arm,
+    verify_browsergym_study,
+    verify_browsergym_study_arm,
+)
 from agentlab.browsergym import _case_evidence, _identity, _Images, _verify_trace
 from agentlab.cli import main
 
@@ -42,6 +48,32 @@ def _archive(*, recorded=(0, 1)):
 
 
 class BrowserGymStudyTests(unittest.TestCase):
+    def test_standalone_arm_matches_study_report_and_retains_original_case_ids(self):
+        study, scheduled = _archive()
+        report = compare_browsergym_study(study, scheduled)
+        control = extract_browsergym_study_arm(study, scheduled, "control")
+        pause = extract_browsergym_study_arm(study, scheduled, "pause")
+        self.assertEqual(control.id, _cutoff_trace().id)
+        self.assertEqual([case.case_id for case in pause.suite.cases], ["stock-cutoff"])
+        self.assertEqual(pause.id, report["trace_ids"]["pause"])
+        self.assertEqual(pause.to_dict()["cases"][0]["steps"], [])
+        verified = verify_browsergym_study_arm(study, scheduled, "pause", pause)
+        self.assertEqual(verified["schedule_trace_id"], scheduled.id)
+        self.assertEqual(verified["missing_cases"], [])
+        with self.assertRaisesRegex(ValueError, "differs from recomputed"):
+            verify_browsergym_study_arm(study, scheduled, "pause", control)
+
+    def test_partial_arm_requires_explicit_scope_and_recorded_cases(self):
+        study, partial = _archive(recorded=(1,))
+        with self.assertRaisesRegex(ValueError, "complete study schedule"):
+            extract_browsergym_study_arm(study, partial, "pause")
+        candidate = extract_browsergym_study_arm(study, partial, "pause", allow_partial=True)
+        self.assertEqual(candidate.suite.cases[0].case_id, "stock-cutoff")
+        with self.assertRaisesRegex(ValueError, "no recorded cases"):
+            extract_browsergym_study_arm(study, partial, "control", allow_partial=True)
+        with self.assertRaisesRegex(ValueError, "no declared arm"):
+            extract_browsergym_study_arm(study, partial, "unknown", allow_partial=True)
+
     def test_rotates_arms_with_identical_seeds_and_task_contracts(self):
         study = BrowserGymStudy.load(_FIXTURE / "study.json")
         cases = study.schedule().cases

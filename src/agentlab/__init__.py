@@ -123,7 +123,9 @@ from .browsergym_store import BrowserGymRunStore
 from .browsergym_study import (
     BrowserGymStudy,
     compare_browsergym_study,
+    extract_browsergym_study_arm,
     verify_browsergym_study,
+    verify_browsergym_study_arm,
 )
 from .browsergym_workload import BrowserGymWorkload
 from .comparison import compare_experiments
@@ -210,6 +212,7 @@ __all__ = [
     "decode_viewport_png",
     "diagnose_browsergym_model_runs",
     "diagnose_browsergym_traces",
+    "extract_browsergym_study_arm",
     "evaluate_predictions",
     "evaluate_browsergym_policy_fit",
     "load_browser_study_analysis",
@@ -245,6 +248,7 @@ __all__ = [
     "verify_browsergym_protocol_audit",
     "verify_browsergym_steps",
     "verify_browsergym_study",
+    "verify_browsergym_study_arm",
     "verify_browsergym_study_cases",
     "verify_browsergym_study_inference",
     "verify_miniwob_comparison",
