@@ -152,8 +152,11 @@ from .browsergym_store import (
 )
 from .browsergym_study import (
     BrowserGymStudy,
+    _arm_receipt,
     compare_browsergym_study,
+    extract_browsergym_study_arm,
     verify_browsergym_study,
+    verify_browsergym_study_arm,
 )
 from .browsergym_suite import _read_json
 from .browsergym_workload import BrowserGymWorkload
@@ -1097,6 +1100,16 @@ def _add_browsergym_store_commands(commands):
         command = commands.add_parser(name, help=help_text)
         for field in ("study", "archive", "table"):
             command.add_argument(field, type=Path)
+    for name, help_text in (
+        ("browsergym-study-export-arm", "extract one arm as a portable BrowserGym trace"),
+        ("browsergym-study-verify-arm", "compare an extracted arm with its original study archive"),
+    ):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("study", type=Path)
+        command.add_argument("archive", type=Path)
+        command.add_argument("arm")
+        command.add_argument("arm_trace", type=Path)
+        command.add_argument("--allow-partial", action="store_true")
 
 
 def _add_browsergym_protocol_commands(commands):
@@ -1576,6 +1589,25 @@ def _benchmark(args):
                 protocol, development, evaluation, _read_json(args.report)
             )
         return audit_browsergym_protocol(protocol, development, evaluation, details=args.details)
+    if command in ("browsergym-study-export-arm", "browsergym-study-verify-arm"):
+        study = BrowserGymStudy.load(args.study)
+        schedule = BrowserGymTrace.load(args.archive)
+        if command == "browsergym-study-verify-arm":
+            return verify_browsergym_study_arm(
+                study,
+                schedule,
+                args.arm,
+                BrowserGymTrace.load(args.arm_trace),
+                allow_partial=args.allow_partial,
+            )
+        _require_visual_output(
+            args.arm_trace, (args.study, args.archive), label="BrowserGym study arm trace"
+        )
+        extracted = extract_browsergym_study_arm(
+            study, schedule, args.arm, allow_partial=args.allow_partial
+        )
+        extracted.save(args.arm_trace)
+        return _arm_receipt(study, schedule, args.arm, extracted)
     if command in ("browsergym-study-export-cases", "browsergym-study-verify-cases"):
         study = BrowserGymStudy.load(args.study)
         trace = BrowserGymTrace.load(args.archive)

@@ -1,7 +1,7 @@
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
@@ -48,6 +48,37 @@ def _archive(*, recorded=(0, 1)):
 
 
 class BrowserGymStudyTests(unittest.TestCase):
+    def test_cli_exports_and_verifies_an_arm_without_replacing_the_schedule(self):
+        study, archived = _archive(recorded=(1,))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        manifest, source, destination = [
+            root / name for name in ("study.json", "source.json", "arm.json")
+        ]
+        manifest.write_text(json.dumps(study.to_dict()))
+        archived.save(source)
+        common = [str(manifest), str(source), "pause"]
+        receipts = []
+        for operation in ("browsergym-study-export-arm", "browsergym-study-verify-arm"):
+            with redirect_stdout(StringIO()) as output:
+                main(["benchmark", operation, *common, str(destination), "--allow-partial"])
+            receipts.append(json.loads(output.getvalue()))
+        self.assertEqual(receipts[0], receipts[1])
+        self.assertEqual(receipts[0]["recorded_cases"], 1)
+        prior = source.read_bytes()
+        with redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit) as denied:
+            main(
+                [
+                    "benchmark",
+                    "browsergym-study-export-arm",
+                    *common,
+                    str(source),
+                    "--allow-partial",
+                ]
+            )
+        self.assertEqual(denied.exception.code, 2)
+        self.assertIn("output must differ", error.getvalue())
+        self.assertEqual(source.read_bytes(), prior)
+
     def test_standalone_arm_matches_study_report_and_retains_original_case_ids(self):
         study, scheduled = _archive()
         report = compare_browsergym_study(study, scheduled)
