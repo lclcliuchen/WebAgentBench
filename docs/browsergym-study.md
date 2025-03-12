@@ -71,6 +71,25 @@ all arms. Python callers can use `BrowserGymStudy.load(path).schedule()` to
 initialize a `BrowserGymRunStore` and `compare_browsergym_study` to report on
 its exported trace. [Pairing and statistical details](browsergym-comparison.md)
 
+## Export one policy arm
+
+```sh
+agentlab benchmark browsergym-study-export-arm examples/browsergym/study.json \
+  policies-trace.json fixed fixed.json
+agentlab benchmark browsergym-study-export-arm examples/browsergym/study.json \
+  policies-trace.json observed observed.json
+agentlab benchmark browsergym-study-verify-arm examples/browsergym/study.json \
+  policies-trace.json observed observed.json
+agentlab benchmark browsergym-diagnostics-html fixed.json observed.json arm-review.html
+```
+
+Each arm restores the cohort's case IDs and retains its own recorded actions,
+observations, and screenshots. The receipt links the exported trace to the
+study and the original schedule archive. With `--allow-partial`, export and
+verification use the cases already recorded for the selected arm. The receipt
+lists the case IDs still missing from that arm. In Python, use
+`extract_browsergym_study_arm` and `verify_browsergym_study_arm`.
+
 ## Author a local task in Python
 
 The [book return example](../examples/browsergym/returns/study.py) creates its
