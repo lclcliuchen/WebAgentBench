@@ -127,6 +127,10 @@ from .browsergym_study import (
     verify_browsergym_study,
     verify_browsergym_study_arm,
 )
+from .browsergym_study_diagnostics import (
+    diagnose_browsergym_study,
+    verify_browsergym_study_diagnostics,
+)
 from .browsergym_workload import BrowserGymWorkload
 from .comparison import compare_experiments
 from .miniwob import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
@@ -211,6 +215,7 @@ __all__ = [
     "compare_miniwob_runs",
     "decode_viewport_png",
     "diagnose_browsergym_model_runs",
+    "diagnose_browsergym_study",
     "diagnose_browsergym_traces",
     "extract_browsergym_study_arm",
     "evaluate_predictions",
@@ -250,6 +255,7 @@ __all__ = [
     "verify_browsergym_study",
     "verify_browsergym_study_arm",
     "verify_browsergym_study_cases",
+    "verify_browsergym_study_diagnostics",
     "verify_browsergym_study_inference",
     "verify_miniwob_comparison",
     "verify_miniwob_cases",

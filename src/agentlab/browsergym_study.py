@@ -186,6 +186,22 @@ def _recorded_cases(study, records):
         yield case, {arm: records[_scheduled_id(study_id, arm, case.case_id)] for arm in arms}
 
 
+def _declared_arm(study, arm):
+    suites = dict(((study.baseline, study.cohort), *study.variants))
+    if not isinstance(arm, str) or arm not in suites:
+        raise ValueError(f"BrowserGym study has no declared arm {arm!r}")
+    return suites[arm]
+
+
+def _paired_coverage(planned, baseline, candidate):
+    return {
+        "both_recorded": sorted(baseline & candidate),
+        "baseline_only": sorted(baseline - candidate),
+        "candidate_only": sorted(candidate - baseline),
+        "neither_recorded": sorted(planned - (baseline | candidate)),
+    }
+
+
 def extract_browsergym_study_arm(
     study: BrowserGymStudy, trace: BrowserGymTrace, arm: str, *, allow_partial=False
 ) -> BrowserGymTrace:
@@ -195,10 +211,7 @@ def extract_browsergym_study_arm(
     study, verified, records, runtime = _checked_study_source(
         study, trace, allow_partial=allow_partial
     )
-    suites = dict(((study.baseline, study.cohort), *study.variants))
-    if not isinstance(arm, str) or arm not in suites:
-        raise ValueError(f"BrowserGym study has no declared arm {arm!r}")
-    selected = _arm_trace(study.id, arm, suites[arm], verified, records, runtime)
+    selected = _arm_trace(study.id, arm, _declared_arm(study, arm), verified, records, runtime)
     if selected is None:
         raise ValueError(f"BrowserGym study arm {arm!r} has no recorded cases")
     return selected
@@ -283,12 +296,7 @@ def compare_browsergym_study(
         completed_candidate = _completed(candidate_trace)
         joint = completed_baseline & completed_candidate
         if allow_partial:
-            progress[arm] = {
-                "both_recorded": sorted(joint),
-                "baseline_only": sorted(completed_baseline - joint),
-                "candidate_only": sorted(completed_candidate - joint),
-                "neither_recorded": sorted(planned - (completed_baseline | completed_candidate)),
-            }
+            progress[arm] = _paired_coverage(planned, completed_baseline, completed_candidate)
         if joint:
             left = (
                 baseline_trace
