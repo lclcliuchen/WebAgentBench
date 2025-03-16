@@ -158,6 +158,10 @@ from .browsergym_study import (
     verify_browsergym_study,
     verify_browsergym_study_arm,
 )
+from .browsergym_study_diagnostics import (
+    diagnose_browsergym_study,
+    verify_browsergym_study_diagnostics,
+)
 from .browsergym_suite import _read_json
 from .browsergym_workload import BrowserGymWorkload
 from .miniwob import (
@@ -1093,6 +1097,20 @@ def _add_browsergym_store_commands(commands):
     report.add_argument("--allow-partial", action="store_true")
     for command in (verify, verify_inference):
         command.add_argument("report", type=Path)
+    diagnose = commands.add_parser(
+        "browsergym-study-diagnose", help="locate changed trajectories within one sealed study"
+    )
+    verify_diagnosis = commands.add_parser(
+        "browsergym-study-verify-diagnostics", help="recompute a saved BrowserGym study diagnosis"
+    )
+    for command in (diagnose, verify_diagnosis):
+        command.add_argument("study", type=Path)
+        command.add_argument("archive", type=Path)
+    diagnose.add_argument("candidate_arm")
+    diagnose.add_argument("--baseline", dest="baseline_arm")
+    diagnose.add_argument("--case", dest="case_id")
+    diagnose.add_argument("--allow-partial", action="store_true")
+    verify_diagnosis.add_argument("report", type=Path)
     for name, help_text in (
         ("browsergym-study-export-cases", "export verified study outcomes as JSON Lines"),
         ("browsergym-study-verify-cases", "recompute and check a study outcome table"),
@@ -1589,6 +1607,21 @@ def _benchmark(args):
                 protocol, development, evaluation, _read_json(args.report)
             )
         return audit_browsergym_protocol(protocol, development, evaluation, details=args.details)
+    if command in ("browsergym-study-diagnose", "browsergym-study-verify-diagnostics"):
+        study = BrowserGymStudy.load(args.study)
+        schedule = BrowserGymTrace.load(args.archive)
+        if command == "browsergym-study-verify-diagnostics":
+            return verify_browsergym_study_diagnostics(
+                study, schedule, load_browser_study_analysis(args.report)
+            )
+        return diagnose_browsergym_study(
+            study,
+            schedule,
+            args.candidate_arm,
+            baseline_arm=args.baseline_arm,
+            case_id=args.case_id,
+            allow_partial=args.allow_partial,
+        )
     if command in ("browsergym-study-export-arm", "browsergym-study-verify-arm"):
         study = BrowserGymStudy.load(args.study)
         schedule = BrowserGymTrace.load(args.archive)

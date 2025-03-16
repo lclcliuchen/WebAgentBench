@@ -1,4 +1,9 @@
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
 
 from test_browsergym_study import _archive
 
@@ -8,10 +13,41 @@ from agentlab import (
     extract_browsergym_study_arm,
     verify_browsergym_study_diagnostics,
 )
+from agentlab.cli import main
 from agentlab.model import fingerprint
 
 
 class BrowserGymStudyDiagnosticsTests(unittest.TestCase):
+    def test_cli_recomputes_a_partial_pair_with_explicit_arm_selection(self):
+        study, partial = _archive(recorded=(1,))
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        manifest, evidence, report = [
+            directory / name for name in ("study.json", "run.json", "diagnosis.json")
+        ]
+        manifest.write_text(json.dumps(study.to_dict()))
+        partial.save(evidence)
+        input_paths = [str(manifest), str(evidence)]
+        with redirect_stdout(StringIO()) as output:
+            main(
+                [
+                    "benchmark",
+                    "browsergym-study-diagnose",
+                    *input_paths,
+                    "control",
+                    "--baseline",
+                    "pause",
+                    "--allow-partial",
+                ]
+            )
+        report.write_text(output.getvalue())
+        with redirect_stdout(StringIO()) as output:
+            main(["benchmark", "browsergym-study-verify-diagnostics", *input_paths, str(report)])
+        verified = json.loads(output.getvalue())
+        self.assertEqual(verified["progress"]["baseline_only"], ["stock-cutoff"])
+        self.assertEqual(
+            verified["diagnostics_id"], json.loads(report.read_text())["diagnostics_id"]
+        )
+
     def test_study_diagnosis_matches_the_individually_extracted_paired_traces(self):
         study, source = _archive()
         report = diagnose_browsergym_study(study, source, "pause", case_id="stock-cutoff")
