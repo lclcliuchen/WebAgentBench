@@ -65,6 +65,19 @@ cases with matching resets. If an arm has no joint observations, its comparison
 is empty until both arms produce evidence. Run verification with the trace
 that produced the report.
 
+```sh
+agentlab benchmark browsergym-study-diagnose examples/browsergym/study.json \
+  progress-trace.json observed --allow-partial > progress-diagnosis.json
+agentlab benchmark browsergym-study-verify-diagnostics examples/browsergym/study.json \
+  progress-trace.json progress-diagnosis.json
+```
+
+The diagnosis lists which cases each arm has recorded and locates the first
+behavioral difference for each pair with matching resets. If only one arm has
+recorded a case, the output shows its progress even before a pair is available.
+Use `--baseline` to choose a different arm and `--case` to focus on one cohort
+case. Omit `--allow-partial` when both arms come from the complete study trace.
+
 A cohort may include up to eight arms with distinct names. The compiled suite
 has the regular BrowserGym limits of 32 cases and 192 observation frames across
 all arms. Python callers can use `BrowserGymStudy.load(path).schedule()` to
