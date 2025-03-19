@@ -16,6 +16,7 @@ from .browsergym_suite import (
 from .model import _fields, fingerprint, json_text, load_json
 
 _VERSION = 1
+_BLOCK_VERSION = 2
 BROWSERGYM_PROTOCOL_PHASES = ("development", "evaluation")
 
 
@@ -62,6 +63,7 @@ class BrowserGymProtocol:
     tasks: tuple[_GymCase, ...]
     phases: tuple[tuple[str, tuple[int, ...]], ...]
     _variants_json: str
+    seeds_per_block: int | None = None
 
     @classmethod
     def load(cls, path: Path):
@@ -70,13 +72,17 @@ class BrowserGymProtocol:
 
     @classmethod
     def from_dict(cls, data):
-        """Validate both phase schedules using the regular BrowserGym bounds."""
+        """Validate each phase or study block using the regular BrowserGym bounds."""
+        version = data.get("schema_version") if isinstance(data, dict) else None
+        fields = {"schema_version", "name", "plan_id", "baseline", "tasks", "seeds", "variants"}
+        if version == _BLOCK_VERSION:
+            fields.add("seeds_per_block")
         _fields(
             data,
-            {"schema_version", "name", "plan_id", "baseline", "tasks", "seeds", "variants"},
+            fields,
             "BrowserGym protocol",
         )
-        if type(data["schema_version"]) is not int or data["schema_version"] != _VERSION:
+        if type(version) is not int or version not in (_VERSION, _BLOCK_VERSION):
             raise ValueError("Unsupported BrowserGym protocol schema version")
         variants = data["variants"]
         if not isinstance(variants, dict):
@@ -90,9 +96,14 @@ class BrowserGymProtocol:
             _templates(data["tasks"]),
             _phase_seeds(data["seeds"]),
             json_text(variants),
+            (
+                _bounded_int(data["seeds_per_block"], 1, _MAX_CASES, "BrowserGym seeds per block")
+                if version == _BLOCK_VERSION
+                else None
+            ),
         )
         for phase, _ in protocol.phases:
-            protocol.study(phase)
+            protocol.studies(phase)
         return protocol
 
     @property
@@ -101,7 +112,7 @@ class BrowserGymProtocol:
 
     def to_dict(self):
         """Return the task templates, seed assignments, and shared policy changes."""
-        return {
+        result = {
             "schema_version": _VERSION,
             "name": self.name,
             "plan_id": self.plan_id,
@@ -113,22 +124,48 @@ class BrowserGymProtocol:
             "seeds": {phase: list(seeds) for phase, seeds in self.phases},
             "variants": load_json(self._variants_json),
         }
+        if self.seeds_per_block is not None:
+            result.update(schema_version=_BLOCK_VERSION, seeds_per_block=self.seeds_per_block)
+        return result
 
-    def study(self, phase: str) -> BrowserGymStudy:
-        """Compile a phase into the standard resumable BrowserGym study format."""
+    def _seed_blocks(self, phase):
         phases = dict(self.phases)
         if not isinstance(phase, str) or phase not in phases:
             raise ValueError("Choose the BrowserGym protocol development or evaluation phase")
+        seeds = phases[phase]
+        size = self.seeds_per_block or len(seeds)
+        return tuple(seeds[start : start + size] for start in range(0, len(seeds), size))
+
+    def studies(self, phase: str) -> tuple[BrowserGymStudy, ...]:
+        """Compile each seed block of a phase into a bounded resumable study."""
+        return tuple(
+            self._compile_study(phase, seeds, block)
+            for block, seeds in enumerate(self._seed_blocks(phase))
+        )
+
+    def study(self, phase: str, *, block: int | None = None) -> BrowserGymStudy:
+        """Compile a single phase or select one zero-based block from it."""
+        groups = self._seed_blocks(phase)
+        if block is None:
+            if len(groups) != 1:
+                raise ValueError("BrowserGym protocol phase requires a block index")
+            block = 0
+        if type(block) is not int or not 0 <= block < len(groups):
+            raise ValueError(f"BrowserGym protocol block must be from 0 to {len(groups) - 1}")
+        return self._compile_study(phase, groups[block], block)
+
+    def _compile_study(self, phase, seeds, block):
         cases = tuple(
             replace(case, case_id=f"case-{index}-seed-{seed}", seed=seed)
-            for seed in phases[phase]
+            for seed in seeds
             for index, case in enumerate(self.tasks, start=1)
         )
         cohort = BrowserGymSuite(self.plan_id, cases)
+        suffix = "" if self.seeds_per_block is None else f"-block-{block}"
         return BrowserGymStudy.from_dict(
             {
                 "schema_version": 1,
-                "name": f"protocol-{self.id[:32]}-{phase}",
+                "name": f"protocol-{self.id[:32]}-{phase}{suffix}",
                 "baseline": self.baseline,
                 "cohort": cohort.to_dict(),
                 "variants": load_json(self._variants_json),

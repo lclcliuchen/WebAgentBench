@@ -20,6 +20,13 @@ from agentlab.cli import main
 _FIXTURE = Path(__file__).resolve().parents[1] / "examples" / "browsergym"
 
 
+def _blocked_definition():
+    body = BrowserGymProtocol.load(_FIXTURE / "protocol.json").to_dict()
+    body.update(schema_version=2, seeds_per_block=2)
+    body["seeds"]["evaluation"] = [241, 257, 271, 281, 313, 331, 349]
+    return body
+
+
 def _audit_inputs():
     source = _cutoff_trace()
     case = source.suite.cases[0].to_dict()
@@ -55,6 +62,34 @@ def _audit_inputs():
 
 
 class BrowserGymProtocolTests(unittest.TestCase):
+    def test_predeclared_seed_blocks_exceed_a_single_schedule_without_losing_cases(self):
+        protocol = BrowserGymProtocol.from_dict(_blocked_definition())
+        studies = protocol.studies("evaluation")
+        self.assertEqual([len(study.schedule().cases) for study in studies], [12, 12, 12, 6])
+        self.assertEqual(
+            [list(dict.fromkeys(case.seed for case in study.cohort.cases)) for study in studies],
+            [[241, 257], [271, 281], [313, 331], [349]],
+        )
+        self.assertEqual(
+            len({case.case_id for study in studies for case in study.cohort.cases}), 14
+        )
+        self.assertEqual(protocol.study("evaluation", block=2).id, studies[2].id)
+        self.assertEqual(protocol.study("development"), protocol.studies("development")[0])
+        self.assertEqual(BrowserGymProtocol.from_dict(protocol.to_dict()).id, protocol.id)
+        with self.assertRaisesRegex(ValueError, "requires a block index"):
+            protocol.study("evaluation")
+        with self.assertRaisesRegex(ValueError, "block must be from 0 to 3"):
+            protocol.study("evaluation", block=4)
+
+    def test_seed_blocks_apply_the_existing_case_budget_to_every_study(self):
+        body = _blocked_definition()
+        body["seeds_per_block"] = 6
+        with self.assertRaisesRegex(ValueError, "BrowserGym cases"):
+            BrowserGymProtocol.from_dict(body)
+        body["seeds_per_block"] = 0
+        with self.assertRaisesRegex(ValueError, "seeds per block"):
+            BrowserGymProtocol.from_dict(body)
+
     def test_compiles_seed_disjoint_studies_with_the_same_task_contracts(self):
         protocol = BrowserGymProtocol.load(_FIXTURE / "protocol.json")
         development, evaluation = (protocol.study(phase) for phase in ("development", "evaluation"))
@@ -63,6 +98,7 @@ class BrowserGymProtocolTests(unittest.TestCase):
         self.assertEqual({case.seed for case in evaluation.cohort.cases}, {102, 103})
         self.assertEqual({case.task_id for case in evaluation.cohort.cases}, {"stock", "routing"})
         self.assertEqual(len(development.schedule().cases), 12)
+        self.assertEqual(protocol.studies("evaluation"), (evaluation,))
         self.assertEqual(BrowserGymProtocol.from_dict(protocol.to_dict()).id, protocol.id)
         self.assertEqual(BrowserGymStudy.from_dict(evaluation.to_dict()).id, evaluation.id)
 
