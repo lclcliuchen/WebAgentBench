@@ -62,6 +62,23 @@ def _audit_inputs():
 
 
 class BrowserGymProtocolTests(unittest.TestCase):
+    def test_cli_lists_block_bindings_and_compiles_the_requested_study(self):
+        body = _blocked_definition()
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        manifest = directory / "blocked.json"
+        manifest.write_text(json.dumps(body))
+        common = [str(manifest), "evaluation"]
+        with redirect_stdout(StringIO()) as output:
+            main(["benchmark", "browsergym-protocol-blocks", *common])
+        index = json.loads(output.getvalue())
+        self.assertEqual(sum(row["scheduled_cases"] for row in index["blocks"]), 42)
+        with redirect_stdout(StringIO()) as output:
+            main(["benchmark", "browsergym-protocol-compile", *common, "--block", "3"])
+        study = BrowserGymStudy.from_dict(json.loads(output.getvalue()))
+        self.assertEqual(index["blocks"][3]["study_id"], study.id)
+        self.assertEqual(index["blocks"][3]["suite_id"], study.schedule().id)
+        self.assertEqual(index["blocks"][3]["seeds"], [349])
+
     def test_predeclared_seed_blocks_exceed_a_single_schedule_without_losing_cases(self):
         protocol = BrowserGymProtocol.from_dict(_blocked_definition())
         studies = protocol.studies("evaluation")

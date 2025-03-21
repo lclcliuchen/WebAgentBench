@@ -1136,6 +1136,12 @@ def _add_browsergym_protocol_commands(commands):
     )
     compile_study.add_argument("protocol", type=Path)
     compile_study.add_argument("phase", choices=BROWSERGYM_PROTOCOL_PHASES)
+    compile_study.add_argument("--block", type=_nonnegative)
+    blocks = commands.add_parser(
+        "browsergym-protocol-blocks", help="list the verified seed blocks for one protocol phase"
+    )
+    blocks.add_argument("protocol", type=Path)
+    blocks.add_argument("phase", choices=BROWSERGYM_PROTOCOL_PHASES)
     audit = commands.add_parser(
         "browsergym-protocol-audit", help="check observed reset overlap across protocol phases"
     )
@@ -1596,8 +1602,23 @@ def _benchmark(args):
         )
         merged.save(args.output)
         return {"trace_id": merged.id, "cases": len(merged.suite.cases)}
-    if command == "browsergym-protocol-compile":
-        return BrowserGymProtocol.load(args.protocol).study(args.phase).to_dict()
+    if command in ("browsergym-protocol-compile", "browsergym-protocol-blocks"):
+        protocol = BrowserGymProtocol.load(args.protocol)
+        if command == "browsergym-protocol-compile":
+            return protocol.study(args.phase, block=args.block).to_dict()
+        blocks = []
+        for index, study in enumerate(protocol.studies(args.phase)):
+            schedule = study.schedule()
+            blocks.append(
+                {
+                    "block": index,
+                    "study_id": study.id,
+                    "suite_id": schedule.id,
+                    "seeds": list(dict.fromkeys(case.seed for case in study.cohort.cases)),
+                    "scheduled_cases": len(schedule.cases),
+                }
+            )
+        return {"protocol_id": protocol.id, "phase": args.phase, "blocks": blocks}
     if command in ("browsergym-protocol-audit", "browsergym-protocol-verify-audit"):
         protocol = BrowserGymProtocol.load(args.protocol)
         development = BrowserGymTrace.load(args.development)
