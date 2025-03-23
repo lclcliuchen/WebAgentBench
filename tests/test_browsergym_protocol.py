@@ -27,28 +27,29 @@ def _blocked_definition():
     return body
 
 
-def _audit_inputs():
+def _audit_inputs(*, blocked=False):
     source = _cutoff_trace()
     case = source.suite.cases[0].to_dict()
-    protocol = BrowserGymProtocol.from_dict(
-        {
-            "schema_version": 1,
-            "name": "reset-overlap",
-            "plan_id": source.plan.id,
-            "baseline": "fixed",
-            "tasks": [{key: value for key, value in case.items() if key not in ("id", "seed")}],
-            "seeds": {"development": [3], "evaluation": [4, 5, 6]},
-            "variants": {"unchanged": {"tasks": {}}},
-        }
-    )
+    definition = {
+        "schema_version": 1,
+        "name": "reset-overlap",
+        "plan_id": source.plan.id,
+        "baseline": "fixed",
+        "tasks": [{key: value for key, value in case.items() if key not in ("id", "seed")}],
+        "seeds": {"development": [3], "evaluation": [4, 5, 6]},
+        "variants": {"unchanged": {"tasks": {}}},
+    }
+    if blocked:
+        definition.update(schema_version=2, seeds_per_block=1)
+    protocol = BrowserGymProtocol.from_dict(definition)
     original = source.to_dict()
     row = original["cases"][0]
     digest = row["reset"]["image_id"]
     images = _Images()
     images.add(digest, source.png(digest))
 
-    def build(phase):
-        suite = protocol.study(phase).schedule()
+    def build(study):
+        suite = study.schedule()
         cases = []
         for member in suite.cases:
             initial = row["reset"]
@@ -58,7 +59,12 @@ def _audit_inputs():
         report = _identity(source.dataset, source.plan, suite, original["runtime"], cases)
         return _verify_trace(source.dataset, source.plan, suite, report, images)
 
-    return protocol, build("development"), build("evaluation")
+    development, evaluation = (
+        tuple(map(build, protocol.studies(phase))) for phase in ("development", "evaluation")
+    )
+    if blocked:
+        return protocol, development, evaluation
+    return protocol, development[0], evaluation[0]
 
 
 class BrowserGymProtocolTests(unittest.TestCase):
@@ -180,6 +186,26 @@ class BrowserGymProtocolTests(unittest.TestCase):
         protocol, development, evaluation = _audit_inputs()
         with self.assertRaisesRegex(ValueError, "development trace is invalid"):
             audit_browsergym_protocol(protocol, evaluation, development)
+
+    def test_audit_retains_seed_overlap_across_verified_archive_blocks(self):
+        protocol, development, evaluation = _audit_inputs(blocked=True)
+        report = audit_browsergym_protocol(protocol, development, evaluation, details=True)
+        self.assertEqual(report["overlap"]["evaluation_cases_with_development_match"], 1)
+        self.assertEqual(
+            report["overlap"]["evaluation_cases_repeated_at_other_evaluation_seeds"], 2
+        )
+        self.assertEqual(report["phases"]["evaluation"]["scheduled_cases"], 6)
+        self.assertEqual([row["block"] for row in report["cases"]["evaluation"]], [0, 1, 2])
+        first, second, third = report["cases"]["evaluation"]
+        self.assertEqual(first["development_matches"], {"fixed": [3], "unchanged": [3]})
+        self.assertEqual(second["other_evaluation_seeds"], {"fixed": [6], "unchanged": [6]})
+        self.assertEqual(third["other_evaluation_seeds"], {"fixed": [5], "unchanged": [5]})
+        verified = verify_browsergym_protocol_audit(protocol, development, evaluation, report)
+        self.assertEqual(verified["trace_ids"]["evaluation"], [trace.id for trace in evaluation])
+        with self.assertRaisesRegex(ValueError, "requires all 3 evaluation block archives"):
+            audit_browsergym_protocol(protocol, development, evaluation[:-1])
+        with self.assertRaisesRegex(ValueError, "evaluation block 0 trace is invalid"):
+            audit_browsergym_protocol(protocol, development, evaluation[::-1])
 
     def test_cli_compiles_audit_phases_and_verifies_both_archives(self):
         protocol, development, evaluation = _audit_inputs()

@@ -1,6 +1,7 @@
 """Audit observed reset reuse across two sealed BrowserGym protocol phases."""
 
 from collections import defaultdict
+from collections.abc import Sequence
 
 from .browsergym import BrowserGymTrace, _reset_id
 from .browsergym_protocol import BROWSERGYM_PROTOCOL_PHASES, BrowserGymProtocol
@@ -8,13 +9,14 @@ from .browsergym_study import _checked_study_source, _recorded_cases
 from .model import fingerprint, json_text
 
 _FORMAT = "agentlab.browsergym-protocol-audit.v1"
+_BLOCK_FORMAT = "agentlab.browsergym-protocol-audit.v2"
 
 
-def _phase(protocol, phase, trace):
+def _block(study, trace, label):
     try:
-        study, archive, records, runtime = _checked_study_source(protocol.study(phase), trace)
+        study, archive, records, runtime = _checked_study_source(study, trace)
     except ValueError as error:
-        raise ValueError(f"BrowserGym protocol {phase} trace is invalid: {error}") from error
+        raise ValueError(f"BrowserGym protocol {label} trace is invalid: {error}") from error
     rows = [
         {
             "case_id": case.case_id,
@@ -37,6 +39,38 @@ def _phase(protocol, phase, trace):
     return summary, rows, runtime
 
 
+def _phase(protocol, phase, source):
+    blocks = protocol.studies(phase)
+    traces = (source,) if isinstance(source, BrowserGymTrace) else source
+    if not isinstance(traces, Sequence) or len(traces) != len(blocks):
+        raise ValueError(f"BrowserGym protocol requires all {len(blocks)} {phase} block archives")
+    if protocol.seeds_per_block is None:
+        return _block(blocks[0], traces[0], phase)
+
+    summaries, rows = [], []
+    runtime = None
+    for index, (study, trace) in enumerate(zip(blocks, traces, strict=True)):
+        summary, observed, actual = _block(study, trace, f"{phase} block {index}")
+        if runtime is not None and runtime != actual:
+            raise ValueError("BrowserGym protocol audit requires matching native runtimes")
+        runtime = actual
+        summaries.append({"block": index, **summary})
+        rows.extend({"block": index, **row} for row in observed)
+    return (
+        {
+            "blocks": summaries,
+            "seeds": sorted({row["seed"] for row in rows}),
+            "cases": len(rows),
+            "scheduled_cases": sum(summary["scheduled_cases"] for summary in summaries),
+            "cases_with_reset_disagreement": sum(
+                summary["cases_with_reset_disagreement"] for summary in summaries
+            ),
+        },
+        rows,
+        runtime,
+    )
+
+
 def _index(rows):
     seeds = defaultdict(set)
     for row in rows:
@@ -47,8 +81,8 @@ def _index(rows):
 
 def audit_browsergym_protocol(
     protocol: BrowserGymProtocol,
-    development: BrowserGymTrace,
-    evaluation: BrowserGymTrace,
+    development: BrowserGymTrace | Sequence[BrowserGymTrace],
+    evaluation: BrowserGymTrace | Sequence[BrowserGymTrace],
     *,
     details=False,
 ) -> dict:
@@ -56,8 +90,8 @@ def audit_browsergym_protocol(
 
     Args:
         protocol: Predeclared task templates and phase seed assignments.
-        development: Complete portable trace for the development schedule.
-        evaluation: Complete portable trace for the evaluation schedule.
+        development: Complete trace or ordered block traces for the development phase.
+        evaluation: Complete trace or ordered block traces for the evaluation phase.
         details: Include each case's semantic reset identities and matching seeds.
 
     Returns:
@@ -93,7 +127,7 @@ def audit_browsergym_protocol(
     reused = sum(bool(row["development_matches"]) for row in rows["evaluation"])
     repeated = sum(bool(row["other_evaluation_seeds"]) for row in rows["evaluation"])
     report = {
-        "format": _FORMAT,
+        "format": _FORMAT if protocol.seeds_per_block is None else _BLOCK_FORMAT,
         "protocol_id": protocol.id,
         "details": details,
         "runtime": runtimes["development"],
@@ -113,12 +147,16 @@ def audit_browsergym_protocol(
 
 def verify_browsergym_protocol_audit(
     protocol: BrowserGymProtocol,
-    development: BrowserGymTrace,
-    evaluation: BrowserGymTrace,
+    development: BrowserGymTrace | Sequence[BrowserGymTrace],
+    evaluation: BrowserGymTrace | Sequence[BrowserGymTrace],
     report: dict,
 ) -> dict:
     """Recompute the observed reset overlap from both original phase archives."""
-    if not isinstance(report, dict) or report.get("format") != _FORMAT or "details" not in report:
+    if (
+        not isinstance(report, dict)
+        or report.get("format") not in (_FORMAT, _BLOCK_FORMAT)
+        or "details" not in report
+    ):
         raise ValueError("Expected a BrowserGym protocol audit with its original options")
     actual = audit_browsergym_protocol(protocol, development, evaluation, details=report["details"])
     if json_text(actual) != json_text(report):
@@ -126,5 +164,12 @@ def verify_browsergym_protocol_audit(
     return {
         "audit_id": actual["audit_id"],
         "protocol_id": actual["protocol_id"],
-        "trace_ids": {phase: summary["trace_id"] for phase, summary in actual["phases"].items()},
+        "trace_ids": {
+            phase: (
+                summary["trace_id"]
+                if "trace_id" in summary
+                else [block["trace_id"] for block in summary["blocks"]]
+            )
+            for phase, summary in actual["phases"].items()
+        },
     }
