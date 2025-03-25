@@ -1151,6 +1151,8 @@ def _add_browsergym_protocol_commands(commands):
     for command in (audit, verify):
         for field in ("protocol", "development", "evaluation"):
             command.add_argument(field, type=Path)
+        for phase in BROWSERGYM_PROTOCOL_PHASES:
+            command.add_argument(f"--{phase}-block", type=Path, action="append", metavar="ARCHIVE")
     audit.add_argument("--details", action="store_true")
     verify.add_argument("report", type=Path)
 
@@ -1621,8 +1623,15 @@ def _benchmark(args):
         return {"protocol_id": protocol.id, "phase": args.phase, "blocks": blocks}
     if command in ("browsergym-protocol-audit", "browsergym-protocol-verify-audit"):
         protocol = BrowserGymProtocol.load(args.protocol)
-        development = BrowserGymTrace.load(args.development)
-        evaluation = BrowserGymTrace.load(args.evaluation)
+        phase_paths = (
+            (args.development, *(args.development_block or ())),
+            (args.evaluation, *(args.evaluation_block or ())),
+        )
+        for phase, paths in zip(BROWSERGYM_PROTOCOL_PHASES, phase_paths, strict=True):
+            count = len(protocol._seed_blocks(phase))
+            if len(paths) != count:
+                raise ValueError(f"BrowserGym protocol requires all {count} {phase} block archives")
+        development, evaluation = [tuple(map(BrowserGymTrace.load, paths)) for paths in phase_paths]
         if command == "browsergym-protocol-verify-audit":
             return verify_browsergym_protocol_audit(
                 protocol, development, evaluation, _read_json(args.report)

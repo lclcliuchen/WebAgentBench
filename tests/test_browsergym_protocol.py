@@ -207,6 +207,28 @@ class BrowserGymProtocolTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "evaluation block 0 trace is invalid"):
             audit_browsergym_protocol(protocol, development, evaluation[::-1])
 
+    def test_cli_audits_block_archives_in_their_declared_order(self):
+        protocol, development, evaluation = _audit_inputs(blocked=True)
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        manifest = directory / "protocol.json"
+        manifest.write_text(json.dumps(protocol.to_dict()))
+        source = directory / "development.json"
+        development[0].save(source)
+        blocks = [directory / f"evaluation-{index}.json" for index in range(len(evaluation))]
+        for path, trace in zip(blocks, evaluation, strict=True):
+            trace.save(path)
+        arguments = [str(manifest), str(source), str(blocks[0])]
+        for path in blocks[1:]:
+            arguments.extend(("--evaluation-block", str(path)))
+        with redirect_stdout(StringIO()) as output:
+            main(["benchmark", "browsergym-protocol-audit", *arguments, "--details"])
+        report = directory / "audit.json"
+        report.write_text(output.getvalue())
+        with redirect_stdout(StringIO()) as output:
+            main(["benchmark", "browsergym-protocol-verify-audit", *arguments, str(report)])
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["trace_ids"]["evaluation"], [trace.id for trace in evaluation])
+
     def test_cli_compiles_audit_phases_and_verifies_both_archives(self):
         protocol, development, evaluation = _audit_inputs()
         with tempfile.TemporaryDirectory() as directory:
