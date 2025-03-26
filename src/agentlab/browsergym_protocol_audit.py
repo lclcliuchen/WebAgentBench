@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Sequence
+from pathlib import Path
 
 from .browsergym import BrowserGymTrace, _reset_id
 from .browsergym_protocol import BROWSERGYM_PROTOCOL_PHASES, BrowserGymProtocol
@@ -10,12 +11,15 @@ from .model import fingerprint, json_text
 
 _FORMAT = "agentlab.browsergym-protocol-audit.v1"
 _BLOCK_FORMAT = "agentlab.browsergym-protocol-audit.v2"
+_PhaseSource = BrowserGymTrace | Path | Sequence[BrowserGymTrace | Path]
 
 
 def _block(study, trace, label):
     try:
+        if isinstance(trace, Path):
+            trace = BrowserGymTrace.load(trace)
         study, archive, records, runtime = _checked_study_source(study, trace)
-    except ValueError as error:
+    except (OSError, ValueError) as error:
         raise ValueError(f"BrowserGym protocol {label} trace is invalid: {error}") from error
     rows = [
         {
@@ -41,7 +45,7 @@ def _block(study, trace, label):
 
 def _phase(protocol, phase, source):
     blocks = protocol.studies(phase)
-    traces = (source,) if isinstance(source, BrowserGymTrace) else source
+    traces = (source,) if isinstance(source, (BrowserGymTrace, Path)) else source
     if not isinstance(traces, Sequence) or len(traces) != len(blocks):
         raise ValueError(f"BrowserGym protocol requires all {len(blocks)} {phase} block archives")
     if protocol.seeds_per_block is None:
@@ -81,8 +85,8 @@ def _index(rows):
 
 def audit_browsergym_protocol(
     protocol: BrowserGymProtocol,
-    development: BrowserGymTrace | Sequence[BrowserGymTrace],
-    evaluation: BrowserGymTrace | Sequence[BrowserGymTrace],
+    development: _PhaseSource,
+    evaluation: _PhaseSource,
     *,
     details=False,
 ) -> dict:
@@ -90,8 +94,8 @@ def audit_browsergym_protocol(
 
     Args:
         protocol: Predeclared task templates and phase seed assignments.
-        development: Complete trace or ordered block traces for the development phase.
-        evaluation: Complete trace or ordered block traces for the evaluation phase.
+        development: Complete development trace or ordered block traces or archive paths.
+        evaluation: Complete evaluation trace or ordered block traces or archive paths.
         details: Include each case's semantic reset identities and matching seeds.
 
     Returns:
@@ -147,8 +151,8 @@ def audit_browsergym_protocol(
 
 def verify_browsergym_protocol_audit(
     protocol: BrowserGymProtocol,
-    development: BrowserGymTrace | Sequence[BrowserGymTrace],
-    evaluation: BrowserGymTrace | Sequence[BrowserGymTrace],
+    development: _PhaseSource,
+    evaluation: _PhaseSource,
     report: dict,
 ) -> dict:
     """Recompute the observed reset overlap from both original phase archives."""

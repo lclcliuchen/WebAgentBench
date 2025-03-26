@@ -1631,7 +1631,7 @@ def _benchmark(args):
             count = len(protocol._seed_blocks(phase))
             if len(paths) != count:
                 raise ValueError(f"BrowserGym protocol requires all {count} {phase} block archives")
-        development, evaluation = [tuple(map(BrowserGymTrace.load, paths)) for paths in phase_paths]
+        development, evaluation = phase_paths
         if command == "browsergym-protocol-verify-audit":
             return verify_browsergym_protocol_audit(
                 protocol, development, evaluation, _read_json(args.report)

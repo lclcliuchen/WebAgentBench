@@ -1,7 +1,7 @@
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 
@@ -217,6 +217,18 @@ class BrowserGymProtocolTests(unittest.TestCase):
         blocks = [directory / f"evaluation-{index}.json" for index in range(len(evaluation))]
         for path, trace in zip(blocks, evaluation, strict=True):
             trace.save(path)
+        with redirect_stderr(StringIO()) as errors, self.assertRaises(SystemExit) as stopped:
+            main(
+                [
+                    "benchmark",
+                    "browsergym-protocol-audit",
+                    str(manifest),
+                    str(source),
+                    str(directory / "missing.json"),
+                ]
+            )
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("requires all 3 evaluation block archives", errors.getvalue())
         arguments = [str(manifest), str(source), str(blocks[0])]
         for path in blocks[1:]:
             arguments.extend(("--evaluation-block", str(path)))
@@ -228,6 +240,8 @@ class BrowserGymProtocolTests(unittest.TestCase):
             main(["benchmark", "browsergym-protocol-verify-audit", *arguments, str(report)])
         result = json.loads(output.getvalue())
         self.assertEqual(result["trace_ids"]["evaluation"], [trace.id for trace in evaluation])
+        loaded_directly = audit_browsergym_protocol(protocol, source, blocks, details=True)
+        self.assertEqual(loaded_directly, json.loads(report.read_text()))
 
     def test_cli_compiles_audit_phases_and_verifies_both_archives(self):
         protocol, development, evaluation = _audit_inputs()
