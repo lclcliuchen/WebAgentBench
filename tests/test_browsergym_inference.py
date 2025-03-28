@@ -21,6 +21,10 @@ from agentlab.cli import main
 
 
 class BrowserGymInferenceTests(unittest.TestCase):
+    def test_exact_sign_flip_handles_a_full_phase_of_unequal_seed_effects(self):
+        effects = tuple(Fraction(index, index + 2) for index in range(1, 33))
+        self.assertEqual(_sign_flip_p(effects), Fraction(1, 1 << 31))
+
     def test_cli_exports_and_verifies_inference_with_local_artifacts(self):
         study, trace = _archive()
         with tempfile.TemporaryDirectory() as directory:

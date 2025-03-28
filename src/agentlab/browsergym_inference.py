@@ -1,7 +1,10 @@
 """Estimate paired BrowserGym policy effects on a common reset cohort."""
 
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from fractions import Fraction
+from itertools import accumulate
+from math import lcm
 
 from .browser_study_analysis import _confidence, _holm_adjust
 from .browsergym import BrowserGymTrace
@@ -12,19 +15,38 @@ from .model import fingerprint, json_text
 _FORMAT = "agentlab.browsergym-study-inference.v1"
 
 
-def _sign_flip_p(differences):
-    if not differences:
-        return None
-    distribution = Counter({Fraction(): 1})
-    for magnitude in (abs(value) for value in differences if value):
+def _signed_totals(weights):
+    distribution = Counter({0: 1})
+    for magnitude in weights:
         updated = Counter()
         for total, count in distribution.items():
             updated[total + magnitude] += count
             updated[total - magnitude] += count
         distribution = updated
+    return distribution
+
+
+def _sign_flip_p(differences):
+    if not differences:
+        return None
     observed = abs(sum(differences, Fraction()))
-    extreme = sum(count for total, count in distribution.items() if abs(total) >= observed)
-    return Fraction(extreme, distribution.total())
+    if observed == 0:
+        return Fraction(1)
+
+    scale = lcm(*(value.denominator for value in differences))
+    threshold = int(observed * scale)
+    weights = [int(abs(value) * scale) for value in differences if value]
+    half = len(weights) // 2
+    left = _signed_totals(weights[:half])
+    right = _signed_totals(weights[half:])
+    totals, counts = zip(*sorted(right.items()), strict=True)
+    cumulative = (0, *accumulate(counts))
+    extreme = 0
+    for total, multiplicity in left.items():
+        below = cumulative[bisect_right(totals, -threshold - total)]
+        above = cumulative[-1] - cumulative[bisect_left(totals, threshold - total)]
+        extreme += multiplicity * (below + above)
+    return Fraction(extreme, 1 << len(weights))
 
 
 def _seed_effects(pairs):
