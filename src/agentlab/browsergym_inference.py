@@ -13,6 +13,13 @@ from .browsergym_study import BrowserGymStudy, _checked_study_source, _recorded_
 from .model import fingerprint, json_text
 
 _FORMAT = "agentlab.browsergym-study-inference.v1"
+_PAIRED_METHOD = {
+    "cohort": "identical_native_reset_across_all_arms",
+    "effect": "equal_weight_mean_of_paired_seed_success_differences",
+    "paired_test": "two_sided_exact_seed_sign_flip",
+    "multiplicity": "holm_step_down_over_declared_variants",
+    "assumptions": "independent_seed_clusters_and_sign_symmetry_under_the_null",
+}
 
 
 def _signed_totals(weights):
@@ -102,6 +109,18 @@ def _comparison(rows, baseline, candidate, confidence):
     }
 
 
+def _arm_comparisons(rows, baseline, variants, confidence):
+    comparisons = {arm: _comparison(rows, baseline, arm, confidence) for arm in variants}
+    adjusted = _holm_adjust({arm: row["paired_probability"] for arm, row in comparisons.items()})
+    alpha = 1 - Fraction(str(confidence))
+    for arm, probability in adjusted.items():
+        comparisons[arm]["holm_adjusted_p"] = probability
+        comparisons[arm]["reject_at_family_level"] = (
+            None if probability is None else Fraction(probability) <= alpha
+        )
+    return comparisons
+
+
 def analyze_browsergym_study(
     study: BrowserGymStudy, trace: BrowserGymTrace, *, confidence=0.95, details=False
 ) -> dict:
@@ -125,16 +144,9 @@ def analyze_browsergym_study(
     study, verified, records, _ = _checked_study_source(study, trace)
     rows = _cohort(study, verified, records)
     common = [row for row in rows if not row["reset_mismatches"]]
-    comparisons = {
-        arm: _comparison(common, study.baseline, arm, confidence) for arm, _ in study.variants
-    }
-    adjusted = _holm_adjust({arm: row["paired_probability"] for arm, row in comparisons.items()})
-    alpha = 1 - Fraction(str(confidence))
-    for arm, probability in adjusted.items():
-        comparisons[arm]["holm_adjusted_p"] = probability
-        comparisons[arm]["reject_at_family_level"] = (
-            None if probability is None else Fraction(probability) <= alpha
-        )
+    comparisons = _arm_comparisons(
+        common, study.baseline, (arm for arm, _ in study.variants), confidence
+    )
     report = {
         "format": _FORMAT,
         "study_id": study.id,
@@ -142,13 +154,7 @@ def analyze_browsergym_study(
         "baseline": study.baseline,
         "confidence": confidence,
         "details": details,
-        "method": {
-            "cohort": "identical_native_reset_across_all_arms",
-            "effect": "equal_weight_mean_of_paired_seed_success_differences",
-            "paired_test": "two_sided_exact_seed_sign_flip",
-            "multiplicity": "holm_step_down_over_declared_variants",
-            "assumptions": "independent_seed_clusters_and_sign_symmetry_under_the_null",
-        },
+        "method": dict(_PAIRED_METHOD),
         "coverage": {
             "planned_cases": len(rows),
             "matched_cases": len(common),

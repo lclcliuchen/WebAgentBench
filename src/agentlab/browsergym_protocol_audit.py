@@ -14,13 +14,17 @@ _BLOCK_FORMAT = "agentlab.browsergym-protocol-audit.v2"
 _PhaseSource = BrowserGymTrace | Path | Sequence[BrowserGymTrace | Path]
 
 
-def _block(study, trace, label):
+def _checked_block(study, trace, label):
     try:
         if isinstance(trace, Path):
             trace = BrowserGymTrace.load(trace)
-        study, archive, records, runtime = _checked_study_source(study, trace)
+        return _checked_study_source(study, trace)
     except (OSError, ValueError) as error:
         raise ValueError(f"BrowserGym protocol {label} trace is invalid: {error}") from error
+
+
+def _block(study, trace, label):
+    study, archive, records, runtime = _checked_block(study, trace, label)
     rows = [
         {
             "case_id": case.case_id,
@@ -43,17 +47,23 @@ def _block(study, trace, label):
     return summary, rows, runtime
 
 
-def _phase(protocol, phase, source):
+def _phase_blocks(protocol, phase, source):
     blocks = protocol.studies(phase)
     traces = (source,) if isinstance(source, (BrowserGymTrace, Path)) else source
     if not isinstance(traces, Sequence) or len(traces) != len(blocks):
         raise ValueError(f"BrowserGym protocol requires all {len(blocks)} {phase} block archives")
+    return zip(blocks, traces, strict=True)
+
+
+def _phase(protocol, phase, source):
+    blocks = _phase_blocks(protocol, phase, source)
     if protocol.seeds_per_block is None:
-        return _block(blocks[0], traces[0], phase)
+        study, trace = next(blocks)
+        return _block(study, trace, phase)
 
     summaries, rows = [], []
     runtime = None
-    for index, (study, trace) in enumerate(zip(blocks, traces, strict=True)):
+    for index, (study, trace) in enumerate(blocks):
         summary, observed, actual = _block(study, trace, f"{phase} block {index}")
         if runtime is not None and runtime != actual:
             raise ValueError("BrowserGym protocol audit requires matching native runtimes")

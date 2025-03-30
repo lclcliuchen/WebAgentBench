@@ -117,6 +117,10 @@ from .browsergym_protocol_audit import (
     audit_browsergym_protocol,
     verify_browsergym_protocol_audit,
 )
+from .browsergym_protocol_inference import (
+    analyze_browsergym_protocol_phase,
+    verify_browsergym_protocol_inference,
+)
 from .browsergym_review_ui import write_browsergym_review_ui
 from .browsergym_step_table import verify_browsergym_steps, write_browsergym_steps
 from .browsergym_store import BrowserGymRunStore
@@ -198,6 +202,7 @@ __all__ = [
     "Trial",
     "VisualTargetGeometry",
     "analyze_browser_study",
+    "analyze_browsergym_protocol_phase",
     "analyze_browsergym_study",
     "audit_miniwob_registry",
     "audit_browsergym_protocol",
@@ -251,6 +256,7 @@ __all__ = [
     "verify_browsergym_model_comparison",
     "verify_browsergym_model_diagnostics",
     "verify_browsergym_protocol_audit",
+    "verify_browsergym_protocol_inference",
     "verify_browsergym_steps",
     "verify_browsergym_study",
     "verify_browsergym_study_arm",
