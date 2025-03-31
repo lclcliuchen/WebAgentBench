@@ -139,6 +139,10 @@ from .browsergym_protocol_audit import (
     audit_browsergym_protocol,
     verify_browsergym_protocol_audit,
 )
+from .browsergym_protocol_inference import (
+    analyze_browsergym_protocol_phase,
+    verify_browsergym_protocol_inference,
+)
 from .browsergym_review_ui import (
     DEFAULT_BROWSERGYM_REVIEW_UI_BYTES,
     write_browsergym_review_ui,
@@ -1155,6 +1159,23 @@ def _add_browsergym_protocol_commands(commands):
             command.add_argument(f"--{phase}-block", type=Path, action="append", metavar="ARCHIVE")
     audit.add_argument("--details", action="store_true")
     verify.add_argument("report", type=Path)
+    infer = commands.add_parser(
+        "browsergym-protocol-infer", help="compare a complete phase across all its study blocks"
+    )
+    verify_inference = commands.add_parser(
+        "browsergym-protocol-verify-inference", help="recompute a saved protocol inference report"
+    )
+    for command in (infer, verify_inference):
+        command.add_argument("protocol", type=Path)
+        if command is infer:
+            command.add_argument("phase", choices=BROWSERGYM_PROTOCOL_PHASES)
+        command.add_argument("archive", type=Path)
+        command.add_argument("--block", type=Path, action="append", metavar="ARCHIVE")
+        command.add_argument("--development-archive", type=Path, action="append", metavar="ARCHIVE")
+    infer.add_argument("--novel-only", action="store_true")
+    infer.add_argument("--confidence", type=float, default=0.95)
+    infer.add_argument("--details", action="store_true")
+    verify_inference.add_argument("report", type=Path)
 
 
 def _browsergym_database_paths(path):
@@ -1637,6 +1658,22 @@ def _benchmark(args):
                 protocol, development, evaluation, _read_json(args.report)
             )
         return audit_browsergym_protocol(protocol, development, evaluation, details=args.details)
+    if command in ("browsergym-protocol-infer", "browsergym-protocol-verify-inference"):
+        protocol = BrowserGymProtocol.load(args.protocol)
+        source = (args.archive, *(args.block or ()))
+        if command == "browsergym-protocol-verify-inference":
+            return verify_browsergym_protocol_inference(
+                protocol, source, _read_json(args.report), development=args.development_archive
+            )
+        return analyze_browsergym_protocol_phase(
+            protocol,
+            args.phase,
+            source,
+            development=args.development_archive,
+            novel_only=args.novel_only,
+            confidence=args.confidence,
+            details=args.details,
+        )
     if command in ("browsergym-study-diagnose", "browsergym-study-verify-diagnostics"):
         study = BrowserGymStudy.load(args.study)
         schedule = BrowserGymTrace.load(args.archive)

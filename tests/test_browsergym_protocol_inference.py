@@ -1,4 +1,9 @@
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
 
 from test_browsergym_protocol import _audit_inputs
 
@@ -7,10 +12,51 @@ from agentlab import (
     analyze_browsergym_study,
     verify_browsergym_protocol_inference,
 )
+from agentlab.cli import main
 from agentlab.model import fingerprint
 
 
 class BrowserGymProtocolInferenceTests(unittest.TestCase):
+    def test_cli_recomputes_novelty_from_all_phase_and_development_archives(self):
+        protocol, development, evaluation = _audit_inputs(blocked=True)
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        manifest, before, report = [
+            directory / name for name in ("protocol.json", "dev.json", "inference.json")
+        ]
+        manifest.write_text(json.dumps(protocol.to_dict()))
+        development[0].save(before)
+        blocks = [directory / f"eval-{index}.json" for index in range(len(evaluation))]
+        for path, trace in zip(blocks, evaluation, strict=True):
+            trace.save(path)
+        options = ["--development-archive", str(before)]
+        for path in blocks[1:]:
+            options.extend(("--block", str(path)))
+        with redirect_stdout(StringIO()) as written:
+            main(
+                [
+                    "benchmark",
+                    "browsergym-protocol-infer",
+                    str(manifest),
+                    "evaluation",
+                    str(blocks[0]),
+                    *options,
+                    "--novel-only",
+                ]
+            )
+        report.write_text(written.getvalue())
+        with redirect_stdout(StringIO()) as verified:
+            main(
+                [
+                    "benchmark",
+                    "browsergym-protocol-verify-inference",
+                    str(manifest),
+                    str(blocks[0]),
+                    str(report),
+                    *options,
+                ]
+            )
+        self.assertEqual(json.loads(verified.getvalue())["coverage"]["matched_cases"], 2)
+
     def test_evaluation_across_blocks_excludes_semantic_development_reuse_when_requested(self):
         protocol, development, evaluation = _audit_inputs(blocked=True)
         all_cases = analyze_browsergym_protocol_phase(
