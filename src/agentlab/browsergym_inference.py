@@ -6,9 +6,9 @@ from fractions import Fraction
 from itertools import accumulate
 from math import lcm
 
-from .browser_study_analysis import _confidence, _holm_adjust
+from .browser_study_analysis import _confidence, _holm_adjust, _seed_direction
 from .browsergym import BrowserGymTrace
-from .browsergym_comparison import _matched_stats, _outcome, _passed
+from .browsergym_comparison import _effect, _matched_stats, _outcome, _passed
 from .browsergym_study import BrowserGymStudy, _checked_study_source, _recorded_cases
 from .model import fingerprint, json_text
 
@@ -85,7 +85,7 @@ def _cohort(study, trace, records):
     return rows
 
 
-def _comparison(rows, baseline, candidate, confidence):
+def _comparison(rows, baseline, candidate, confidence, seed_groups=None):
     pairs = [
         {
             "seed": row["seed"],
@@ -95,8 +95,14 @@ def _comparison(rows, baseline, candidate, confidence):
         for row in rows
     ]
     effects = _seed_effects(pairs)
-    probability = _sign_flip_p(tuple(effects.values()))
-    return {
+    if seed_groups is None:
+        values = tuple(effects.values())
+    else:
+        values = tuple(
+            sum((effects[seed] for seed in seeds), Fraction()) / len(seeds) for seeds in seed_groups
+        )
+    probability = _sign_flip_p(values)
+    result = {
         "matched": _matched_stats(pairs, confidence),
         "seed_effects": [
             {"seed": seed, "delta_exact": [value.numerator, value.denominator]}
@@ -107,10 +113,23 @@ def _comparison(rows, baseline, candidate, confidence):
             [probability.numerator, probability.denominator] if probability is not None else None
         ),
     }
+    if seed_groups is not None:
+        del result["matched"]["seed_direction"]
+        result["cluster_effects"] = [
+            {"seeds": list(seeds), "delta_exact": [value.numerator, value.denominator]}
+            for seeds, value in zip(seed_groups, values, strict=True)
+        ]
+        result["cluster_weighted_pass_delta"] = _effect(
+            sum(values, Fraction()) / len(values) if values else None
+        )
+        result["cluster_direction"] = _seed_direction(values, confidence)
+    return result
 
 
-def _arm_comparisons(rows, baseline, variants, confidence):
-    comparisons = {arm: _comparison(rows, baseline, arm, confidence) for arm in variants}
+def _arm_comparisons(rows, baseline, variants, confidence, seed_groups=None):
+    comparisons = {
+        arm: _comparison(rows, baseline, arm, confidence, seed_groups) for arm in variants
+    }
     adjusted = _holm_adjust({arm: row["paired_probability"] for arm, row in comparisons.items()})
     alpha = 1 - Fraction(str(confidence))
     for arm, probability in adjusted.items():
