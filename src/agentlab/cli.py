@@ -140,6 +140,7 @@ from .browsergym_protocol_audit import (
     verify_browsergym_protocol_audit,
 )
 from .browsergym_protocol_inference import (
+    BROWSERGYM_PROTOCOL_CLUSTERS,
     analyze_browsergym_protocol_phase,
     verify_browsergym_protocol_inference,
 )
@@ -1173,6 +1174,12 @@ def _add_browsergym_protocol_commands(commands):
         command.add_argument("--block", type=Path, action="append", metavar="ARCHIVE")
         command.add_argument("--development-archive", type=Path, action="append", metavar="ARCHIVE")
     infer.add_argument("--novel-only", action="store_true")
+    infer.add_argument(
+        "--cluster",
+        choices=BROWSERGYM_PROTOCOL_CLUSTERS,
+        default="seed",
+        help="group by seed or connect seeds that share a semantic task reset",
+    )
     infer.add_argument("--confidence", type=float, default=0.95)
     infer.add_argument("--details", action="store_true")
     verify_inference.add_argument("report", type=Path)
@@ -1671,6 +1678,7 @@ def _benchmark(args):
             source,
             development=args.development_archive,
             novel_only=args.novel_only,
+            cluster=args.cluster,
             confidence=args.confidence,
             details=args.details,
         )

@@ -87,6 +87,8 @@ class BrowserGymProtocolInferenceTests(unittest.TestCase):
                     str(blocks[0]),
                     *options,
                     "--novel-only",
+                    "--cluster",
+                    "seed-and-reset",
                 ]
             )
         report.write_text(written.getvalue())
@@ -101,7 +103,8 @@ class BrowserGymProtocolInferenceTests(unittest.TestCase):
                     *options,
                 ]
             )
-        self.assertEqual(json.loads(verified.getvalue())["coverage"]["matched_cases"], 2)
+        coverage = json.loads(verified.getvalue())["coverage"]
+        self.assertEqual((coverage["matched_cases"], coverage["matched_clusters"]), (2, 1))
 
     def test_evaluation_across_blocks_excludes_semantic_development_reuse_when_requested(self):
         protocol, development, evaluation = _audit_inputs(blocked=True)
