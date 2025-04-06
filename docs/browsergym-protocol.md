@@ -40,3 +40,75 @@ development states because both fixtures vary by seed parity. Inspect the
 audit before interpreting a seed-disjoint comparison as evidence about unseen
 observations. The [paired inference workflow](browsergym-inference.md) measures
 policy effects within a phase on the common verified reset cohort.
+
+## Split larger phases into bounded studies
+
+Version 2 protocols declare `seeds_per_block`. Each block keeps every task
+and policy arm for its assigned seeds, and uses the normal BrowserGym suite
+limits. Blocks follow the order of the seed list and start at index zero.
+
+```sh
+fixtures=examples/browsergym
+work=$(mktemp -d)
+python - "$fixtures/protocol.json" "$work/protocol.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+protocol = json.loads(Path(sys.argv[1]).read_text())
+protocol.update(schema_version=2, seeds_per_block=2)
+protocol["seeds"]["evaluation"] = [241, 257, 271, 281, 313, 331, 349]
+Path(sys.argv[2]).write_text(json.dumps(protocol), encoding="utf-8")
+PY
+agentlab benchmark browsergym-protocol-blocks "$work/protocol.json" evaluation
+```
+
+Compile the named block, then use the [study queue](browsergym-study.md) to
+run it. This example schedules 12 cases in the development block and 12, 12,
+12, and six cases in the four evaluation blocks.
+
+```sh
+agentlab benchmark browsergym-protocol-compile "$work/protocol.json" evaluation \
+  --block 0 > "$work/evaluation-0-study.json"
+agentlab benchmark browsergym-study-init "$fixtures/dataset.json" \
+  "$fixtures/plan.json" "$work/evaluation-0-study.json" "$work/evaluation-0.db"
+agentlab benchmark browsergym-work "$work/evaluation-0.db" --worker-timeout 20
+agentlab benchmark browsergym-export "$work/evaluation-0.db" "$work/evaluation-0.json"
+```
+
+After exporting the remaining blocks, pass their archives in block order.
+The audit checks the complete schedules, then searches for reused semantic
+resets across all blocks and both phases.
+
+```sh
+agentlab benchmark browsergym-protocol-audit "$work/protocol.json" \
+  "$work/development-0.json" "$work/evaluation-0.json" \
+  --evaluation-block "$work/evaluation-1.json" --evaluation-block "$work/evaluation-2.json" \
+  --evaluation-block "$work/evaluation-3.json" --details > "$work/block-audit.json"
+```
+
+## Analyze the verified evaluation phase
+
+```sh
+agentlab benchmark browsergym-protocol-infer "$work/protocol.json" evaluation \
+  "$work/evaluation-0.json" --block "$work/evaluation-1.json" \
+  --block "$work/evaluation-2.json" --block "$work/evaluation-3.json" \
+  --development-archive "$work/development-0.json" --cluster seed-and-reset \
+  --details > "$work/phase-analysis.json"
+agentlab benchmark browsergym-protocol-verify-inference "$work/protocol.json" \
+  "$work/evaluation-0.json" "$work/phase-analysis.json" --block "$work/evaluation-1.json" \
+  --block "$work/evaluation-2.json" --block "$work/evaluation-3.json" \
+  --development-archive "$work/development-0.json"
+```
+
+The default calculation groups paired outcomes by seed. `--cluster
+seed-and-reset` also groups seeds connected by a shared semantic reset on a
+task. It averages the seed effects within each resulting group and flips each
+group's sign once in the paired test. The report records the group membership.
+
+In the example, the observation policy passes all 14 evaluation cases and
+the fixed policy passes none. The seven seeds form one connected group, so
+the two-sided paired probability for this comparison is 1. All 14 cases also
+reuse a development reset. Adding `--novel-only` excludes them and reports
+zero matched cases. The analysis keeps these measured outcomes and exclusions
+in the evidence.
