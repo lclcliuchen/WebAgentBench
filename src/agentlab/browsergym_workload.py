@@ -58,7 +58,11 @@ class BrowserGymWorkload:
     @classmethod
     def load(cls, path: Path):
         """Check a dispatch package and its fixture checksums with the base package."""
-        raw = _read_json(path, _MAX_ARCHIVE_BYTES)
+        return cls.from_dict(_read_json(path, _MAX_ARCHIVE_BYTES))
+
+    @classmethod
+    def from_dict(cls, raw):
+        """Validate an embedded dispatch package and restore its sealed fixtures."""
         _fields(
             raw,
             {"format", "workload_id", "dataset", "plan", "suite", "packages", "fixtures"},
@@ -73,10 +77,10 @@ class BrowserGymWorkload:
             raise ValueError("BrowserGym workload package identity differs from its contents")
         return result
 
-    def save(self, path: Path):
-        """Atomically write a canonical package for any shard of the workload."""
+    def to_dict(self):
+        """Return the canonical workload document with its original fixture bytes."""
         sealed = self.from_inputs(self.dataset, self.plan, self.suite, self.packages)
-        document = {
+        return {
             "format": _FORMAT,
             "workload_id": sealed.id,
             **_definition(sealed.dataset, sealed.plan, sealed.suite, sealed.packages),
@@ -84,4 +88,9 @@ class BrowserGymWorkload:
                 (fixture.digest, fixture.body) for fixture in sealed.plan.fixtures
             ),
         }
-        _write_archive(Path(path), document, _MAX_ARCHIVE_BYTES, "BrowserGym workload package")
+
+    def save(self, path: Path):
+        """Atomically write a canonical package for any shard of the workload."""
+        _write_archive(
+            Path(path), self.to_dict(), _MAX_ARCHIVE_BYTES, "BrowserGym workload package"
+        )

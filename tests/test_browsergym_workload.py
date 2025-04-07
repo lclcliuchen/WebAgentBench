@@ -10,6 +10,21 @@ from agentlab import BrowserGymRunStore, BrowserGymWorkload
 
 
 class BrowserGymWorkloadTests(unittest.TestCase):
+    def test_embedded_workload_uses_the_same_format_and_checksum_as_the_file(self):
+        native = _cutoff_trace()
+        workload = BrowserGymWorkload.from_inputs(
+            native.dataset, native.plan, native.suite, native.to_dict()["runtime"]["packages"]
+        )
+        document = workload.to_dict()
+        package = Path(self.enterContext(tempfile.TemporaryDirectory())) / "workload.json"
+        workload.save(package)
+        self.assertEqual(document, json.loads(package.read_text()))
+        self.assertEqual(BrowserGymWorkload.from_dict(document), workload)
+        digest = next(iter(document["fixtures"]))
+        document["fixtures"][digest] = "YQ=="
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            BrowserGymWorkload.from_dict(document)
+
     def test_offline_worker_rebuilds_the_exact_schedule_before_any_case_runs(self):
         native = _cutoff_trace()
         expected = native.to_dict()["runtime"]["packages"]
