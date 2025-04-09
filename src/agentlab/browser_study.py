@@ -1,7 +1,5 @@
 """Local browser study catalogs and separately resumable member runs."""
 
-import os
-import tempfile
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
@@ -39,7 +37,7 @@ from .browser_study_graph import (
 )
 from .browser_worker import _validate_worker_timeout
 from .model import _fields, _label, fingerprint, json_text, load_json
-from .store import _LeasedStore
+from .store import _LeasedStore, _publish_store
 
 _SCHEMA_VERSION = 1
 _APPLICATION_ID = 0x414C5331  # ALS1
@@ -646,16 +644,11 @@ class BrowserStudyStore(_LeasedStore):
         return True
 
     def _prepare_run(self, member, path):
-        self._runs.mkdir(mode=0o700, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix=".prepare-", dir=self._runs) as temporary:
-            staged = Path(temporary) / "run.sqlite"
+        def initialize(staged):
             with BrowserRunStore(staged, create=True) as store:
                 store.initialize(member.dataset, member.plan, timeout_ms=member.timeout_ms)
-            try:
-                os.link(staged, path)
-            except FileExistsError:
-                return False
-        return True
+
+        return _publish_store(path, initialize)
 
     def partition_report(self, count):
         """List planned cases and members for each independently runnable partition."""

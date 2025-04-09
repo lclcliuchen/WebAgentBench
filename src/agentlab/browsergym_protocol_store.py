@@ -1,0 +1,199 @@
+"""Keep the local execution queues for a sealed BrowserGym protocol phase."""
+
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from .browsergym import _MAX_ARCHIVE_BYTES
+from .browsergym_protocol import BrowserGymProtocol
+from .browsergym_runtime import _check_dependencies
+from .browsergym_store import BrowserGymRunStore
+from .browsergym_study import BrowserGymStudy
+from .browsergym_workload import BrowserGymWorkload
+from .model import _fields, fingerprint, json_text, load_json
+from .store import _LeasedStore, _publish_store
+
+_APPLICATION_ID = 0x414C5031  # ALP1
+_SCHEMA_VERSION = 1
+_CATALOG_BYTES = 2 * _MAX_ARCHIVE_BYTES
+_CATALOG = """CREATE TABLE protocol_queue (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    definition TEXT NOT NULL,
+    workspace_id TEXT NOT NULL
+)"""
+_COUNTS = ("completed", "queued", "leased", "expired", "failed", "cancelled", "pending")
+
+
+def _workspace_id(protocol, phase, first):
+    return fingerprint({"protocol_id": protocol.id, "phase": phase, "first_workload_id": first.id})
+
+
+@dataclass(frozen=True)
+class _Snapshot:
+    protocol: BrowserGymProtocol
+    phase: str
+    first: BrowserGymWorkload
+    studies: tuple[BrowserGymStudy, ...]
+    workspace_id: str
+
+    def workload(self, index):
+        return replace(self.first, suite=self.studies[index].schedule())
+
+
+class BrowserGymProtocolStore(_LeasedStore):
+    """A durable phase catalog and independently resumable local BrowserGym blocks."""
+
+    def __init__(self, directory: Path, *, readonly=False, create=False):
+        if readonly and create:
+            raise ValueError("Cannot create a read-only BrowserGym protocol workspace")
+        self.directory = Path(directory).resolve()
+        self._readonly = readonly
+        if create:
+            self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._blocks = self.directory / "blocks"
+        catalog = self.directory / "protocol.sqlite"
+        if catalog.is_symlink() or (catalog.exists() and not catalog.is_file()):
+            raise ValueError("BrowserGym protocol catalog must be a regular local file")
+        super().__init__(catalog, readonly=readonly, create=create)
+
+    def _require_writable(self):
+        if self._readonly:
+            raise ValueError("Cannot modify a read-only BrowserGym protocol workspace")
+
+    def initialize(self, protocol: BrowserGymProtocol, phase: str, dataset, plan) -> bool:
+        """Seal a phase, fixture snapshot, and worker package versions in the catalog."""
+        self._require_writable()
+        protocol = BrowserGymProtocol.from_dict(protocol.to_dict())
+        studies = protocol.studies(phase)
+        first = BrowserGymWorkload.from_inputs(
+            dataset, plan, studies[0].schedule(), _check_dependencies()
+        )
+        workspace_id = _workspace_id(protocol, phase, first)
+        packed = json_text(
+            {"protocol": protocol.to_dict(), "phase": phase, "first": first.to_dict()}
+        )
+        if len(packed.encode("ascii")) > _CATALOG_BYTES:
+            raise ValueError("BrowserGym protocol workspace exceeds its byte budget")
+        with self._transaction(write=True):
+            identity = self._format()
+            if identity == (_APPLICATION_ID, _SCHEMA_VERSION):
+                if self._load().workspace_id != workspace_id:
+                    raise ValueError(
+                        "BrowserGym protocol workspace already seals a different phase or runtime"
+                    )
+                return False
+            if (
+                identity != (0, 0)
+                or self.connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+                is not None
+            ):
+                raise ValueError("File is not an empty or supported BrowserGym protocol catalog")
+            self.connection.execute(_CATALOG)
+            self.connection.execute(
+                "INSERT INTO protocol_queue VALUES (1, ?, ?)", (packed, workspace_id)
+            )
+            self.connection.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
+            self.connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+        return True
+
+    def _load(self):
+        if self._format() != (_APPLICATION_ID, _SCHEMA_VERSION):
+            raise ValueError("File is not an AgentLab BrowserGym protocol catalog")
+        row = self.connection.execute(
+            "SELECT workspace_id, CASE WHEN LENGTH(CAST(definition AS BLOB)) <= ? "
+            "THEN definition END AS definition FROM protocol_queue WHERE id = 1",
+            (_CATALOG_BYTES,),
+        ).fetchone()
+        if row is None or row["definition"] is None:
+            raise ValueError("BrowserGym protocol catalog has no bounded definition")
+        data = load_json(row["definition"])
+        _fields(data, {"protocol", "phase", "first"}, "BrowserGym protocol catalog")
+        protocol = BrowserGymProtocol.from_dict(data["protocol"])
+        studies = protocol.studies(data["phase"])
+        first = BrowserGymWorkload.from_dict(data["first"])
+        workspace_id = _workspace_id(protocol, data["phase"], first)
+        if first.suite != studies[0].schedule() or workspace_id != row["workspace_id"]:
+            raise ValueError("BrowserGym protocol catalog checksum differs from its planned phase")
+        return _Snapshot(protocol, data["phase"], first, studies, workspace_id)
+
+    def _block_path(self, index):
+        if self._blocks.is_symlink() or (self._blocks.exists() and not self._blocks.is_dir()):
+            raise ValueError("BrowserGym protocol blocks must be stored in a local directory")
+        path = self._blocks / f"{index:02d}.sqlite"
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError("BrowserGym protocol block must be a regular local file")
+        return path
+
+    @staticmethod
+    def _checked_status(store, workload, index):
+        progress = store.status()
+        if progress["workload_id"] != workload.id:
+            raise ValueError(f"BrowserGym block {index} differs from the sealed workload")
+        return progress
+
+    def _prepare(self, path, workload):
+        def initialize(staged):
+            with BrowserGymRunStore(staged, create=True) as store:
+                store.initialize_from_workload(workload)
+
+        return _publish_store(path, initialize)
+
+    def prepare(self, *, limit=None):
+        """Create a bounded number of missing local blocks from their sealed inputs."""
+        self._require_writable()
+        if limit is not None and (type(limit) is not int or limit < 0):
+            raise ValueError("BrowserGym protocol prepare limit must be a nonnegative integer")
+        with self._transaction():
+            snapshot = self._load()
+        prepared = created = 0
+        for index, _ in enumerate(snapshot.studies):
+            path = self._block_path(index)
+            workload = snapshot.workload(index)
+            if not path.exists() and (limit is None or created < limit):
+                created += self._prepare(path, workload)
+            if path.exists():
+                with BrowserGymRunStore(path, readonly=True) as store:
+                    self._checked_status(store, workload, index)
+                prepared += 1
+        return {
+            "workspace_id": snapshot.workspace_id,
+            "blocks": len(snapshot.studies),
+            "prepared": prepared,
+            "created": created,
+        }
+
+    def status(self):
+        """Inspect all committed blocks without preparing queues or opening Chromium."""
+        with self._transaction():
+            snapshot = self._load()
+        blocks = []
+        for index, study in enumerate(snapshot.studies):
+            path = self._block_path(index)
+            workload = snapshot.workload(index)
+            cases = len(workload.suite.cases)
+            progress = dict.fromkeys(_COUNTS, 0)
+            progress["pending"] = cases
+            prepared = path.exists()
+            chromium = None
+            if prepared:
+                with BrowserGymRunStore(path, readonly=True) as store:
+                    current = self._checked_status(store, workload, index)
+                progress = {name: current[name] for name in _COUNTS}
+                chromium = current["runtime"]["chromium"]
+            blocks.append(
+                {
+                    "block": index,
+                    "study_id": study.id,
+                    "workload_id": workload.id,
+                    "cases": cases,
+                    "prepared": prepared,
+                    "chromium": chromium,
+                    **progress,
+                }
+            )
+        return {
+            "workspace_id": snapshot.workspace_id,
+            "protocol_id": snapshot.protocol.id,
+            "phase": snapshot.phase,
+            "scheduled_cases": sum(block["cases"] for block in blocks),
+            "blocks": blocks,
+        }

@@ -121,6 +121,7 @@ from .browsergym_protocol_inference import (
     analyze_browsergym_protocol_phase,
     verify_browsergym_protocol_inference,
 )
+from .browsergym_protocol_store import BrowserGymProtocolStore
 from .browsergym_review_ui import write_browsergym_review_ui
 from .browsergym_step_table import verify_browsergym_steps, write_browsergym_steps
 from .browsergym_store import BrowserGymRunStore
@@ -178,6 +179,7 @@ __all__ = [
     "BrowserGymStudy",
     "BrowserGymPolicy",
     "BrowserGymProtocol",
+    "BrowserGymProtocolStore",
     "BrowserGymModelRun",
     "BrowserGymCostBudget",
     "BrowserGymTokenBudget",

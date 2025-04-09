@@ -4,7 +4,9 @@ import sqlite3
 import time
 from contextlib import contextmanager, suppress
 from itertools import zip_longest
+from os import link
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from .model import SCHEMA_VERSION, Plan, evaluate, fingerprint, json_text, load_json
@@ -62,6 +64,18 @@ def _outcome_hash(trial_id, state, attempts, outcome):
     return fingerprint(
         {"trial": trial_id, "state": state, "attempts": attempts, "outcome": outcome}
     )
+
+
+def _publish_store(path, initialize):
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    with TemporaryDirectory(prefix=".prepare-", dir=path.parent) as temporary:
+        staged = Path(temporary) / "run.sqlite"
+        initialize(staged)
+        try:
+            link(staged, path)
+        except FileExistsError:
+            return False
+    return True
 
 
 class _LeasedStore:
