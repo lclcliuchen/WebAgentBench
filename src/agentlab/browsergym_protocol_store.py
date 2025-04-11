@@ -3,10 +3,15 @@
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .browser_worker import _validate_worker_timeout
 from .browsergym import _MAX_ARCHIVE_BYTES
 from .browsergym_protocol import BrowserGymProtocol
 from .browsergym_runtime import _check_dependencies
-from .browsergym_store import BrowserGymRunStore
+from .browsergym_store import (
+    DEFAULT_BROWSERGYM_ATTEMPTS,
+    BrowserGymRunStore,
+    _attempt_limit,
+)
 from .browsergym_study import BrowserGymStudy
 from .browsergym_workload import BrowserGymWorkload
 from .model import _fields, fingerprint, json_text, load_json
@@ -21,10 +26,18 @@ _CATALOG = """CREATE TABLE protocol_queue (
     workspace_id TEXT NOT NULL
 )"""
 _COUNTS = ("completed", "queued", "leased", "expired", "failed", "cancelled", "pending")
+_WORK_COUNTS = ("claimed", "completed", "failed", "discarded")
 
 
 def _workspace_id(protocol, phase, first):
     return fingerprint({"protocol_id": protocol.id, "phase": phase, "first_workload_id": first.id})
+
+
+def _shared_chromium(blocks):
+    versions = {block["chromium"] for block in blocks if block["chromium"] is not None}
+    if len(versions) > 1:
+        raise ValueError("BrowserGym protocol blocks use different Chromium versions")
+    return next(iter(versions), None)
 
 
 @dataclass(frozen=True)
@@ -165,6 +178,9 @@ class BrowserGymProtocolStore(_LeasedStore):
         """Inspect all committed blocks without preparing queues or opening Chromium."""
         with self._transaction():
             snapshot = self._load()
+        return self._status(snapshot)
+
+    def _status(self, snapshot):
         blocks = []
         for index, study in enumerate(snapshot.studies):
             path = self._block_path(index)
@@ -194,6 +210,65 @@ class BrowserGymProtocolStore(_LeasedStore):
             "workspace_id": snapshot.workspace_id,
             "protocol_id": snapshot.protocol.id,
             "phase": snapshot.phase,
+            "chromium": _shared_chromium(blocks),
             "scheduled_cases": sum(block["cases"] for block in blocks),
             "blocks": blocks,
+        }
+
+    def run(
+        self,
+        *,
+        limit=None,
+        worker_timeout=None,
+        retry_failed=False,
+        max_attempts=DEFAULT_BROWSERGYM_ATTEMPTS,
+        retry_order="suite",
+        block=None,
+    ):
+        """Run the selected phase blocks sequentially under one total claim limit."""
+        self._require_writable()
+        _attempt_limit(limit, retry_failed, max_attempts, retry_order)
+        _validate_worker_timeout(worker_timeout)
+        totals = dict.fromkeys(_WORK_COUNTS, 0)
+        receipts = []
+        with self._transaction(write=True):
+            snapshot = self._load()
+            current = self._status(snapshot)
+            chromium = current["chromium"]
+            if block is not None and (
+                type(block) is not int or not 0 <= block < len(snapshot.studies)
+            ):
+                raise ValueError(
+                    f"BrowserGym protocol block must be from 0 to {len(snapshot.studies) - 1}"
+                )
+            selected = current["blocks"] if block is None else [current["blocks"][block]]
+            for progress in selected:
+                if limit is not None and totals["claimed"] >= limit:
+                    break
+                if progress["pending"] == 0:
+                    continue
+                index = progress["block"]
+                workload = snapshot.workload(index)
+                path = self._block_path(index)
+                if not path.exists():
+                    self._prepare(path, workload)
+                with BrowserGymRunStore(path) as store:
+                    self._checked_status(store, workload, index)
+                    receipt = store.run(
+                        limit=None if limit is None else limit - totals["claimed"],
+                        worker_timeout=worker_timeout,
+                        retry_failed=retry_failed,
+                        max_attempts=max_attempts,
+                        retry_order=retry_order,
+                        _expected_chromium=chromium,
+                    )
+                    chromium = store.status()["runtime"]["chromium"] or chromium
+                receipts.append({"block": index, **receipt})
+                for key in _WORK_COUNTS:
+                    totals[key] += receipt.get(key, 0)
+        return {
+            "workspace_id": snapshot.workspace_id,
+            "chromium": chromium,
+            "blocks": receipts,
+            **totals,
         }

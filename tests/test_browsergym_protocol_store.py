@@ -1,11 +1,12 @@
 import shutil
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
 from test_browsergym import _cutoff_trace, _inputs
-from test_browsergym_protocol import _blocked_definition
+from test_browsergym_protocol import _audit_inputs, _blocked_definition
 
 from agentlab import BrowserGymProtocol, BrowserGymProtocolStore, BrowserGymRunStore
 
@@ -87,3 +88,74 @@ class BrowserGymProtocolStoreTests(unittest.TestCase):
         self.store.connection.execute("UPDATE protocol_queue SET workspace_id = 'changed'")
         with self.assertRaisesRegex(ValueError, "catalog checksum"):
             self.store.status()
+
+
+class BrowserGymProtocolExecutionTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "workspace"
+        self.protocol, _, _ = _audit_inputs(blocked=True)
+        self.native = _cutoff_trace()
+        self.obs = self.native.to_dict()["cases"][0]
+        self.runtime = self.native.to_dict()["runtime"]
+        self.chromium = self.runtime["chromium"]
+        self.cases, self.launches = [], []
+        self.enterContext(patch("agentlab.browsergym_store._open_browsergym", self.browser))
+        self.enterContext(
+            patch(
+                "agentlab.browsergym_store._check_dependencies",
+                return_value=self.runtime["packages"],
+            )
+        )
+        with (
+            BrowserGymProtocolStore(self.root, create=True) as store,
+            patch(
+                "agentlab.browsergym_protocol_store._check_dependencies",
+                return_value=self.runtime["packages"],
+            ),
+        ):
+            store.initialize(self.protocol, "evaluation", self.native.dataset, self.native.plan)
+
+    @contextmanager
+    def browser(self, plan):
+        self.launches.append(plan.id)
+
+        def execute(case, add_image):
+            self.cases.append(case.case_id)
+            digest = self.obs["reset"]["image_id"]
+            add_image(digest, self.native.png(digest))
+            return {"reset": self.obs["reset"], "steps": self.obs["steps"]}
+
+        yield self.chromium, execute
+
+    def test_limit_applies_across_block_boundaries_and_resumes_in_order(self):
+        with BrowserGymProtocolStore(self.root) as first:
+            receipt = first.run(limit=3)
+            self.assertEqual((receipt["claimed"], receipt["completed"]), (3, 3))
+            self.assertEqual([row["completed"] for row in receipt["blocks"]], [2, 1])
+            self.assertEqual(
+                [row["prepared"] for row in first.status()["blocks"]], [True, True, False]
+            )
+        with BrowserGymProtocolStore(self.root) as resumed:
+            receipt = resumed.run()
+            self.assertEqual((receipt["claimed"], receipt["completed"]), (3, 3))
+            self.assertEqual([row["block"] for row in receipt["blocks"]], [1, 2])
+            self.assertEqual(resumed.status()["chromium"], self.chromium)
+            self.assertEqual(resumed.run()["claimed"], 0)
+        expected = [
+            case.case_id
+            for block in self.protocol.studies("evaluation")
+            for case in block.schedule().cases
+        ]
+        self.assertEqual(self.cases, expected)
+        self.assertEqual(len(self.launches), 4)
+
+    def test_runtime_mismatch_cannot_write_or_pin_a_fresh_block(self):
+        with BrowserGymProtocolStore(self.root) as store:
+            self.assertEqual(store.run(block=0)["completed"], 2)
+            self.chromium = "different-chromium"
+            with self.assertRaisesRegex(ValueError, "protocol requires Chromium test-core"):
+                store.run(block=1)
+            second = store.status()["blocks"][1]
+            self.assertIsNone(second["chromium"])
+            self.assertEqual((second["queued"], second["completed"]), (2, 0))
+        self.assertEqual(len(self.cases), 2)

@@ -709,6 +709,7 @@ class BrowserGymRunStore(_LeasedStore):
         run_timeout=None,
         workers=1,
         shard=(0, 1),
+        _expected_chromium=None,
     ):
         """Run available cases with a shared claim limit and bounded local browser workers."""
         attempt_limit = _attempt_limit(limit, retry_failed, max_attempts, retry_order)
@@ -735,6 +736,7 @@ class BrowserGymRunStore(_LeasedStore):
             "attempt_limit": attempt_limit,
             "retry_order": retry_order,
             "shard": shard,
+            "expected_chromium": _expected_chromium,
         }
         if workers == 1 or limit in (0, 1):
             receipt = self._run_available(limit=limit, stop=deadline, **options)
@@ -761,6 +763,7 @@ class BrowserGymRunStore(_LeasedStore):
         shard,
         group=None,
         stop=None,
+        expected_chromium=None,
     ):
         counts = {"claimed": 0, "completed": 0, "discarded": 0}
         with self._transaction(write=True):
@@ -786,6 +789,10 @@ class BrowserGymRunStore(_LeasedStore):
                 version,
                 execute,
             ):
+                if expected_chromium is not None and version != expected_chromium:
+                    raise ValueError(
+                        f"BrowserGym protocol requires Chromium {expected_chromium} but received {version}"
+                    )
                 runtime_id = self._bind_chromium(snapshot.workload_id, version)
                 snapshot = replace(snapshot, chromium=version, runtime_id=runtime_id)
                 selection = {
