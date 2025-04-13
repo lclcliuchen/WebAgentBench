@@ -2,6 +2,7 @@ import shutil
 import tempfile
 import unittest
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -9,6 +10,8 @@ from test_browsergym import _cutoff_trace, _inputs
 from test_browsergym_protocol import _audit_inputs, _blocked_definition
 
 from agentlab import BrowserGymProtocol, BrowserGymProtocolStore, BrowserGymRunStore
+from agentlab.browsergym import _identity, _select_evidence
+from agentlab.model import json_text
 
 
 class BrowserGymProtocolStoreTests(unittest.TestCase):
@@ -93,7 +96,7 @@ class BrowserGymProtocolStoreTests(unittest.TestCase):
 class BrowserGymProtocolExecutionTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "workspace"
-        self.protocol, _, _ = _audit_inputs(blocked=True)
+        self.protocol, _, self.reference = _audit_inputs(blocked=True)
         self.native = _cutoff_trace()
         self.obs = self.native.to_dict()["cases"][0]
         self.runtime = self.native.to_dict()["runtime"]
@@ -159,3 +162,37 @@ class BrowserGymProtocolExecutionTests(unittest.TestCase):
             self.assertIsNone(second["chromium"])
             self.assertEqual((second["queued"], second["completed"]), (2, 0))
         self.assertEqual(len(self.cases), 2)
+
+    def test_import_and_export_restore_a_partial_block_without_a_browser(self):
+        second = self.reference[1]
+        subset = replace(second.suite, cases=second.suite.cases[:1])
+        partial = _select_evidence(second, subset)
+        with BrowserGymProtocolStore(self.root) as store:
+            with self.assertRaisesRegex(ValueError, "declared case order"):
+                store.import_trace(0, partial)
+            self.assertFalse(store.status()["blocks"][0]["prepared"])
+            with self.assertRaisesRegex(ValueError, "has not been prepared"):
+                store.export(0)
+            self.assertEqual(store.import_trace(1, partial)["imported"], 1)
+            with self.assertRaisesRegex(ValueError, "pending cases"):
+                store.export(1)
+            self.assertEqual(store.export(1, allow_partial=True).id, partial.id)
+            merged = store.import_trace(1, second)
+            self.assertEqual((merged["imported"], merged["already_recorded"]), (1, 1))
+            self.assertEqual(store.export(1).id, second.id)
+            self.assertEqual(store.import_trace(1, second)["already_recorded"], 2)
+
+            third = self.reference[2]
+            document = third.to_dict()
+            report = _identity(
+                third.dataset,
+                third.plan,
+                third.suite,
+                {**document["runtime"], "chromium": "different-chromium"},
+                document["cases"],
+            )
+            mismatch = replace(third, _report=json_text(report))
+            with self.assertRaisesRegex(ValueError, "import requires Chromium test-core"):
+                store.import_trace(2, mismatch)
+            self.assertFalse(store.status()["blocks"][2]["prepared"])
+        self.assertEqual(self.launches, [])

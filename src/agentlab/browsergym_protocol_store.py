@@ -4,7 +4,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .browser_worker import _validate_worker_timeout
-from .browsergym import _MAX_ARCHIVE_BYTES
+from .browsergym import _MAX_ARCHIVE_BYTES, BrowserGymTrace, _validated_evidence
+from .browsergym_merge import _require_suite_subset
 from .browsergym_protocol import BrowserGymProtocol
 from .browsergym_runtime import _check_dependencies
 from .browsergym_store import (
@@ -38,6 +39,11 @@ def _shared_chromium(blocks):
     if len(versions) > 1:
         raise ValueError("BrowserGym protocol blocks use different Chromium versions")
     return next(iter(versions), None)
+
+
+def _validate_block(snapshot, block):
+    if type(block) is not int or not 0 <= block < len(snapshot.studies):
+        raise ValueError(f"BrowserGym protocol block must be from 0 to {len(snapshot.studies) - 1}")
 
 
 @dataclass(frozen=True)
@@ -235,12 +241,8 @@ class BrowserGymProtocolStore(_LeasedStore):
             snapshot = self._load()
             current = self._status(snapshot)
             chromium = current["chromium"]
-            if block is not None and (
-                type(block) is not int or not 0 <= block < len(snapshot.studies)
-            ):
-                raise ValueError(
-                    f"BrowserGym protocol block must be from 0 to {len(snapshot.studies) - 1}"
-                )
+            if block is not None:
+                _validate_block(snapshot, block)
             selected = current["blocks"] if block is None else [current["blocks"][block]]
             for progress in selected:
                 if limit is not None and totals["claimed"] >= limit:
@@ -272,3 +274,46 @@ class BrowserGymProtocolStore(_LeasedStore):
             "blocks": receipts,
             **totals,
         }
+
+    def export(self, block: int, *, allow_partial=False) -> BrowserGymTrace:
+        """Export a prepared block as an ordinary independently replayable archive."""
+        with self._transaction():
+            snapshot = self._load()
+        _validate_block(snapshot, block)
+        current = self._status(snapshot)["blocks"][block]
+        if not current["prepared"]:
+            raise ValueError(f"BrowserGym protocol block {block} has not been prepared")
+        path = self._block_path(block)
+        with BrowserGymRunStore(path, readonly=True) as store:
+            self._checked_status(store, snapshot.workload(block), block)
+            return store.export(allow_partial=allow_partial)
+
+    def import_trace(self, block: int, trace: BrowserGymTrace) -> dict:
+        """Adopt portable case evidence into its original planned block."""
+        self._require_writable()
+        if not isinstance(trace, BrowserGymTrace):
+            raise ValueError("BrowserGym protocol import requires a portable BrowserGym trace")
+        incoming = _validated_evidence(trace)
+        runtime = incoming.to_dict()["runtime"]
+        with self._transaction(write=True):
+            snapshot = self._load()
+            _validate_block(snapshot, block)
+            workload = snapshot.workload(block)
+            _require_suite_subset(workload.suite, incoming)
+            if (
+                incoming.dataset.id != workload.dataset.id
+                or runtime["packages"] != workload.packages
+            ):
+                raise ValueError(
+                    "BrowserGym protocol import requires the sealed workload and packages"
+                )
+            chromium = self._status(snapshot)["chromium"]
+            if chromium is not None and runtime["chromium"] != chromium:
+                raise ValueError(f"BrowserGym protocol import requires Chromium {chromium}")
+            path = self._block_path(block)
+            if not path.exists():
+                self._prepare(path, workload)
+            with BrowserGymRunStore(path) as store:
+                self._checked_status(store, workload, block)
+                receipt = store.import_trace(incoming)
+        return {"workspace_id": snapshot.workspace_id, "block": block, **receipt}
