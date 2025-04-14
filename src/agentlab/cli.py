@@ -144,6 +144,7 @@ from .browsergym_protocol_inference import (
     analyze_browsergym_protocol_phase,
     verify_browsergym_protocol_inference,
 )
+from .browsergym_protocol_store import BrowserGymProtocolStore
 from .browsergym_review_ui import (
     DEFAULT_BROWSERGYM_REVIEW_UI_BYTES,
     write_browsergym_review_ui,
@@ -1018,6 +1019,12 @@ _BROWSERGYM_STORE_COMMANDS = {
     "browsergym-export": "write the complete portable BrowserGym trace",
     "browsergym-import": "retain verified BrowserGym case evidence in an existing queue",
 }
+_PROTOCOL_STORE_COMMANDS = {
+    "browsergym-protocol-init": "seal one protocol phase in a local workspace",
+    "browsergym-protocol-prepare": "prepare local queues for sealed protocol blocks",
+    "browsergym-protocol-work": "run protocol blocks under one local claim budget",
+    "browsergym-protocol-status": "read execution progress across a sealed protocol phase",
+}
 
 
 def _add_browsergym_store_commands(commands):
@@ -1183,6 +1190,23 @@ def _add_browsergym_protocol_commands(commands):
     infer.add_argument("--confidence", type=float, default=0.95)
     infer.add_argument("--details", action="store_true")
     verify_inference.add_argument("report", type=Path)
+    for name, help_text in _PROTOCOL_STORE_COMMANDS.items():
+        command = commands.add_parser(name, help=help_text)
+        if name == "browsergym-protocol-init":
+            command.add_argument("protocol", type=Path)
+            command.add_argument("phase", choices=BROWSERGYM_PROTOCOL_PHASES)
+            command.add_argument("dataset", type=Path)
+            command.add_argument("plan", type=Path)
+            command.add_argument("--fixture-root", type=Path)
+        command.add_argument("workspace", type=Path)
+        if name in ("browsergym-protocol-prepare", "browsergym-protocol-work"):
+            command.add_argument("--limit", type=_nonnegative)
+        if name == "browsergym-protocol-work":
+            command.add_argument("--block", type=_nonnegative)
+            command.add_argument("--worker-timeout", type=int, metavar="SECONDS")
+            command.add_argument("--retry-failed", action="store_true")
+            command.add_argument("--max-attempts", type=int, default=DEFAULT_BROWSERGYM_ATTEMPTS)
+            command.add_argument("--retry-order", choices=BROWSERGYM_RETRY_ORDERS, default="suite")
 
 
 def _browsergym_database_paths(path):
@@ -1191,6 +1215,32 @@ def _browsergym_database_paths(path):
         database,
         *(database.with_name(database.name + suffix) for suffix in ("-journal", "-wal", "-shm")),
     )
+
+
+def _browsergym_protocol_store(args):
+    command = args.benchmark_command
+    if command == "browsergym-protocol-init":
+        protocol = BrowserGymProtocol.load(args.protocol)
+        dataset = BenchmarkDataset.load(args.dataset)
+        plan = BrowserPlan.load(args.plan, fixture_root=args.fixture_root)
+        with BrowserGymProtocolStore(args.workspace, create=True) as store:
+            created = store.initialize(protocol, args.phase, dataset, plan)
+            return {"created": created, **store.status()}
+    with BrowserGymProtocolStore(
+        args.workspace, readonly=command == "browsergym-protocol-status"
+    ) as store:
+        if command == "browsergym-protocol-status":
+            return store.status()
+        if command == "browsergym-protocol-prepare":
+            return store.prepare(limit=args.limit)
+        return store.run(
+            limit=args.limit,
+            worker_timeout=args.worker_timeout,
+            retry_failed=args.retry_failed,
+            max_attempts=args.max_attempts,
+            retry_order=args.retry_order,
+            block=args.block,
+        )
 
 
 def _browsergym_store(args):
@@ -1649,6 +1699,8 @@ def _benchmark(args):
                 }
             )
         return {"protocol_id": protocol.id, "phase": args.phase, "blocks": blocks}
+    if command in _PROTOCOL_STORE_COMMANDS:
+        return _browsergym_protocol_store(args)
     if command in ("browsergym-protocol-audit", "browsergym-protocol-verify-audit"):
         protocol = BrowserGymProtocol.load(args.protocol)
         phase_paths = (

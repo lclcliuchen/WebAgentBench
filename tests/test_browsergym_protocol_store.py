@@ -1,16 +1,19 @@
+import json
 import shutil
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from test_browsergym import _cutoff_trace, _inputs
+from test_browsergym import _FIXTURE, _cutoff_trace, _inputs
 from test_browsergym_protocol import _audit_inputs, _blocked_definition
 
 from agentlab import BrowserGymProtocol, BrowserGymProtocolStore, BrowserGymRunStore
 from agentlab.browsergym import _identity, _select_evidence
+from agentlab.cli import main
 from agentlab.model import json_text
 
 
@@ -27,6 +30,35 @@ class BrowserGymProtocolStoreTests(unittest.TestCase):
             self.assertTrue(
                 self.store.initialize(self.protocol, "evaluation", self.dataset, self.plan)
             )
+
+    def test_cli_creates_prepares_and_reads_the_catalog(self):
+        manifest = self.root / "definition.json"
+        manifest.write_text(json.dumps(self.protocol.to_dict()))
+        separate = self.root / "development"
+        with (
+            patch(
+                "agentlab.browsergym_protocol_store._check_dependencies", return_value=self.packages
+            ),
+            redirect_stdout(StringIO()) as output,
+        ):
+            main(
+                [
+                    "benchmark",
+                    "browsergym-protocol-init",
+                    str(manifest),
+                    "development",
+                    str(_FIXTURE / "dataset.json"),
+                    str(_FIXTURE / "plan.json"),
+                    str(separate),
+                ]
+            )
+        self.assertTrue(json.loads(output.getvalue())["created"])
+        with redirect_stdout(StringIO()) as output:
+            main(["benchmark", "browsergym-protocol-prepare", str(separate), "--limit", "1"])
+        self.assertEqual(json.loads(output.getvalue())["created"], 1)
+        with redirect_stdout(StringIO()) as output:
+            main(["benchmark", "browsergym-protocol-status", str(separate)])
+        self.assertEqual(json.loads(output.getvalue())["blocks"][0]["queued"], 12)
 
     def test_catalog_fixes_workloads_and_reopens_without_original_files_or_browser_packages(self):
         initial = self.store.status()
@@ -151,6 +183,23 @@ class BrowserGymProtocolExecutionTests(unittest.TestCase):
         ]
         self.assertEqual(self.cases, expected)
         self.assertEqual(len(self.launches), 4)
+
+    def test_cli_applies_the_selected_block_and_claim_budget(self):
+        with redirect_stdout(StringIO()) as output:
+            main(
+                [
+                    "benchmark",
+                    "browsergym-protocol-work",
+                    str(self.root),
+                    "--limit",
+                    "1",
+                    "--block",
+                    "2",
+                ]
+            )
+        receipt = json.loads(output.getvalue())
+        self.assertEqual(receipt["completed"], 1)
+        self.assertEqual([row["block"] for row in receipt["blocks"]], [2])
 
     def test_runtime_mismatch_cannot_write_or_pin_a_fresh_block(self):
         with BrowserGymProtocolStore(self.root) as store:
