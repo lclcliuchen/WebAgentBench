@@ -20,6 +20,7 @@ from .store import _LeasedStore, _publish_store
 
 _APPLICATION_ID = 0x414C5031  # ALP1
 _SCHEMA_VERSION = 1
+_CATALOG_NAME = "protocol.sqlite"
 _CATALOG_BYTES = 2 * _MAX_ARCHIVE_BYTES
 _CATALOG = """CREATE TABLE protocol_queue (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -69,7 +70,7 @@ class BrowserGymProtocolStore(_LeasedStore):
         if create:
             self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._blocks = self.directory / "blocks"
-        catalog = self.directory / "protocol.sqlite"
+        catalog = self.directory / _CATALOG_NAME
         if catalog.is_symlink() or (catalog.exists() and not catalog.is_file()):
             raise ValueError("BrowserGym protocol catalog must be a regular local file")
         super().__init__(catalog, readonly=readonly, create=create)
@@ -141,6 +142,14 @@ class BrowserGymProtocolStore(_LeasedStore):
         if path.is_symlink() or (path.exists() and not path.is_file()):
             raise ValueError("BrowserGym protocol block must be a regular local file")
         return path
+
+    def _database_paths(self):
+        with self._transaction():
+            snapshot = self._load()
+        return (
+            self.directory / _CATALOG_NAME,
+            *(self._block_path(index) for index in range(len(snapshot.studies))),
+        )
 
     @staticmethod
     def _checked_status(store, workload, index):

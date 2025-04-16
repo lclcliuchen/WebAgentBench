@@ -2,7 +2,7 @@ import json
 import shutil
 import tempfile
 import unittest
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
@@ -244,4 +244,26 @@ class BrowserGymProtocolExecutionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "import requires Chromium test-core"):
                 store.import_trace(2, mismatch)
             self.assertFalse(store.status()["blocks"][2]["prepared"])
+        self.assertEqual(self.launches, [])
+
+    def test_cli_import_and_export_work_offline_and_protect_the_workspace_files(self):
+        incoming = self.root / "source.json"
+        output = self.root / "export.json"
+        catalog = self.root / "protocol.sqlite"
+        self.reference[1].save(incoming)
+        with redirect_stdout(StringIO()) as receipt:
+            main(["benchmark", "browsergym-protocol-import", str(self.root), "1", str(incoming)])
+        self.assertEqual(json.loads(receipt.getvalue())["imported"], 2)
+        arguments = ["benchmark", "browsergym-protocol-export", str(self.root), "1"]
+        with redirect_stdout(StringIO()) as receipt:
+            main([*arguments, str(output)])
+        self.assertEqual(json.loads(receipt.getvalue())["trace_id"], self.reference[1].id)
+        self.assertEqual(output.read_bytes(), incoming.read_bytes())
+        before = catalog.read_bytes()
+        for destination in (catalog, self.root / "blocks" / "00.sqlite-wal"):
+            with redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit) as denied:
+                main([*arguments, str(destination)])
+            self.assertEqual(denied.exception.code, 2)
+            self.assertIn("output must differ", error.getvalue())
+        self.assertEqual(catalog.read_bytes(), before)
         self.assertEqual(self.launches, [])

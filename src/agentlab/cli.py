@@ -1024,6 +1024,8 @@ _PROTOCOL_STORE_COMMANDS = {
     "browsergym-protocol-prepare": "prepare local queues for sealed protocol blocks",
     "browsergym-protocol-work": "run protocol blocks under one local claim budget",
     "browsergym-protocol-status": "read execution progress across a sealed protocol phase",
+    "browsergym-protocol-import": "import verified cases into an independently prepared block",
+    "browsergym-protocol-export": "export a block as a portable BrowserGym archive",
 }
 
 
@@ -1199,6 +1201,11 @@ def _add_browsergym_protocol_commands(commands):
             command.add_argument("plan", type=Path)
             command.add_argument("--fixture-root", type=Path)
         command.add_argument("workspace", type=Path)
+        if name in ("browsergym-protocol-import", "browsergym-protocol-export"):
+            command.add_argument("block", type=_nonnegative)
+            command.add_argument("archive", type=Path)
+        if name == "browsergym-protocol-export":
+            command.add_argument("--allow-partial", action="store_true")
         if name in ("browsergym-protocol-prepare", "browsergym-protocol-work"):
             command.add_argument("--limit", type=_nonnegative)
         if name == "browsergym-protocol-work":
@@ -1226,13 +1233,24 @@ def _browsergym_protocol_store(args):
         with BrowserGymProtocolStore(args.workspace, create=True) as store:
             created = store.initialize(protocol, args.phase, dataset, plan)
             return {"created": created, **store.status()}
-    with BrowserGymProtocolStore(
-        args.workspace, readonly=command == "browsergym-protocol-status"
-    ) as store:
+    readonly = command in ("browsergym-protocol-status", "browsergym-protocol-export")
+    with BrowserGymProtocolStore(args.workspace, readonly=readonly) as store:
         if command == "browsergym-protocol-status":
             return store.status()
         if command == "browsergym-protocol-prepare":
             return store.prepare(limit=args.limit)
+        if command == "browsergym-protocol-import":
+            return store.import_trace(args.block, BrowserGymTrace.load(args.archive))
+        if command == "browsergym-protocol-export":
+            inputs = tuple(
+                path
+                for database in store._database_paths()
+                for path in _browsergym_database_paths(database)
+            )
+            _require_visual_output(args.archive, inputs, label="BrowserGym protocol block trace")
+            trace = store.export(args.block, allow_partial=args.allow_partial)
+            trace.save(args.archive)
+            return {"block": args.block, "trace_id": trace.id, "cases": len(trace.suite.cases)}
         return store.run(
             limit=args.limit,
             worker_timeout=args.worker_timeout,
