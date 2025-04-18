@@ -30,6 +30,14 @@ class _RunDeadline:
         self._cancelled.set()
 
 
+def _run_deadline(seconds):
+    if seconds is None:
+        return None
+    if type(seconds) is not int or not 1 <= seconds <= 86_400:
+        raise ValueError("BrowserGym run timeout must be an integer from 1 to 86400 seconds")
+    return _RunDeadline(seconds)
+
+
 class _LocalWorkers:
     def __init__(self, workers, limit, *, stop=None):
         self.workers = workers

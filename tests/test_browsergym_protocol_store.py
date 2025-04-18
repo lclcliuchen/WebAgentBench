@@ -6,12 +6,14 @@ from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from test_browsergym import _FIXTURE, _cutoff_trace, _inputs
 from test_browsergym_protocol import _audit_inputs, _blocked_definition
 
 from agentlab import BrowserGymProtocol, BrowserGymProtocolStore, BrowserGymRunStore
+from agentlab.browser_worker import _WorkerStopped
 from agentlab.browsergym import _identity, _select_evidence
 from agentlab.cli import main
 from agentlab.model import json_text
@@ -153,14 +155,13 @@ class BrowserGymProtocolExecutionTests(unittest.TestCase):
     @contextmanager
     def browser(self, plan):
         self.launches.append(plan.id)
+        yield self.chromium, lambda case, add_image: self._observe(case.case_id, add_image)
 
-        def execute(case, add_image):
-            self.cases.append(case.case_id)
-            digest = self.obs["reset"]["image_id"]
-            add_image(digest, self.native.png(digest))
-            return {"reset": self.obs["reset"], "steps": self.obs["steps"]}
-
-        yield self.chromium, execute
+    def _observe(self, case_id, add_image):
+        self.cases.append(case_id)
+        digest = self.obs["reset"]["image_id"]
+        add_image(digest, self.native.png(digest))
+        return {"reset": self.obs["reset"], "steps": self.obs["steps"]}
 
     def test_limit_applies_across_block_boundaries_and_resumes_in_order(self):
         with BrowserGymProtocolStore(self.root) as first:
@@ -200,6 +201,40 @@ class BrowserGymProtocolExecutionTests(unittest.TestCase):
         receipt = json.loads(output.getvalue())
         self.assertEqual(receipt["completed"], 1)
         self.assertEqual([row["block"] for row in receipt["blocks"]], [2])
+
+    def test_run_deadline_is_shared_across_blocks_and_leaves_pending_cases_retryable(self):
+        blocks = self.protocol.studies("evaluation")
+        last_first = blocks[0].schedule().cases[-1].case_id
+        first_second = blocks[1].schedule().cases[0].case_id
+        with patch("agentlab.browsergym_coordinator.monotonic", return_value=10) as clock:
+
+            @contextmanager
+            def worker(path, workload, seconds, stop):
+                def execute(position, case_id, add_image):
+                    if case_id == first_second:
+                        clock.return_value = 14
+                        self.assertTrue(stop.is_set())
+                        raise _WorkerStopped
+                    observed = self._observe(case_id, add_image)
+                    if case_id == last_first:
+                        clock.return_value = 13
+                    return observed
+
+                yield SimpleNamespace(version=self.chromium, execute=execute)
+
+            with (
+                BrowserGymProtocolStore(self.root) as store,
+                patch("agentlab.browsergym_store._BrowserGymWorker", worker),
+            ):
+                timed = store.run(run_timeout=4)
+                self.assertTrue(timed["run_deadline_reached"])
+                self.assertEqual(
+                    (timed["claimed"], timed["completed"], timed["discarded"], timed["failed"]),
+                    (3, 2, 1, 0),
+                )
+                self.assertFalse(store.status()["blocks"][2]["prepared"])
+        with BrowserGymProtocolStore(self.root) as store:
+            self.assertEqual(store.run()["completed"], 4)
 
     def test_runtime_mismatch_cannot_write_or_pin_a_fresh_block(self):
         with BrowserGymProtocolStore(self.root) as store:

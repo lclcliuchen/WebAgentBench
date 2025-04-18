@@ -27,7 +27,7 @@ from .browsergym_coordinator import (
     DEFAULT_BROWSERGYM_PARALLEL_DEADLINE_SECONDS,
     MAX_BROWSERGYM_WORKERS,
     _LocalWorkers,
-    _RunDeadline,
+    _run_deadline,
 )
 from .browsergym_execution import (
     _TIMING_SCHEMA,
@@ -710,6 +710,7 @@ class BrowserGymRunStore(_LeasedStore):
         workers=1,
         shard=(0, 1),
         _expected_chromium=None,
+        _deadline=None,
     ):
         """Run available cases with a shared claim limit and bounded local browser workers."""
         attempt_limit = _attempt_limit(limit, retry_failed, max_attempts, retry_order)
@@ -720,16 +721,12 @@ class BrowserGymRunStore(_LeasedStore):
                 f"BrowserGym workers must be an integer from 1 to {MAX_BROWSERGYM_WORKERS}"
             )
         shard = _validate_shard(shard)
-        if run_timeout is not None and (
-            type(run_timeout) is not int or not 1 <= run_timeout <= 86_400
-        ):
-            raise ValueError("BrowserGym run timeout must be an integer from 1 to 86400 seconds")
+        deadline = _run_deadline(run_timeout) if _deadline is None else _deadline
         if worker_timeout is None:
             worker_timeout = run_timeout
             if worker_timeout is None and workers > 1:
                 worker_timeout = DEFAULT_BROWSERGYM_PARALLEL_DEADLINE_SECONDS
         _validate_worker_timeout(worker_timeout)
-        deadline = _RunDeadline(run_timeout) if run_timeout is not None else None
         options = {
             "lease_seconds": lease_seconds,
             "worker_timeout": worker_timeout,

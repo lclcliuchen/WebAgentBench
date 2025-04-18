@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .browser_worker import _validate_worker_timeout
 from .browsergym import _MAX_ARCHIVE_BYTES, BrowserGymTrace, _validated_evidence
+from .browsergym_coordinator import _run_deadline
 from .browsergym_merge import _require_suite_subset
 from .browsergym_protocol import BrowserGymProtocol
 from .browsergym_runtime import _check_dependencies
@@ -235,6 +236,7 @@ class BrowserGymProtocolStore(_LeasedStore):
         *,
         limit=None,
         worker_timeout=None,
+        run_timeout=None,
         retry_failed=False,
         max_attempts=DEFAULT_BROWSERGYM_ATTEMPTS,
         retry_order="suite",
@@ -243,6 +245,9 @@ class BrowserGymProtocolStore(_LeasedStore):
         """Run the selected phase blocks sequentially under one total claim limit."""
         self._require_writable()
         _attempt_limit(limit, retry_failed, max_attempts, retry_order)
+        deadline = _run_deadline(run_timeout)
+        if worker_timeout is None:
+            worker_timeout = run_timeout
         _validate_worker_timeout(worker_timeout)
         totals = dict.fromkeys(_WORK_COUNTS, 0)
         receipts = []
@@ -255,6 +260,8 @@ class BrowserGymProtocolStore(_LeasedStore):
             selected = current["blocks"] if block is None else [current["blocks"][block]]
             for progress in selected:
                 if limit is not None and totals["claimed"] >= limit:
+                    break
+                if deadline is not None and deadline.is_set():
                     break
                 if progress["pending"] == 0:
                     continue
@@ -272,17 +279,21 @@ class BrowserGymProtocolStore(_LeasedStore):
                         max_attempts=max_attempts,
                         retry_order=retry_order,
                         _expected_chromium=chromium,
+                        _deadline=deadline,
                     )
                     chromium = store.status()["runtime"]["chromium"] or chromium
                 receipts.append({"block": index, **receipt})
                 for key in _WORK_COUNTS:
                     totals[key] += receipt.get(key, 0)
-        return {
+        report = {
             "workspace_id": snapshot.workspace_id,
             "chromium": chromium,
             "blocks": receipts,
             **totals,
         }
+        if deadline is not None:
+            report["run_deadline_reached"] = deadline.reached
+        return report
 
     def export(self, block: int, *, allow_partial=False) -> BrowserGymTrace:
         """Export a prepared block as an ordinary independently replayable archive."""
