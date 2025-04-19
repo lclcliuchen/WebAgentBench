@@ -202,6 +202,21 @@ class BrowserGymProtocolExecutionTests(unittest.TestCase):
         self.assertEqual(receipt["completed"], 1)
         self.assertEqual([row["block"] for row in receipt["blocks"]], [2])
 
+        with redirect_stderr(StringIO()) as errors, self.assertRaises(SystemExit) as stopped:
+            main(
+                [
+                    "benchmark",
+                    "browsergym-protocol-work",
+                    str(self.root),
+                    "--limit",
+                    "0",
+                    "--run-timeout",
+                    "0",
+                ]
+            )
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("run timeout must be an integer", errors.getvalue())
+
     def test_run_deadline_is_shared_across_blocks_and_leaves_pending_cases_retryable(self):
         blocks = self.protocol.studies("evaluation")
         last_first = blocks[0].schedule().cases[-1].case_id

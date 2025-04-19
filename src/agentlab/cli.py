@@ -1211,6 +1211,12 @@ def _add_browsergym_protocol_commands(commands):
         if name == "browsergym-protocol-work":
             command.add_argument("--block", type=_nonnegative)
             command.add_argument("--worker-timeout", type=int, metavar="SECONDS")
+            command.add_argument(
+                "--run-timeout",
+                type=int,
+                metavar="SECONDS",
+                help="share one deadline across blocks",
+            )
             command.add_argument("--retry-failed", action="store_true")
             command.add_argument("--max-attempts", type=int, default=DEFAULT_BROWSERGYM_ATTEMPTS)
             command.add_argument("--retry-order", choices=BROWSERGYM_RETRY_ORDERS, default="suite")
@@ -1254,6 +1260,7 @@ def _browsergym_protocol_store(args):
         return store.run(
             limit=args.limit,
             worker_timeout=args.worker_timeout,
+            run_timeout=args.run_timeout,
             retry_failed=args.retry_failed,
             max_attempts=args.max_attempts,
             retry_order=args.retry_order,
