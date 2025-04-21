@@ -112,3 +112,32 @@ the two-sided paired probability for this comparison is 1. All 14 cases also
 reuse a development reset. Adding `--novel-only` excludes them and reports
 zero matched cases. The analysis keeps these measured outcomes and exclusions
 in the evidence.
+
+## Resume a complete phase from one workspace
+
+```sh
+agentlab benchmark browsergym-protocol-init "$work/protocol.json" evaluation \
+  "$fixtures/dataset.json" "$fixtures/plan.json" "$work/phase-workspace"
+agentlab benchmark browsergym-protocol-work "$work/phase-workspace" \
+  --limit 13 --run-timeout 60 --worker-timeout 20
+agentlab benchmark browsergym-protocol-status "$work/phase-workspace"
+agentlab benchmark browsergym-protocol-work "$work/phase-workspace" --worker-timeout 20
+
+for block in 0 1 2 3
+do
+  agentlab benchmark browsergym-protocol-export "$work/phase-workspace" \
+    "$block" "$work/workspace-evaluation-$block.json"
+done
+```
+
+The workspace stores the protocol, fixtures, and package versions in the
+catalog. It prepares and runs one block at a time. The claim limit and batch
+deadline apply across block boundaries. When a deadline interrupts a case,
+the active claim returns to its block while earlier results stay committed.
+Use `--block` to run one planned block alone.
+
+Use `browsergym-protocol-import WORKSPACE BLOCK ARCHIVE` to continue from a
+verified block archive created elsewhere. The importer checks the scheduled
+case definitions, fixtures, and Chromium version before adopting evidence.
+The exported traces have the same format as the inputs to protocol audit and
+inference. `BrowserGymProtocolStore` provides the same operations in Python.
