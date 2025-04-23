@@ -13,6 +13,7 @@ from .browsergym_store import (
     DEFAULT_BROWSERGYM_ATTEMPTS,
     BrowserGymRunStore,
     _attempt_limit,
+    _preview_job,
 )
 from .browsergym_study import BrowserGymStudy
 from .browsergym_workload import BrowserGymWorkload
@@ -46,6 +47,13 @@ def _shared_chromium(blocks):
 def _validate_block(snapshot, block):
     if type(block) is not int or not 0 <= block < len(snapshot.studies):
         raise ValueError(f"BrowserGym protocol block must be from 0 to {len(snapshot.studies) - 1}")
+
+
+def _selected_blocks(snapshot, status, block):
+    if block is None:
+        return status["blocks"]
+    _validate_block(snapshot, block)
+    return [status["blocks"][block]]
 
 
 @dataclass(frozen=True)
@@ -255,10 +263,7 @@ class BrowserGymProtocolStore(_LeasedStore):
             snapshot = self._load()
             current = self._status(snapshot)
             chromium = current["chromium"]
-            if block is not None:
-                _validate_block(snapshot, block)
-            selected = current["blocks"] if block is None else [current["blocks"][block]]
-            for progress in selected:
+            for progress in _selected_blocks(snapshot, current, block):
                 if limit is not None and totals["claimed"] >= limit:
                     break
                 if deadline is not None and deadline.is_set():
@@ -294,6 +299,61 @@ class BrowserGymProtocolStore(_LeasedStore):
         if deadline is not None:
             report["run_deadline_reached"] = deadline.reached
         return report
+
+    def preview(
+        self,
+        *,
+        limit=None,
+        retry_failed=False,
+        max_attempts=DEFAULT_BROWSERGYM_ATTEMPTS,
+        retry_order="suite",
+        block=None,
+    ):
+        """Read each block's eligible jobs under the phase claim budget without preparing it."""
+        attempt_limit = _attempt_limit(limit, retry_failed, max_attempts, retry_order)
+        with self._transaction():
+            snapshot = self._load()
+        options = {
+            "retry_failed": retry_failed,
+            "max_attempts": max_attempts,
+            "retry_order": retry_order,
+        }
+        selected_jobs = eligible_jobs = 0
+        blocks = []
+        current = self._status(snapshot)
+        for progress in _selected_blocks(snapshot, current, block):
+            index = progress["block"]
+            remaining = None if limit is None else limit - selected_jobs
+            if progress["prepared"]:
+                with BrowserGymRunStore(self._block_path(index), readonly=True) as store:
+                    previewed = store.preview(limit=remaining, **options)
+                eligible, jobs = previewed["eligible"], previewed["selected"]
+            else:
+                workload = snapshot.workload(index)
+                eligible = len(workload.suite.cases)
+                jobs = [
+                    _preview_job(progress["workload_id"], position, case)
+                    for position, case in enumerate(workload.suite.cases[:remaining])
+                ]
+            selected_jobs += len(jobs)
+            eligible_jobs += eligible
+            blocks.append(
+                {
+                    "block": index,
+                    "prepared": progress["prepared"],
+                    "eligible": eligible,
+                    "selected": jobs,
+                }
+            )
+        return {
+            "workspace_id": snapshot.workspace_id,
+            "phase": snapshot.phase,
+            "eligible": eligible_jobs,
+            "selected_jobs": selected_jobs,
+            "effective_attempt_limit": attempt_limit,
+            "retry_order": retry_order,
+            "blocks": blocks,
+        }
 
     def export(self, block: int, *, allow_partial=False) -> BrowserGymTrace:
         """Export a prepared block as an ordinary independently replayable archive."""

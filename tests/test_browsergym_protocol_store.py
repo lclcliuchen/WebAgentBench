@@ -114,6 +114,21 @@ class BrowserGymProtocolStoreTests(unittest.TestCase):
         self.assertEqual(list((self.root / "blocks").iterdir()), [])
         self.assertEqual(self.store.prepare(limit=1)["prepared"], 1)
 
+    def test_preview_keeps_a_global_limit_without_creating_any_block(self):
+        catalog = self.root / "protocol.sqlite"
+        before = catalog.read_bytes()
+        with BrowserGymProtocolStore(self.root, readonly=True) as reader:
+            result = reader.preview(limit=13, retry_failed=True, retry_order="fewest-failures")
+            self.assertEqual((result["eligible"], result["selected_jobs"]), (42, 13))
+            self.assertEqual([len(block["selected"]) for block in result["blocks"]], [12, 1, 0, 0])
+            self.assertTrue(all(not block["prepared"] for block in result["blocks"]))
+        self.assertFalse((self.root / "blocks").exists())
+        self.assertEqual(catalog.read_bytes(), before)
+        self.store.prepare(limit=1)
+        after = self.store.preview(limit=13, retry_failed=True, retry_order="fewest-failures")
+        self.assertTrue(after["blocks"][0]["prepared"])
+        self.assertEqual(after["blocks"][0]["selected"], result["blocks"][0]["selected"])
+
     def test_catalog_rejects_another_blocks_database_even_under_the_expected_name(self):
         self.store.prepare(limit=2)
         first, second = [self.root / "blocks" / name for name in ("00.sqlite", "01.sqlite")]
@@ -165,11 +180,16 @@ class BrowserGymProtocolExecutionTests(unittest.TestCase):
 
     def test_limit_applies_across_block_boundaries_and_resumes_in_order(self):
         with BrowserGymProtocolStore(self.root) as first:
+            preview = first.preview(limit=3)
             receipt = first.run(limit=3)
             self.assertEqual((receipt["claimed"], receipt["completed"]), (3, 3))
             self.assertEqual([row["completed"] for row in receipt["blocks"]], [2, 1])
             self.assertEqual(
                 [row["prepared"] for row in first.status()["blocks"]], [True, True, False]
+            )
+            self.assertEqual(
+                self.cases,
+                [job["case_id"] for block in preview["blocks"] for job in block["selected"]],
             )
         with BrowserGymProtocolStore(self.root) as resumed:
             receipt = resumed.run()

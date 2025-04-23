@@ -153,6 +153,17 @@ def _attempt_limit(limit, retry_failed, max_attempts, retry_order):
     return max_attempts if retry_failed else 1
 
 
+def _preview_job(workload_id, position, case, *, prior_failures=0, reclaims_expired_lease=False):
+    return {
+        "job_id": _job_id(workload_id, position, case.case_id),
+        "case_id": case.case_id,
+        "task_id": case.task_id,
+        "seed": case.seed,
+        "prior_failures": prior_failures,
+        "reclaims_expired_lease": reclaims_expired_lease,
+    }
+
+
 @dataclass(frozen=True)
 class _Snapshot:
     dataset: BenchmarkDataset
@@ -864,14 +875,13 @@ class BrowserGymRunStore(_LeasedStore):
             position = row["position"]
             case = snapshot.suite.cases[position]
             selected.append(
-                {
-                    "job_id": _job_id(snapshot.workload_id, position, case.case_id),
-                    "case_id": case.case_id,
-                    "task_id": case.task_id,
-                    "seed": case.seed,
-                    "prior_failures": row["prior_failures"],
-                    "reclaims_expired_lease": row["expires_at_ms"] is not None,
-                }
+                _preview_job(
+                    snapshot.workload_id,
+                    position,
+                    case,
+                    prior_failures=row["prior_failures"],
+                    reclaims_expired_lease=row["expires_at_ms"] is not None,
+                )
             )
         return {
             "workload_id": snapshot.workload_id,
