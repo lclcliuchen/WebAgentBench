@@ -1210,6 +1210,9 @@ def _add_browsergym_protocol_commands(commands):
             command.add_argument("--limit", type=_nonnegative)
         if name == "browsergym-protocol-work":
             command.add_argument("--block", type=_nonnegative)
+            command.add_argument(
+                "--dry-run", action="store_true", help="preview the phase claim budget"
+            )
             command.add_argument("--worker-timeout", type=int, metavar="SECONDS")
             command.add_argument(
                 "--run-timeout",
@@ -1240,6 +1243,7 @@ def _browsergym_protocol_store(args):
             created = store.initialize(protocol, args.phase, dataset, plan)
             return {"created": created, **store.status()}
     readonly = command in ("browsergym-protocol-status", "browsergym-protocol-export")
+    readonly = readonly or (command == "browsergym-protocol-work" and args.dry_run)
     with BrowserGymProtocolStore(args.workspace, readonly=readonly) as store:
         if command == "browsergym-protocol-status":
             return store.status()
@@ -1257,14 +1261,17 @@ def _browsergym_protocol_store(args):
             trace = store.export(args.block, allow_partial=args.allow_partial)
             trace.save(args.archive)
             return {"block": args.block, "trace_id": trace.id, "cases": len(trace.suite.cases)}
+        options = {
+            "limit": args.limit,
+            "retry_failed": args.retry_failed,
+            "max_attempts": args.max_attempts,
+            "retry_order": args.retry_order,
+            "block": args.block,
+        }
+        if args.dry_run:
+            return store.preview(**options)
         return store.run(
-            limit=args.limit,
-            worker_timeout=args.worker_timeout,
-            run_timeout=args.run_timeout,
-            retry_failed=args.retry_failed,
-            max_attempts=args.max_attempts,
-            retry_order=args.retry_order,
-            block=args.block,
+            worker_timeout=args.worker_timeout, run_timeout=args.run_timeout, **options
         )
 
 

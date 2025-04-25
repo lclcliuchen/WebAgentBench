@@ -206,21 +206,28 @@ class BrowserGymProtocolExecutionTests(unittest.TestCase):
         self.assertEqual(len(self.launches), 4)
 
     def test_cli_applies_the_selected_block_and_claim_budget(self):
+        arguments = [
+            "benchmark",
+            "browsergym-protocol-work",
+            str(self.root),
+            "--limit",
+            "1",
+            "--block",
+            "2",
+        ]
+        catalog = self.root / "protocol.sqlite"
+        before = catalog.read_bytes()
+        with redirect_stdout(StringIO()) as preview:
+            main([*arguments, "--dry-run"])
+        self.assertEqual(catalog.read_bytes(), before)
+        self.assertFalse((self.root / "blocks").exists())
+        expected = json.loads(preview.getvalue())["blocks"][0]["selected"][0]["case_id"]
         with redirect_stdout(StringIO()) as output:
-            main(
-                [
-                    "benchmark",
-                    "browsergym-protocol-work",
-                    str(self.root),
-                    "--limit",
-                    "1",
-                    "--block",
-                    "2",
-                ]
-            )
+            main(arguments)
         receipt = json.loads(output.getvalue())
         self.assertEqual(receipt["completed"], 1)
         self.assertEqual([row["block"] for row in receipt["blocks"]], [2])
+        self.assertEqual(self.cases, [expected])
 
         with redirect_stderr(StringIO()) as errors, self.assertRaises(SystemExit) as stopped:
             main(
