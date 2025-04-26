@@ -118,6 +118,7 @@ in the evidence.
 ```sh
 agentlab benchmark browsergym-protocol-init "$work/protocol.json" evaluation \
   "$fixtures/dataset.json" "$fixtures/plan.json" "$work/phase-workspace"
+agentlab benchmark browsergym-protocol-work "$work/phase-workspace" --limit 13 --dry-run
 agentlab benchmark browsergym-protocol-work "$work/phase-workspace" \
   --limit 13 --run-timeout 60 --worker-timeout 20
 agentlab benchmark browsergym-protocol-status "$work/phase-workspace"
@@ -135,6 +136,10 @@ catalog. It prepares and runs one block at a time. The claim limit and batch
 deadline apply across block boundaries. When a deadline interrupts a case,
 the active claim returns to its block while earlier results stay committed.
 Use `--block` to run one planned block alone.
+`--dry-run` lists the jobs selected under the shared claim limit and retry
+options without preparing any blocks or starting Chromium. For this new
+workspace, the limit of 13 selects 12 cases from block zero and one from block
+one.
 
 Use `browsergym-protocol-import WORKSPACE BLOCK ARCHIVE` to continue from a
 verified block archive created elsewhere. The importer checks the scheduled
