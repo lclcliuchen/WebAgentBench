@@ -9,16 +9,9 @@ from .browser_store import _job_id
 from .browser_worker import _FramedBrowserWorker, _reply, _requests, _WorkerUnavailable
 from .miniwob import _RUN_BYTES, _open_miniwob, _runtime_versions
 
-_ENTRY = (
-    "import sys\n"
-    "sys.path.insert(0, sys.argv.pop(1))\n"
-    "from agentlab.miniwob_worker import _main\n"
-    "raise SystemExit(_main())\n"
-)
-
 
 class _MiniWoBWorker(_FramedBrowserWorker):
-    entry = _ENTRY
+    module = "agentlab.miniwob_worker"
     response_bytes = _RUN_BYTES
 
     def execute(self, position, case_id):

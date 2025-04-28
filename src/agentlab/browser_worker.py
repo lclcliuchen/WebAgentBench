@@ -22,11 +22,43 @@ _RESPONSE_BYTES = _MAX_CASE_TRACE_BYTES + (16 << 10)
 _READ_BYTES = 64 << 10
 _EXIT_GRACE_SECONDS = 1
 _WORKER_ENTRY = (
+    "from importlib import import_module\n"
     "import sys\n"
     "sys.path.insert(0, sys.argv.pop(1))\n"
-    "from agentlab.browser_worker import _main\n"
-    "raise SystemExit(_main())\n"
+    "from agentlab.browser_worker import _watch_coordinator\n"
+    "with _watch_coordinator(int(sys.argv.pop(1))):\n"
+    "    raise SystemExit(import_module(sys.argv.pop(1))._main())\n"
 )
+_COORDINATOR_WATCH = """
+import os
+import signal
+import sys
+
+if not os.read(int(sys.argv[1]), 1):
+    os.killpg(os.getpgrp(), signal.SIGKILL)
+"""
+
+
+@contextmanager
+def _watch_coordinator(lifeline):
+    try:
+        if os.getpgrp() != os.getpid():
+            raise ValueError("Browser worker must lead an isolated process group")
+        # A separate watcher still receives EOF if the browser worker itself stops.
+        watcher = subprocess.Popen(
+            [sys.executable, "-I", "-S", "-B", "-c", _COORDINATOR_WATCH, str(lifeline)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            pass_fds=(lifeline,),
+        )
+    finally:
+        os.close(lifeline)
+    try:
+        yield
+    finally:
+        watcher.kill()
+        watcher.wait(timeout=_EXIT_GRACE_SECONDS)
 
 
 class _WorkerStopped(Exception):
@@ -133,6 +165,7 @@ def _parse_response(data, kind, fields):
 
 
 class _FramedBrowserWorker:
+    entry = _WORKER_ENTRY
     response_bytes = _RESPONSE_BYTES
 
     def __init__(self, store, configuration_id, seconds, stop=None):
@@ -147,24 +180,32 @@ class _FramedBrowserWorker:
             raise _WorkerStopped
         self._selector = DefaultSelector()
         self._process = None
+        self._lifeline = None
         self._termination_sent = False
         try:
-            self._process = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-P",
-                    "-c",
-                    self.entry,
-                    os.fspath(Path(__file__).resolve().parents[1]),
-                    os.fspath(self.store),
-                    self.configuration_id,
-                ],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-                bufsize=0,
-            )
+            reader, self._lifeline = os.pipe()
+            try:
+                self._process = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-P",
+                        "-c",
+                        self.entry,
+                        os.fspath(Path(__file__).resolve().parents[1]),
+                        str(reader),
+                        self.module,
+                        os.fspath(self.store),
+                        self.configuration_id,
+                    ],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                    pass_fds=(reader,),
+                    bufsize=0,
+                )
+            finally:
+                os.close(reader)
             self._selector.register(self._process.stdout, EVENT_READ)
             ready = self._receive("ready", {"configuration_id", "version"}, "starting")
             version = ready["version"]
@@ -178,7 +219,7 @@ class _FramedBrowserWorker:
             self.version = version
         except BaseException as error:
             if self._process is None:
-                self._selector.close()
+                self._close_transport()
             else:
                 self.__exit__(type(error), error, error.__traceback__)
             raise
@@ -277,11 +318,19 @@ class _FramedBrowserWorker:
                 raise ValueError("Browser worker could not exit cleanly") from error
             exc.add_note("Browser worker process-group cleanup could not be confirmed")
         finally:
+            self._close_transport()
+
+    def _close_transport(self):
+        try:
+            if self._lifeline is not None:
+                os.close(self._lifeline)
+                self._lifeline = None
+        finally:
             self._selector.close()
 
 
 class _BrowserWorker(_FramedBrowserWorker):
-    entry = _WORKER_ENTRY
+    module = "agentlab.browser_worker"
 
     def execute(self, position, job_id):
         return BrowserOutcome._from_dict(self._request(position, job_id))

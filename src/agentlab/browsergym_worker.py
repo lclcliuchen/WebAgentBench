@@ -23,12 +23,6 @@ from .browsergym_suite import _MAX_STEPS
 from .model import _fields, fingerprint
 
 _MAX_RESPONSE_BYTES = _MAX_ARCHIVE_BYTES
-_ENTRY = (
-    "import sys\n"
-    "sys.path.insert(0, sys.argv.pop(1))\n"
-    "from agentlab.browsergym_worker import _main\n"
-    "raise SystemExit(_main())\n"
-)
 _UNAVAILABLE = {"deadline": "worker_deadline", "exited": "worker_exited"}
 BROWSERGYM_WORKER_FAILURES = frozenset(_UNAVAILABLE.values())
 BROWSERGYM_STOP_ERRORS = BROWSERGYM_WORKER_FAILURES | {"disconnected"}
@@ -39,7 +33,7 @@ def _job_id(workload_id, position, case_id):
 
 
 class _BrowserGymWorker(_FramedBrowserWorker):
-    entry = _ENTRY
+    module = "agentlab.browsergym_worker"
     response_bytes = _MAX_RESPONSE_BYTES
 
     def execute(self, position, case_id, add_image):

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from selectors import EVENT_READ, DefaultSelector
 from threading import Event
 from time import sleep
 from unittest.mock import patch
@@ -43,6 +44,16 @@ for line in sys.stdin:
                "value": 38, "status": "recorded"}
     print(json.dumps({"kind": "outcome", "position": position, "job_id": job,
                       "outcome": outcome}), flush=True)
+"""
+_LIFELINE_WORKER = """
+import signal
+import sys
+sys.path.insert(0, sys.argv[1])
+from agentlab.browser_worker import _watch_coordinator
+
+with _watch_coordinator(int(sys.argv[2])):
+    print("ready", flush=True)
+    signal.pause()
 """
 
 
@@ -111,6 +122,33 @@ class BrowserWorkerDeadlineTests(unittest.TestCase):
             with self.assertRaisesRegex(_WorkerUnavailable, "1s deadline"):
                 worker.execute(1, "stalled-case")
             self.assertEqual(processes[0].wait(timeout=2), -signal.SIGKILL)
+
+    def test_closed_coordinator_lifeline_terminates_a_stopped_worker(self):
+        import agentlab
+
+        source = Path(agentlab.__file__).resolve().parents[1]
+        reader, writer = os.pipe()
+        with os.fdopen(writer, "wb") as lifeline:
+            with os.fdopen(reader, "rb"):
+                process = subprocess.Popen(
+                    [sys.executable, "-P", "-B", "-c", _LIFELINE_WORKER, str(source), str(reader)],
+                    stdout=subprocess.PIPE,
+                    start_new_session=True,
+                    pass_fds=(reader,),
+                )
+            try:
+                with DefaultSelector() as selector:
+                    selector.register(process.stdout, EVENT_READ)
+                    self.assertTrue(selector.select(5), "Worker did not reach its watched state")
+                self.assertEqual(process.stdout.readline(), b"ready\n")
+                os.kill(process.pid, signal.SIGSTOP)
+                lifeline.close()
+                self.assertEqual(process.wait(timeout=5), -signal.SIGKILL)
+            finally:
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait(timeout=5)
+                process.stdout.close()
 
     def test_rejects_an_oversized_request_without_poisoning_the_worker_connection(self):
         processes = []
