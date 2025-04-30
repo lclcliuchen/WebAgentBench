@@ -38,6 +38,14 @@ hold the job after its last renewal. `--worker-timeout` controls how long a
 responsive coordinator waits for the child. With inline execution, choose a
 lease long enough to cover the case.
 
+If the coordinator process is killed, a dedicated watcher terminates its
+supervised worker group, including Chromium and the driver. The queue keeps
+the interrupted claim until its last lease expires. After expiry,
+`browser-status` shows the case as eligible for reclamation. Run the worker
+again to finish it with a fresh context. The same recovery applies to the
+[BrowserGym Core queue](browsergym-queue.md) and
+[official MiniWoB queue](miniwob-validation.md#supervise-a-local-miniwob-worker).
+
 ## Use a deadline in a study
 
 ```sh
