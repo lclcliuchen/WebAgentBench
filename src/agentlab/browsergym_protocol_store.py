@@ -1,13 +1,16 @@
 """Keep the local execution queues for a sealed BrowserGym protocol phase."""
 
-from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .browser_worker import _validate_worker_timeout
-from .browsergym import _MAX_ARCHIVE_BYTES, BrowserGymTrace, _validated_evidence
+from .browsergym import BrowserGymTrace, _validated_evidence
 from .browsergym_coordinator import _run_deadline
 from .browsergym_merge import _require_suite_subset
 from .browsergym_protocol import BrowserGymProtocol
+from .browsergym_protocol_workload import (
+    _MAX_WORKLOAD_BYTES,
+    BrowserGymProtocolWorkload,
+)
 from .browsergym_runtime import _check_dependencies
 from .browsergym_store import (
     DEFAULT_BROWSERGYM_ATTEMPTS,
@@ -15,15 +18,12 @@ from .browsergym_store import (
     _attempt_limit,
     _preview_job,
 )
-from .browsergym_study import BrowserGymStudy
-from .browsergym_workload import BrowserGymWorkload
-from .model import _fields, fingerprint, json_text, load_json
+from .model import _fields, json_text, load_json
 from .store import _LeasedStore, _publish_store
 
 _APPLICATION_ID = 0x414C5031  # ALP1
 _SCHEMA_VERSION = 1
 _CATALOG_NAME = "protocol.sqlite"
-_CATALOG_BYTES = 2 * _MAX_ARCHIVE_BYTES
 _CATALOG = """CREATE TABLE protocol_queue (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     definition TEXT NOT NULL,
@@ -33,10 +33,6 @@ _COUNTS = ("completed", "queued", "leased", "expired", "failed", "cancelled", "p
 _WORK_COUNTS = ("claimed", "completed", "failed", "discarded")
 
 
-def _workspace_id(protocol, phase, first):
-    return fingerprint({"protocol_id": protocol.id, "phase": phase, "first_workload_id": first.id})
-
-
 def _shared_chromium(blocks):
     versions = {block["chromium"] for block in blocks if block["chromium"] is not None}
     if len(versions) > 1:
@@ -44,28 +40,11 @@ def _shared_chromium(blocks):
     return next(iter(versions), None)
 
 
-def _validate_block(snapshot, block):
-    if type(block) is not int or not 0 <= block < len(snapshot.studies):
-        raise ValueError(f"BrowserGym protocol block must be from 0 to {len(snapshot.studies) - 1}")
-
-
 def _selected_blocks(snapshot, status, block):
     if block is None:
         return status["blocks"]
-    _validate_block(snapshot, block)
+    snapshot._validate_block(block)
     return [status["blocks"][block]]
-
-
-@dataclass(frozen=True)
-class _Snapshot:
-    protocol: BrowserGymProtocol
-    phase: str
-    first: BrowserGymWorkload
-    studies: tuple[BrowserGymStudy, ...]
-    workspace_id: str
-
-    def workload(self, index):
-        return replace(self.first, suite=self.studies[index].schedule())
 
 
 class BrowserGymProtocolStore(_LeasedStore):
@@ -91,21 +70,31 @@ class BrowserGymProtocolStore(_LeasedStore):
     def initialize(self, protocol: BrowserGymProtocol, phase: str, dataset, plan) -> bool:
         """Seal a phase, fixture snapshot, and worker package versions in the catalog."""
         self._require_writable()
-        protocol = BrowserGymProtocol.from_dict(protocol.to_dict())
-        studies = protocol.studies(phase)
-        first = BrowserGymWorkload.from_inputs(
-            dataset, plan, studies[0].schedule(), _check_dependencies()
+        workload = BrowserGymProtocolWorkload.from_inputs(
+            protocol, phase, dataset, plan, _check_dependencies()
         )
-        workspace_id = _workspace_id(protocol, phase, first)
-        packed = json_text(
-            {"protocol": protocol.to_dict(), "phase": phase, "first": first.to_dict()}
-        )
-        if len(packed.encode("ascii")) > _CATALOG_BYTES:
+        return self._initialize(workload)
+
+    def initialize_from_workload(self, workload: BrowserGymProtocolWorkload) -> bool:
+        """Initialize the same protocol phase from an independently verified workload."""
+        self._require_writable()
+        if not isinstance(workload, BrowserGymProtocolWorkload):
+            raise ValueError("BrowserGym protocol setup requires a portable phase workload")
+        return self._initialize(BrowserGymProtocolWorkload.from_dict(workload.to_dict()))
+
+    def workload(self) -> BrowserGymProtocolWorkload:
+        """Read the verified whole-phase definition for offline dispatch."""
+        with self._transaction():
+            return self._load()
+
+    def _initialize(self, workload):
+        packed = json_text(workload._definition())
+        if len(packed.encode("ascii")) > _MAX_WORKLOAD_BYTES:
             raise ValueError("BrowserGym protocol workspace exceeds its byte budget")
         with self._transaction(write=True):
             identity = self._format()
             if identity == (_APPLICATION_ID, _SCHEMA_VERSION):
-                if self._load().workspace_id != workspace_id:
+                if self._load().id != workload.id:
                     raise ValueError(
                         "BrowserGym protocol workspace already seals a different phase or runtime"
                     )
@@ -118,7 +107,7 @@ class BrowserGymProtocolStore(_LeasedStore):
                 raise ValueError("File is not an empty or supported BrowserGym protocol catalog")
             self.connection.execute(_CATALOG)
             self.connection.execute(
-                "INSERT INTO protocol_queue VALUES (1, ?, ?)", (packed, workspace_id)
+                "INSERT INTO protocol_queue VALUES (1, ?, ?)", (packed, workload.id)
             )
             self.connection.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
             self.connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
@@ -130,19 +119,16 @@ class BrowserGymProtocolStore(_LeasedStore):
         row = self.connection.execute(
             "SELECT workspace_id, CASE WHEN LENGTH(CAST(definition AS BLOB)) <= ? "
             "THEN definition END AS definition FROM protocol_queue WHERE id = 1",
-            (_CATALOG_BYTES,),
+            (_MAX_WORKLOAD_BYTES,),
         ).fetchone()
         if row is None or row["definition"] is None:
             raise ValueError("BrowserGym protocol catalog has no bounded definition")
         data = load_json(row["definition"])
         _fields(data, {"protocol", "phase", "first"}, "BrowserGym protocol catalog")
-        protocol = BrowserGymProtocol.from_dict(data["protocol"])
-        studies = protocol.studies(data["phase"])
-        first = BrowserGymWorkload.from_dict(data["first"])
-        workspace_id = _workspace_id(protocol, data["phase"], first)
-        if first.suite != studies[0].schedule() or workspace_id != row["workspace_id"]:
+        workload = BrowserGymProtocolWorkload._from_definition(data)
+        if workload.id != row["workspace_id"]:
             raise ValueError("BrowserGym protocol catalog checksum differs from its planned phase")
-        return _Snapshot(protocol, data["phase"], first, studies, workspace_id)
+        return workload
 
     def _block_path(self, index):
         if self._blocks.is_symlink() or (self._blocks.exists() and not self._blocks.is_dir()):
@@ -192,7 +178,7 @@ class BrowserGymProtocolStore(_LeasedStore):
                     self._checked_status(store, workload, index)
                 prepared += 1
         return {
-            "workspace_id": snapshot.workspace_id,
+            "workspace_id": snapshot.id,
             "blocks": len(snapshot.studies),
             "prepared": prepared,
             "created": created,
@@ -231,7 +217,7 @@ class BrowserGymProtocolStore(_LeasedStore):
                 }
             )
         return {
-            "workspace_id": snapshot.workspace_id,
+            "workspace_id": snapshot.id,
             "protocol_id": snapshot.protocol.id,
             "phase": snapshot.phase,
             "chromium": _shared_chromium(blocks),
@@ -291,7 +277,7 @@ class BrowserGymProtocolStore(_LeasedStore):
                 for key in _WORK_COUNTS:
                     totals[key] += receipt.get(key, 0)
         report = {
-            "workspace_id": snapshot.workspace_id,
+            "workspace_id": snapshot.id,
             "chromium": chromium,
             "blocks": receipts,
             **totals,
@@ -346,7 +332,7 @@ class BrowserGymProtocolStore(_LeasedStore):
                 }
             )
         return {
-            "workspace_id": snapshot.workspace_id,
+            "workspace_id": snapshot.id,
             "phase": snapshot.phase,
             "eligible": eligible_jobs,
             "selected_jobs": selected_jobs,
@@ -359,13 +345,13 @@ class BrowserGymProtocolStore(_LeasedStore):
         """Export a prepared block as an ordinary independently replayable archive."""
         with self._transaction():
             snapshot = self._load()
-        _validate_block(snapshot, block)
+        workload = snapshot.workload(block)
         current = self._status(snapshot)["blocks"][block]
         if not current["prepared"]:
             raise ValueError(f"BrowserGym protocol block {block} has not been prepared")
         path = self._block_path(block)
         with BrowserGymRunStore(path, readonly=True) as store:
-            self._checked_status(store, snapshot.workload(block), block)
+            self._checked_status(store, workload, block)
             return store.export(allow_partial=allow_partial)
 
     def import_trace(self, block: int, trace: BrowserGymTrace) -> dict:
@@ -377,7 +363,6 @@ class BrowserGymProtocolStore(_LeasedStore):
         runtime = incoming.to_dict()["runtime"]
         with self._transaction(write=True):
             snapshot = self._load()
-            _validate_block(snapshot, block)
             workload = snapshot.workload(block)
             _require_suite_subset(workload.suite, incoming)
             if (
@@ -396,4 +381,4 @@ class BrowserGymProtocolStore(_LeasedStore):
             with BrowserGymRunStore(path) as store:
                 self._checked_status(store, workload, block)
                 receipt = store.import_trace(incoming)
-        return {"workspace_id": snapshot.workspace_id, "block": block, **receipt}
+        return {"workspace_id": snapshot.id, "block": block, **receipt}

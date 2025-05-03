@@ -141,6 +141,27 @@ class BrowserGymProtocolStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "catalog checksum"):
             self.store.status()
 
+    def test_restores_a_portable_catalog_with_identical_claims_without_a_runtime(self):
+        workload = self.store.workload()
+        original = self.store.preview(limit=13)
+        with (
+            patch(
+                "agentlab.browsergym_protocol_store._check_dependencies",
+                side_effect=AssertionError("a portable phase does not require browser packages"),
+            ),
+            BrowserGymProtocolStore(self.root.parent / "replacement", create=True) as restored,
+        ):
+            self.assertTrue(restored.initialize_from_workload(workload))
+            self.assertFalse(restored.initialize_from_workload(workload))
+            self.assertEqual(restored.workload().to_dict(), workload.to_dict())
+            self.assertEqual(restored.preview(limit=13), original)
+            different = type(workload).from_inputs(
+                self.protocol, "development", self.dataset, self.plan, self.packages
+            )
+            with self.assertRaisesRegex(ValueError, "different phase or runtime"):
+                restored.initialize_from_workload(different)
+            self.assertEqual(restored.preview(limit=13), original)
+
 
 class BrowserGymProtocolExecutionTests(unittest.TestCase):
     def setUp(self):

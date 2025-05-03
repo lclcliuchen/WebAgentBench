@@ -47,14 +47,19 @@ class BrowserGymProtocolWorkload:
         )
         if document["format"] != _FORMAT:
             raise ValueError("Unsupported BrowserGym protocol workload format")
+        workload = cls._from_definition(document)
+        if document["workspace_id"] != workload.id:
+            raise ValueError("BrowserGym protocol workload identity differs from its contents")
+        return workload
+
+    @classmethod
+    def _from_definition(cls, document):
         workload = cls(
             BrowserGymProtocol.from_dict(document["protocol"]),
             document["phase"],
             BrowserGymWorkload.from_dict(document["first"]),
         )
         workload._require_first_block()
-        if document["workspace_id"] != workload.id:
-            raise ValueError("BrowserGym protocol workload identity differs from its contents")
         return workload
 
     @cached_property
@@ -76,10 +81,13 @@ class BrowserGymProtocolWorkload:
         if self.first.suite != self.studies[0].schedule():
             raise ValueError("BrowserGym protocol workload does not seal its first planned block")
 
-    def workload(self, block: int) -> BrowserGymWorkload:
-        """Derive the portable workload for a zero-based block of this phase."""
+    def _validate_block(self, block):
         if type(block) is not int or not 0 <= block < len(self.studies):
             raise ValueError(f"BrowserGym protocol block must be from 0 to {len(self.studies) - 1}")
+
+    def workload(self, block: int) -> BrowserGymWorkload:
+        """Derive the portable workload for a zero-based block of this phase."""
+        self._validate_block(block)
         return replace(self.first, suite=self.studies[block].schedule())
 
     def _definition(self):
