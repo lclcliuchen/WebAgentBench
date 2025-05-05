@@ -145,6 +145,7 @@ from .browsergym_protocol_inference import (
     verify_browsergym_protocol_inference,
 )
 from .browsergym_protocol_store import BrowserGymProtocolStore
+from .browsergym_protocol_workload import BrowserGymProtocolWorkload
 from .browsergym_review_ui import (
     DEFAULT_BROWSERGYM_REVIEW_UI_BYTES,
     write_browsergym_review_ui,
@@ -1021,9 +1022,11 @@ _BROWSERGYM_STORE_COMMANDS = {
 }
 _PROTOCOL_STORE_COMMANDS = {
     "browsergym-protocol-init": "seal one protocol phase in a local workspace",
+    "browsergym-protocol-init-workload": "open a local workspace from a portable phase workload",
     "browsergym-protocol-prepare": "prepare local queues for sealed protocol blocks",
     "browsergym-protocol-work": "run protocol blocks under one local claim budget",
     "browsergym-protocol-status": "read execution progress across a sealed protocol phase",
+    "browsergym-protocol-pack": "write a portable phase workload with its original fixtures",
     "browsergym-protocol-import": "import verified cases into an independently prepared block",
     "browsergym-protocol-export": "export a block as a portable BrowserGym archive",
 }
@@ -1200,7 +1203,11 @@ def _add_browsergym_protocol_commands(commands):
             command.add_argument("dataset", type=Path)
             command.add_argument("plan", type=Path)
             command.add_argument("--fixture-root", type=Path)
+        if name == "browsergym-protocol-init-workload":
+            command.add_argument("workload", type=Path)
         command.add_argument("workspace", type=Path)
+        if name == "browsergym-protocol-pack":
+            command.add_argument("output", type=Path)
         if name in ("browsergym-protocol-import", "browsergym-protocol-export"):
             command.add_argument("block", type=_nonnegative)
             command.add_argument("archive", type=Path)
@@ -1242,7 +1249,16 @@ def _browsergym_protocol_store(args):
         with BrowserGymProtocolStore(args.workspace, create=True) as store:
             created = store.initialize(protocol, args.phase, dataset, plan)
             return {"created": created, **store.status()}
-    readonly = command in ("browsergym-protocol-status", "browsergym-protocol-export")
+    if command == "browsergym-protocol-init-workload":
+        workload = BrowserGymProtocolWorkload.load(args.workload)
+        with BrowserGymProtocolStore(args.workspace, create=True) as store:
+            created = store.initialize_from_workload(workload)
+            return {"created": created, **store.status()}
+    readonly = command in (
+        "browsergym-protocol-status",
+        "browsergym-protocol-pack",
+        "browsergym-protocol-export",
+    )
     readonly = readonly or (command == "browsergym-protocol-work" and args.dry_run)
     with BrowserGymProtocolStore(args.workspace, readonly=readonly) as store:
         if command == "browsergym-protocol-status":
@@ -1251,12 +1267,21 @@ def _browsergym_protocol_store(args):
             return store.prepare(limit=args.limit)
         if command == "browsergym-protocol-import":
             return store.import_trace(args.block, BrowserGymTrace.load(args.archive))
-        if command == "browsergym-protocol-export":
+        if command in ("browsergym-protocol-pack", "browsergym-protocol-export"):
             inputs = tuple(
                 path
                 for database in store._database_paths()
                 for path in _browsergym_database_paths(database)
             )
+            if command == "browsergym-protocol-pack":
+                _require_visual_output(args.output, inputs, label="BrowserGym protocol workload")
+                workload = store.workload()
+                workload.save(args.output)
+                return {
+                    "workspace_id": workload.id,
+                    "phase": workload.phase,
+                    "blocks": len(workload.studies),
+                }
             _require_visual_output(args.archive, inputs, label="BrowserGym protocol block trace")
             trace = store.export(args.block, allow_partial=args.allow_partial)
             trace.save(args.archive)

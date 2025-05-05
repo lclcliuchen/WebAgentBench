@@ -1,11 +1,21 @@
+import json
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from test_browsergym import _cutoff_trace, _inputs
 from test_browsergym_protocol import _blocked_definition
 
-from agentlab import BrowserGymProtocol, BrowserGymProtocolWorkload, BrowserGymWorkload
+from agentlab import (
+    BrowserGymProtocol,
+    BrowserGymProtocolStore,
+    BrowserGymProtocolWorkload,
+    BrowserGymWorkload,
+)
+from agentlab.cli import main
 
 
 class BrowserGymProtocolWorkloadTests(unittest.TestCase):
@@ -47,3 +57,41 @@ class BrowserGymProtocolWorkloadTests(unittest.TestCase):
         for invalid in (-1, False, 4, "0"):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "from 0 to 3"):
                 self.workload.workload(invalid)
+
+    def test_cli_packages_and_reopens_one_phase_without_touching_its_catalog(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source"
+            replacement = Path(directory) / "replacement"
+            package = Path(directory) / "workload.json"
+            with BrowserGymProtocolStore(source, create=True) as store:
+                store.initialize_from_workload(self.workload)
+            catalog = source / "protocol.sqlite"
+            original = catalog.read_bytes()
+            with (
+                redirect_stderr(StringIO()) as stderr,
+                self.assertRaises(SystemExit) as stopped,
+            ):
+                main(["benchmark", "browsergym-protocol-pack", str(source), str(catalog)])
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertIn("output must differ from its inputs", stderr.getvalue())
+            with redirect_stdout(StringIO()) as output:
+                main(["benchmark", "browsergym-protocol-pack", str(source), str(package)])
+            self.assertEqual(json.loads(output.getvalue())["blocks"], 4)
+            with (
+                patch(
+                    "agentlab.browsergym_protocol_store._check_dependencies",
+                    side_effect=AssertionError("portable workload setup is offline"),
+                ),
+                redirect_stdout(StringIO()) as output,
+            ):
+                main(
+                    [
+                        "benchmark",
+                        "browsergym-protocol-init-workload",
+                        str(package),
+                        str(replacement),
+                    ]
+                )
+            self.assertEqual(json.loads(output.getvalue())["workspace_id"], self.workload.id)
+            self.assertEqual(catalog.read_bytes(), original)
+            self.assertFalse((replacement / "blocks").exists())
