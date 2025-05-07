@@ -117,6 +117,10 @@ from .browsergym_protocol_audit import (
     audit_browsergym_protocol,
     verify_browsergym_protocol_audit,
 )
+from .browsergym_protocol_checkpoint import (
+    BrowserGymProtocolCheckpoint,
+    write_browsergym_protocol_checkpoint,
+)
 from .browsergym_protocol_inference import (
     analyze_browsergym_protocol_phase,
     verify_browsergym_protocol_inference,
@@ -180,6 +184,7 @@ __all__ = [
     "BrowserGymStudy",
     "BrowserGymPolicy",
     "BrowserGymProtocol",
+    "BrowserGymProtocolCheckpoint",
     "BrowserGymProtocolStore",
     "BrowserGymProtocolWorkload",
     "BrowserGymModelRun",
@@ -275,6 +280,7 @@ __all__ = [
     "write_browsergym_diagnostics_html",
     "write_browsergym_model_calls",
     "write_browsergym_model_diagnostics_html",
+    "write_browsergym_protocol_checkpoint",
     "write_browsergym_steps",
     "write_browsergym_study_cases",
     "write_miniwob_cases",
