@@ -8,6 +8,7 @@ from test_browsergym_protocol import _audit_inputs
 
 from agentlab import (
     BrowserGymProtocolCheckpoint,
+    BrowserGymProtocolStore,
     BrowserGymProtocolWorkload,
     write_browsergym_protocol_checkpoint,
 )
@@ -87,3 +88,25 @@ class BrowserGymProtocolCheckpointTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "block changed after verification"):
             checkpoint._consume(self.path, lambda *args: saved.append(args))
         self.assertEqual(saved, [])
+
+    def test_workspace_checkpoint_reads_the_catalog_and_existing_traces_only(self):
+        source = self.root / "source"
+        with BrowserGymProtocolStore(source, create=True) as store:
+            store.initialize_from_workload(self.workload)
+            store.prepare(limit=1)
+            store.import_trace(2, self.evaluation[2])
+        catalog = source / "protocol.sqlite"
+        block = source / "blocks" / "02.sqlite"
+        before = {path: path.read_bytes() for path in (catalog, block)}
+        with BrowserGymProtocolStore(source, readonly=True) as store:
+            for protected in (catalog, block, catalog.with_name("protocol.sqlite-wal")):
+                with (
+                    self.subTest(path=protected.name),
+                    self.assertRaisesRegex(ValueError, "output must differ from its inputs"),
+                ):
+                    store.checkpoint(protected)
+            report = store.checkpoint(self.path)
+        self.assertEqual([row["recorded_cases"] for row in report["blocks"]], [0, 0, 2])
+        self.assertEqual(BrowserGymProtocolCheckpoint.load(self.path).report(), report)
+        self.assertFalse((source / "blocks" / "01.sqlite").exists())
+        self.assertTrue(all(path.read_bytes() == data for path, data in before.items()))

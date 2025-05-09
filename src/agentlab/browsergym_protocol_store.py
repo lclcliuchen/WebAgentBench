@@ -7,6 +7,7 @@ from .browsergym import BrowserGymTrace, _validated_evidence
 from .browsergym_coordinator import _run_deadline
 from .browsergym_merge import _require_suite_subset
 from .browsergym_protocol import BrowserGymProtocol
+from .browsergym_protocol_checkpoint import write_browsergym_protocol_checkpoint
 from .browsergym_protocol_workload import (
     _MAX_WORKLOAD_BYTES,
     BrowserGymProtocolWorkload,
@@ -19,7 +20,7 @@ from .browsergym_store import (
     _preview_job,
 )
 from .model import _fields, json_text, load_json
-from .store import _LeasedStore, _publish_store
+from .store import _LeasedStore, _publish_store, _require_distinct_output, _sqlite_files
 
 _APPLICATION_ID = 0x414C5031  # ALP1
 _SCHEMA_VERSION = 1
@@ -353,6 +354,28 @@ class BrowserGymProtocolStore(_LeasedStore):
         with BrowserGymRunStore(path, readonly=True) as store:
             self._checked_status(store, workload, block)
             return store.export(allow_partial=allow_partial)
+
+    def checkpoint(self, path: Path) -> dict:
+        """Write the sealed phase and its verified committed cases to one local checkpoint."""
+        path = Path(path)
+        sources = (
+            source for database in self._database_paths() for source in _sqlite_files(database)
+        )
+        _require_distinct_output(path, sources, label="BrowserGym checkpoint")
+        workload = self.workload()
+        return write_browsergym_protocol_checkpoint(workload, self._captured_blocks(workload), path)
+
+    def _captured_blocks(self, workload):
+        for index in range(len(workload.studies)):
+            path = self._block_path(index)
+            if not path.exists():
+                continue
+            with BrowserGymRunStore(path, readonly=True) as store:
+                status = self._checked_status(store, workload.workload(index), index)
+                if status["completed"] == 0:
+                    continue
+                trace = store.export(allow_partial=True)
+            yield index, trace
 
     def import_trace(self, block: int, trace: BrowserGymTrace) -> dict:
         """Adopt portable case evidence into its original planned block."""

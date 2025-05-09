@@ -66,6 +66,25 @@ def _outcome_hash(trial_id, state, attempts, outcome):
     )
 
 
+def _sqlite_files(path):
+    database = path.resolve()
+    return (
+        database,
+        *(database.with_name(database.name + suffix) for suffix in ("-journal", "-wal", "-shm")),
+    )
+
+
+def _require_distinct_output(output, sources, *, label):
+    resolved = output.resolve()
+    output_exists = output.exists()
+    if any(
+        resolved == source.resolve()
+        or (output_exists and source.exists() and output.samefile(source))
+        for source in sources
+    ):
+        raise ValueError(f"{label} output must differ from its inputs")
+
+
 def _publish_store(path, initialize):
     path.parent.mkdir(mode=0o700, exist_ok=True)
     with TemporaryDirectory(prefix=".prepare-", dir=path.parent) as temporary:

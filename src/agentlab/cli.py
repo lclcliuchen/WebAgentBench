@@ -185,7 +185,8 @@ from .miniwob_shards import merge_miniwob_traces, partition_miniwob_suite
 from .miniwob_step_table import verify_miniwob_steps, write_miniwob_steps
 from .miniwob_store import _JOB_STATES, DEFAULT_MINIWOB_LEASE_SECONDS, MiniWoBRunStore
 from .model import Plan, json_text, load_json
-from .store import STATES, ExperimentStore
+from .store import STATES, ExperimentStore, _require_distinct_output
+from .store import _sqlite_files as _browsergym_database_paths
 
 
 def _nonnegative(text):
@@ -899,14 +900,7 @@ def _browser_html(args):
 
 
 def _require_visual_output(output, sources, *, label="Browser visual"):
-    resolved = output.resolve()
-    output_exists = output.exists()
-    if any(
-        resolved == source.resolve()
-        or (output_exists and source.exists() and output.samefile(source))
-        for source in sources
-    ):
-        raise ValueError(f"{label} output must differ from its inputs")
+    _require_distinct_output(output, sources, label=label)
 
 
 def _visual_html(args):
@@ -1230,14 +1224,6 @@ def _add_browsergym_protocol_commands(commands):
             command.add_argument("--retry-failed", action="store_true")
             command.add_argument("--max-attempts", type=int, default=DEFAULT_BROWSERGYM_ATTEMPTS)
             command.add_argument("--retry-order", choices=BROWSERGYM_RETRY_ORDERS, default="suite")
-
-
-def _browsergym_database_paths(path):
-    database = path.resolve()
-    return (
-        database,
-        *(database.with_name(database.name + suffix) for suffix in ("-journal", "-wal", "-shm")),
-    )
 
 
 def _browsergym_protocol_store(args):
