@@ -110,3 +110,38 @@ class BrowserGymProtocolCheckpointTests(unittest.TestCase):
         self.assertEqual(BrowserGymProtocolCheckpoint.load(self.path).report(), report)
         self.assertFalse((source / "blocks" / "01.sqlite").exists())
         self.assertTrue(all(path.read_bytes() == data for path, data in before.items()))
+
+    def test_restore_keeps_sparse_committed_results_and_is_safe_to_repeat(self):
+        first = self.evaluation[0]
+        partial = _select_evidence(first, replace(first.suite, cases=first.suite.cases[:1]))
+        input_report = write_browsergym_protocol_checkpoint(
+            self.workload, [(0, partial), (2, self.evaluation[2])], self.path
+        )
+        output = self.root / "restored.jsonl"
+        root = self.root / "replacement"
+        with BrowserGymProtocolStore(root, create=True) as store:
+            receipt = store.restore_checkpoint(self.path)
+            self.assertTrue(receipt["created"])
+            self.assertEqual(receipt["checkpoint_id"], input_report["checkpoint_id"])
+            self.assertEqual((receipt["imported"], receipt["already_recorded"]), (3, 0))
+            self.assertFalse((root / "blocks" / "01.sqlite").exists())
+            self.assertEqual(store.preview()["eligible"], 3)
+            self.assertEqual(store.export(0, allow_partial=True).id, partial.id)
+            self.assertEqual(store.export(2).id, self.evaluation[2].id)
+            repeated = store.restore_checkpoint(self.path)
+            self.assertEqual((repeated["created"], repeated["imported"]), (False, 0))
+            self.assertEqual(repeated["already_recorded"], 3)
+            self.assertEqual(store.checkpoint(output), input_report)
+        self.assertEqual(output.read_bytes(), self.path.read_bytes())
+
+    def test_restore_verifies_the_entire_stream_before_adopting_any_block(self):
+        write_browsergym_protocol_checkpoint(self.workload, enumerate(self.evaluation), self.path)
+        self.path.write_bytes(self.path.read_bytes() + b"{}\n")
+        root = self.root / "replacement"
+        with BrowserGymProtocolStore(root, create=True) as store:
+            store.initialize_from_workload(self.workload)
+            initial = store.status()
+            with self.assertRaisesRegex(ValueError, "inventory differs"):
+                store.restore_checkpoint(self.path)
+            self.assertEqual(store.status(), initial)
+        self.assertFalse((root / "blocks").exists())

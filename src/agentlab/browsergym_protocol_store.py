@@ -7,7 +7,10 @@ from .browsergym import BrowserGymTrace, _validated_evidence
 from .browsergym_coordinator import _run_deadline
 from .browsergym_merge import _require_suite_subset
 from .browsergym_protocol import BrowserGymProtocol
-from .browsergym_protocol_checkpoint import write_browsergym_protocol_checkpoint
+from .browsergym_protocol_checkpoint import (
+    BrowserGymProtocolCheckpoint,
+    write_browsergym_protocol_checkpoint,
+)
 from .browsergym_protocol_workload import (
     _MAX_WORKLOAD_BYTES,
     BrowserGymProtocolWorkload,
@@ -376,6 +379,30 @@ class BrowserGymProtocolStore(_LeasedStore):
                     continue
                 trace = store.export(allow_partial=True)
             yield index, trace
+
+    def restore_checkpoint(self, path: Path) -> dict:
+        """Adopt a verified phase checkpoint and make unfinished cases available for workers."""
+        self._require_writable()
+        checkpoint = BrowserGymProtocolCheckpoint.load(path)
+        report = checkpoint.report()
+        created = self.initialize_from_workload(checkpoint.workload)
+        totals = dict.fromkeys(("imported", "already_recorded", "revoked_leases"), 0)
+        blocks = []
+
+        def adopt(block, trace):
+            receipt = self.import_trace(block, trace)
+            for name in totals:
+                totals[name] += receipt[name]
+            blocks.append(receipt)
+
+        checkpoint._consume(path, adopt)
+        return {
+            "workspace_id": report["workspace_id"],
+            "checkpoint_id": report["checkpoint_id"],
+            "created": created,
+            **totals,
+            "blocks": blocks,
+        }
 
     def import_trace(self, block: int, trace: BrowserGymTrace) -> dict:
         """Adopt portable case evidence into its original planned block."""
