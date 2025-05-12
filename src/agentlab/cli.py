@@ -139,6 +139,7 @@ from .browsergym_protocol_audit import (
     audit_browsergym_protocol,
     verify_browsergym_protocol_audit,
 )
+from .browsergym_protocol_checkpoint import BrowserGymProtocolCheckpoint
 from .browsergym_protocol_inference import (
     BROWSERGYM_PROTOCOL_CLUSTERS,
     analyze_browsergym_protocol_phase,
@@ -1021,6 +1022,8 @@ _PROTOCOL_STORE_COMMANDS = {
     "browsergym-protocol-work": "run protocol blocks under one local claim budget",
     "browsergym-protocol-status": "read execution progress across a sealed protocol phase",
     "browsergym-protocol-pack": "write a portable phase workload with its original fixtures",
+    "browsergym-protocol-checkpoint": "write a portable phase checkpoint with committed evidence",
+    "browsergym-protocol-restore": "restore verified checkpoint cases into a local workspace",
     "browsergym-protocol-import": "import verified cases into an independently prepared block",
     "browsergym-protocol-export": "export a block as a portable BrowserGym archive",
 }
@@ -1189,6 +1192,11 @@ def _add_browsergym_protocol_commands(commands):
     infer.add_argument("--confidence", type=float, default=0.95)
     infer.add_argument("--details", action="store_true")
     verify_inference.add_argument("report", type=Path)
+    verify_checkpoint = commands.add_parser(
+        "browsergym-protocol-verify-checkpoint",
+        help="verify all captured cases in a phase checkpoint",
+    )
+    verify_checkpoint.add_argument("checkpoint", type=Path)
     for name, help_text in _PROTOCOL_STORE_COMMANDS.items():
         command = commands.add_parser(name, help=help_text)
         if name == "browsergym-protocol-init":
@@ -1199,8 +1207,10 @@ def _add_browsergym_protocol_commands(commands):
             command.add_argument("--fixture-root", type=Path)
         if name == "browsergym-protocol-init-workload":
             command.add_argument("workload", type=Path)
+        if name == "browsergym-protocol-restore":
+            command.add_argument("checkpoint", type=Path)
         command.add_argument("workspace", type=Path)
-        if name == "browsergym-protocol-pack":
+        if name in ("browsergym-protocol-pack", "browsergym-protocol-checkpoint"):
             command.add_argument("output", type=Path)
         if name in ("browsergym-protocol-import", "browsergym-protocol-export"):
             command.add_argument("block", type=_nonnegative)
@@ -1240,10 +1250,15 @@ def _browsergym_protocol_store(args):
         with BrowserGymProtocolStore(args.workspace, create=True) as store:
             created = store.initialize_from_workload(workload)
             return {"created": created, **store.status()}
+    if command == "browsergym-protocol-restore":
+        checkpoint = BrowserGymProtocolCheckpoint.load(args.checkpoint)
+        with BrowserGymProtocolStore(args.workspace, create=True) as store:
+            return store._restore_checkpoint(args.checkpoint, checkpoint)
     readonly = command in (
         "browsergym-protocol-status",
         "browsergym-protocol-pack",
         "browsergym-protocol-export",
+        "browsergym-protocol-checkpoint",
     )
     readonly = readonly or (command == "browsergym-protocol-work" and args.dry_run)
     with BrowserGymProtocolStore(args.workspace, readonly=readonly) as store:
@@ -1251,6 +1266,8 @@ def _browsergym_protocol_store(args):
             return store.status()
         if command == "browsergym-protocol-prepare":
             return store.prepare(limit=args.limit)
+        if command == "browsergym-protocol-checkpoint":
+            return store.checkpoint(args.output)
         if command == "browsergym-protocol-import":
             return store.import_trace(args.block, BrowserGymTrace.load(args.archive))
         if command in ("browsergym-protocol-pack", "browsergym-protocol-export"):
@@ -1744,6 +1761,8 @@ def _benchmark(args):
         return {"protocol_id": protocol.id, "phase": args.phase, "blocks": blocks}
     if command in _PROTOCOL_STORE_COMMANDS:
         return _browsergym_protocol_store(args)
+    if command == "browsergym-protocol-verify-checkpoint":
+        return BrowserGymProtocolCheckpoint.load(args.checkpoint).report()
     if command in ("browsergym-protocol-audit", "browsergym-protocol-verify-audit"):
         protocol = BrowserGymProtocol.load(args.protocol)
         phase_paths = (

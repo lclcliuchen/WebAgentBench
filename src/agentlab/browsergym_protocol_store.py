@@ -383,7 +383,9 @@ class BrowserGymProtocolStore(_LeasedStore):
     def restore_checkpoint(self, path: Path) -> dict:
         """Adopt a verified phase checkpoint and make unfinished cases available for workers."""
         self._require_writable()
-        checkpoint = BrowserGymProtocolCheckpoint.load(path)
+        return self._restore_checkpoint(path, BrowserGymProtocolCheckpoint.load(path))
+
+    def _restore_checkpoint(self, path, checkpoint):
         report = checkpoint.report()
         created = self.initialize_from_workload(checkpoint.workload)
         totals = dict.fromkeys(("imported", "already_recorded", "revoked_leases"), 0)

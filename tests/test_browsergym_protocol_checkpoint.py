@@ -1,7 +1,9 @@
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 
 from test_browsergym_protocol import _audit_inputs
@@ -13,6 +15,7 @@ from agentlab import (
     write_browsergym_protocol_checkpoint,
 )
 from agentlab.browsergym import _select_evidence
+from agentlab.cli import main
 
 
 class BrowserGymProtocolCheckpointTests(unittest.TestCase):
@@ -145,3 +148,30 @@ class BrowserGymProtocolCheckpointTests(unittest.TestCase):
                 store.restore_checkpoint(self.path)
             self.assertEqual(store.status(), initial)
         self.assertFalse((root / "blocks").exists())
+
+    def test_cli_verifies_restores_and_republishes_checkpoint_evidence(self):
+        expected = write_browsergym_protocol_checkpoint(
+            self.workload, enumerate(self.evaluation), self.path
+        )
+        source = self.root / "workspace"
+        checked = ["benchmark", "browsergym-protocol-verify-checkpoint", str(self.path)]
+        restored = ["benchmark", "browsergym-protocol-restore", str(self.path), str(source)]
+        with redirect_stdout(StringIO()) as verified:
+            main(checked)
+        self.assertEqual(json.loads(verified.getvalue()), expected)
+        with redirect_stdout(StringIO()) as receipt:
+            main(restored)
+        self.assertEqual(json.loads(receipt.getvalue())["imported"], 6)
+        again = self.root / "republished.jsonl"
+        with redirect_stdout(StringIO()) as report:
+            main(["benchmark", "browsergym-protocol-checkpoint", str(source), str(again)])
+        self.assertEqual(json.loads(report.getvalue()), expected)
+        self.assertEqual(again.read_bytes(), self.path.read_bytes())
+        broken = self.root / "broken.jsonl"
+        broken.write_bytes(self.path.read_bytes() + b"{}\n")
+        untouched = self.root / "untouched"
+        with redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit) as rejected:
+            main(["benchmark", "browsergym-protocol-restore", str(broken), str(untouched)])
+        self.assertEqual(rejected.exception.code, 2)
+        self.assertIn("inventory differs", stderr.getvalue())
+        self.assertFalse(untouched.exists())
