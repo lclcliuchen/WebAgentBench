@@ -1,11 +1,14 @@
 """Keep the local execution queues for a sealed BrowserGym protocol phase."""
 
+from collections.abc import Iterable
+from itertools import islice
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from .browser_worker import _validate_worker_timeout
 from .browsergym import BrowserGymTrace, _validated_evidence
 from .browsergym_coordinator import _run_deadline
-from .browsergym_merge import _require_suite_subset
+from .browsergym_merge import _MAX_FRAGMENTS, _require_suite_subset
 from .browsergym_protocol import BrowserGymProtocol
 from .browsergym_protocol_checkpoint import (
     BrowserGymProtocolCheckpoint,
@@ -434,3 +437,19 @@ class BrowserGymProtocolStore(_LeasedStore):
                 self._checked_status(store, workload, block)
                 receipt = store.import_trace(incoming)
         return {"workspace_id": snapshot.id, "block": block, **receipt}
+
+
+def merge_browsergym_protocol_checkpoints(sources: Iterable[Path], output: Path) -> dict:
+    """Converge verified phase results in a staging workspace and publish their canonical union."""
+    if isinstance(sources, (str, Path)):
+        raise ValueError("Supply an iterable of BrowserGym checkpoint paths")
+    paths = tuple(Path(path) for path in islice(sources, _MAX_FRAGMENTS + 1))
+    if not 2 <= len(paths) <= _MAX_FRAGMENTS:
+        raise ValueError(f"BrowserGym checkpoint merge requires 2 to {_MAX_FRAGMENTS} inputs")
+    output = Path(output)
+    _require_distinct_output(output, paths, label="Merged BrowserGym checkpoint")
+    with TemporaryDirectory(prefix="agentlab-protocol-merge-") as temporary:
+        with BrowserGymProtocolStore(Path(temporary), create=True) as store:
+            for path in paths:
+                store.restore_checkpoint(path)
+            return store.checkpoint(output)

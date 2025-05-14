@@ -125,7 +125,10 @@ from .browsergym_protocol_inference import (
     analyze_browsergym_protocol_phase,
     verify_browsergym_protocol_inference,
 )
-from .browsergym_protocol_store import BrowserGymProtocolStore
+from .browsergym_protocol_store import (
+    BrowserGymProtocolStore,
+    merge_browsergym_protocol_checkpoints,
+)
 from .browsergym_protocol_workload import BrowserGymProtocolWorkload
 from .browsergym_review_ui import write_browsergym_review_ui
 from .browsergym_step_table import verify_browsergym_steps, write_browsergym_steps
@@ -236,6 +239,7 @@ __all__ = [
     "evaluate_browsergym_policy_fit",
     "load_browser_study_analysis",
     "merge_browser_study_archives",
+    "merge_browsergym_protocol_checkpoints",
     "merge_browsergym_traces",
     "merge_miniwob_traces",
     "partition_miniwob_suite",

@@ -12,9 +12,16 @@ from agentlab import (
     BrowserGymProtocolCheckpoint,
     BrowserGymProtocolStore,
     BrowserGymProtocolWorkload,
+    merge_browsergym_protocol_checkpoints,
     write_browsergym_protocol_checkpoint,
 )
-from agentlab.browsergym import _select_evidence
+from agentlab.browsergym import (
+    _case_evidence,
+    _identity,
+    _Images,
+    _select_evidence,
+    _verify_trace,
+)
 from agentlab.cli import main
 
 
@@ -175,3 +182,53 @@ class BrowserGymProtocolCheckpointTests(unittest.TestCase):
         self.assertEqual(rejected.exception.code, 2)
         self.assertIn("inventory differs", stderr.getvalue())
         self.assertFalse(untouched.exists())
+
+    def test_merge_joins_result_fragments_and_keeps_bytes_independent_of_input_order(self):
+        first = self.evaluation[0]
+        before = _select_evidence(first, replace(first.suite, cases=first.suite.cases[:1]))
+        after = _select_evidence(first, replace(first.suite, cases=first.suite.cases[1:]))
+        second = self.root / "second.jsonl"
+        expected = self.root / "expected.jsonl"
+        output = self.root / "merged.jsonl"
+        reverse = self.root / "reverse.jsonl"
+        write_browsergym_protocol_checkpoint(self.workload, [(0, before)], self.path)
+        write_browsergym_protocol_checkpoint(
+            self.workload, [(0, after), (2, self.evaluation[2])], second
+        )
+        receipt = write_browsergym_protocol_checkpoint(
+            self.workload, [(0, first), (2, self.evaluation[2])], expected
+        )
+        self.assertEqual(
+            merge_browsergym_protocol_checkpoints((self.path, second), output), receipt
+        )
+        self.assertEqual(
+            merge_browsergym_protocol_checkpoints((second, self.path), reverse), receipt
+        )
+        self.assertEqual(output.read_bytes(), expected.read_bytes())
+        self.assertEqual(output.read_bytes(), reverse.read_bytes())
+
+    def test_conflicting_merged_case_preserves_the_prior_destination(self):
+        trace = self.evaluation[0]
+        original = trace.to_dict()
+        case = trace.suite.cases[0]
+        first, *unchanged = original["cases"]
+        reset = {**first["reset"], "values": {**first["reset"]["values"], "requested": 8}}
+        changed = _case_evidence(case, {"reset": reset, "steps": first["steps"]})
+        images = _Images()
+        for digest, data in trace._images:
+            images.add(digest, data)
+        report = _identity(
+            trace.dataset, trace.plan, trace.suite, original["runtime"], [changed, *unchanged]
+        )
+        conflicting = _verify_trace(trace.dataset, trace.plan, trace.suite, report, images)
+        second = self.root / "second.jsonl"
+        destination = self.root / "previous.jsonl"
+        write_browsergym_protocol_checkpoint(self.workload, [(0, trace)], self.path)
+        write_browsergym_protocol_checkpoint(self.workload, [(0, conflicting)], second)
+        write_browsergym_protocol_checkpoint(self.workload, [(2, self.evaluation[2])], destination)
+        previous = destination.read_bytes()
+        with self.assertRaisesRegex(ValueError, "imported evidence conflicts for case"):
+            merge_browsergym_protocol_checkpoints((self.path, second), destination)
+        self.assertEqual(destination.read_bytes(), previous)
+        with self.assertRaisesRegex(ValueError, "output must differ"):
+            merge_browsergym_protocol_checkpoints((self.path, second), self.path)
