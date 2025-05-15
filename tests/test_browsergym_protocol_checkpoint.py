@@ -232,3 +232,22 @@ class BrowserGymProtocolCheckpointTests(unittest.TestCase):
         self.assertEqual(destination.read_bytes(), previous)
         with self.assertRaisesRegex(ValueError, "output must differ"):
             merge_browsergym_protocol_checkpoints((self.path, second), self.path)
+
+    def test_cli_merge_reports_the_canonical_checkpoint_identity(self):
+        second = self.root / "second.jsonl"
+        destination = self.root / "merged.jsonl"
+        write_browsergym_protocol_checkpoint(self.workload, [(0, self.evaluation[0])], self.path)
+        write_browsergym_protocol_checkpoint(self.workload, [(2, self.evaluation[2])], second)
+        with redirect_stdout(StringIO()) as receipt:
+            main(
+                [
+                    "benchmark",
+                    "browsergym-protocol-merge-checkpoints",
+                    str(destination),
+                    str(self.path),
+                    str(second),
+                ]
+            )
+        report = json.loads(receipt.getvalue())
+        self.assertEqual(report["recorded_cases"], 4)
+        self.assertEqual(BrowserGymProtocolCheckpoint.load(destination).report(), report)

@@ -145,7 +145,10 @@ from .browsergym_protocol_inference import (
     analyze_browsergym_protocol_phase,
     verify_browsergym_protocol_inference,
 )
-from .browsergym_protocol_store import BrowserGymProtocolStore
+from .browsergym_protocol_store import (
+    BrowserGymProtocolStore,
+    merge_browsergym_protocol_checkpoints,
+)
 from .browsergym_protocol_workload import BrowserGymProtocolWorkload
 from .browsergym_review_ui import (
     DEFAULT_BROWSERGYM_REVIEW_UI_BYTES,
@@ -1197,6 +1200,11 @@ def _add_browsergym_protocol_commands(commands):
         help="verify all captured cases in a phase checkpoint",
     )
     verify_checkpoint.add_argument("checkpoint", type=Path)
+    merge_checkpoints = commands.add_parser(
+        "browsergym-protocol-merge-checkpoints", help="join verified phase checkpoints from workers"
+    )
+    merge_checkpoints.add_argument("output", type=Path)
+    merge_checkpoints.add_argument("checkpoints", type=Path, nargs="+")
     for name, help_text in _PROTOCOL_STORE_COMMANDS.items():
         command = commands.add_parser(name, help=help_text)
         if name == "browsergym-protocol-init":
@@ -1763,6 +1771,8 @@ def _benchmark(args):
         return _browsergym_protocol_store(args)
     if command == "browsergym-protocol-verify-checkpoint":
         return BrowserGymProtocolCheckpoint.load(args.checkpoint).report()
+    if command == "browsergym-protocol-merge-checkpoints":
+        return merge_browsergym_protocol_checkpoints(args.checkpoints, args.output)
     if command in ("browsergym-protocol-audit", "browsergym-protocol-verify-audit"):
         protocol = BrowserGymProtocol.load(args.protocol)
         phase_paths = (
