@@ -146,3 +146,47 @@ verified block archive created elsewhere. The importer checks the scheduled
 case definitions, fixtures, and Chromium version before adopting evidence.
 The exported traces have the same format as the inputs to protocol audit and
 inference. `BrowserGymProtocolStore` provides the same operations in Python.
+
+## Dispatch a sealed phase to separate workers
+
+Pack the phase once and use the same file to create independent workspaces.
+The package carries the fixtures, dataset, protocol, and expected runtime
+versions. Each worker derives its block schedules from this definition.
+
+```sh
+agentlab benchmark browsergym-protocol-pack "$work/phase-workspace" "$work/evaluation-workload.json"
+agentlab benchmark browsergym-protocol-init-workload "$work/evaluation-workload.json" "$work/worker-a"
+agentlab benchmark browsergym-protocol-init-workload "$work/evaluation-workload.json" "$work/worker-b"
+agentlab benchmark browsergym-protocol-work "$work/worker-a" --block 0 --worker-timeout 20
+agentlab benchmark browsergym-protocol-work "$work/worker-b" --block 1 --worker-timeout 20
+```
+
+Packing and initializing the workload use the standard package. Install the
+BrowserGym dependencies on each machine that executes cases. The workload
+contains planned work. Use a checkpoint to transfer completed cases.
+
+## Merge verified phase progress
+
+```sh
+agentlab benchmark browsergym-protocol-checkpoint "$work/worker-a" "$work/worker-a.jsonl"
+agentlab benchmark browsergym-protocol-checkpoint "$work/worker-b" "$work/worker-b.jsonl"
+agentlab benchmark browsergym-protocol-merge-checkpoints "$work/merged.jsonl" \
+  "$work/worker-a.jsonl" "$work/worker-b.jsonl"
+agentlab benchmark browsergym-protocol-verify-checkpoint "$work/merged.jsonl"
+agentlab benchmark browsergym-protocol-restore "$work/merged.jsonl" "$work/converged"
+agentlab benchmark browsergym-protocol-work "$work/converged" --limit 1 --dry-run
+```
+
+This merges the 24 cases from the first two blocks. The other 18 cases are
+available in the restored workspace. A checkpoint also works when a worker
+stopped partway through a block. The receipt gives the planned and completed
+case counts for every block. Merge preserves each verified case once and
+rejects conflicting evidence before publishing the destination. Restoring a
+checkpoint again reuses the same verified rows. Local lease state, execution
+timings, and attempt histories stay in the original workspaces.
+
+`BrowserGymProtocolWorkload` exposes the sealed phase and its block inputs.
+`BrowserGymProtocolCheckpoint.load()` verifies a checkpoint offline.
+`BrowserGymProtocolStore.checkpoint()` and `restore_checkpoint()` exchange
+progress, and `merge_browsergym_protocol_checkpoints()` joins separate local
+outputs.
