@@ -27,6 +27,15 @@ def _blocked_definition():
     return body
 
 
+def _task_holdout_definition():
+    body = _blocked_definition()
+    body.update(
+        schema_version=3,
+        phase_tasks={"development": ["stock"], "evaluation": ["routing", "stock"]},
+    )
+    return body
+
+
 def _audit_inputs(*, blocked=False):
     source = _cutoff_trace()
     case = source.suite.cases[0].to_dict()
@@ -68,6 +77,43 @@ def _audit_inputs(*, blocked=False):
 
 
 class BrowserGymProtocolTests(unittest.TestCase):
+    def test_explicit_phase_tasks_keep_their_order_and_global_template_identity(self):
+        manifest = _task_holdout_definition()
+        protocol = BrowserGymProtocol.from_dict(manifest)
+        development = protocol.study("development")
+        evaluation = protocol.study("evaluation", block=0)
+        self.assertEqual(protocol.task_ids("development"), ("stock",))
+        self.assertEqual(protocol.task_ids("evaluation"), ("routing", "stock"))
+        self.assertEqual([case.task_id for case in development.cohort.cases], ["stock", "stock"])
+        self.assertEqual(
+            [case.task_id for case in evaluation.cohort.cases[:2]], ["routing", "stock"]
+        )
+        self.assertEqual(
+            [case.case_id for case in evaluation.cohort.cases[:2]],
+            ["case-2-seed-241", "case-1-seed-241"],
+        )
+        self.assertEqual(
+            tuple(arm for arm, _ in development.variants),
+            tuple(arm for arm, _ in evaluation.variants),
+        )
+        self.assertEqual(protocol.to_dict(), manifest)
+        self.assertEqual(BrowserGymProtocol.from_dict(protocol.to_dict()).id, protocol.id)
+
+    def test_phase_task_validation_does_not_discard_unrecognized_overrides_or_tasks(self):
+        for tasks, message in (
+            (["stock", "stock"], "distinct within"),
+            (["unknown"], "declared task identifiers"),
+            (["stock"], "schedule every declared task"),
+        ):
+            manifest = _task_holdout_definition()
+            manifest["phase_tasks"]["evaluation"] = tasks
+            with self.subTest(tasks=tasks), self.assertRaisesRegex(ValueError, message):
+                BrowserGymProtocol.from_dict(manifest)
+        manifest = _task_holdout_definition()
+        manifest["variants"]["observed"]["tasks"]["missing"] = {"script": []}
+        with self.assertRaisesRegex(ValueError, "overrides must reference declared tasks"):
+            BrowserGymProtocol.from_dict(manifest)
+
     def test_cli_lists_block_bindings_and_compiles_the_requested_study(self):
         body = _blocked_definition()
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))

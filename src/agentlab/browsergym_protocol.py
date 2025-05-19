@@ -17,6 +17,7 @@ from .model import _fields, fingerprint, json_text, load_json
 
 _VERSION = 1
 _BLOCK_VERSION = 2
+_PHASE_TASK_VERSION = 3
 BROWSERGYM_PROTOCOL_PHASES = ("development", "evaluation")
 
 
@@ -53,6 +54,22 @@ def _templates(raw):
     return tuple(templates)
 
 
+def _phase_tasks(value, templates):
+    _fields(value, set(BROWSERGYM_PROTOCOL_PHASES), "BrowserGym protocol task phases")
+    declared = {case.task_id for case in templates}
+    phases = []
+    for phase in BROWSERGYM_PROTOCOL_PHASES:
+        tasks = _list(value[phase], 1, len(templates), f"BrowserGym protocol {phase} tasks")
+        if any(not isinstance(task, str) or task not in declared for task in tasks):
+            raise ValueError("BrowserGym protocol phases must use declared task identifiers")
+        if len(set(tasks)) != len(tasks):
+            raise ValueError("BrowserGym protocol tasks must be distinct within each phase")
+        phases.append((phase, tuple(tasks)))
+    if {task for _, tasks in phases for task in tasks} != declared:
+        raise ValueError("BrowserGym protocol phases must schedule every declared task template")
+    return tuple(phases)
+
+
 @dataclass(frozen=True)
 class BrowserGymProtocol:
     """A local task and policy design with predeclared seed-disjoint phases."""
@@ -64,6 +81,7 @@ class BrowserGymProtocol:
     phases: tuple[tuple[str, tuple[int, ...]], ...]
     _variants_json: str
     seeds_per_block: int | None = None
+    phase_tasks: tuple[tuple[str, tuple[str, ...]], ...] | None = None
 
     @classmethod
     def load(cls, path: Path):
@@ -75,30 +93,47 @@ class BrowserGymProtocol:
         """Validate each phase or study block using the regular BrowserGym bounds."""
         version = data.get("schema_version") if isinstance(data, dict) else None
         fields = {"schema_version", "name", "plan_id", "baseline", "tasks", "seeds", "variants"}
-        if version == _BLOCK_VERSION:
+        if version in (_BLOCK_VERSION, _PHASE_TASK_VERSION):
             fields.add("seeds_per_block")
+        if version == _PHASE_TASK_VERSION:
+            fields.add("phase_tasks")
         _fields(
             data,
             fields,
             "BrowserGym protocol",
         )
-        if type(version) is not int or version not in (_VERSION, _BLOCK_VERSION):
+        if type(version) is not int or version not in (
+            _VERSION,
+            _BLOCK_VERSION,
+            _PHASE_TASK_VERSION,
+        ):
             raise ValueError("Unsupported BrowserGym protocol schema version")
+        templates = _templates(data["tasks"])
+        declared_tasks = {task.task_id for task in templates}
         variants = data["variants"]
         if not isinstance(variants, dict):
             raise ValueError("BrowserGym protocol variants must define shared task overrides")
         for variant in variants.values():
             _fields(variant, {"tasks"}, "BrowserGym protocol variant")
+            if version == _PHASE_TASK_VERSION and (
+                not isinstance(variant["tasks"], dict) or variant["tasks"].keys() - declared_tasks
+            ):
+                raise ValueError("BrowserGym protocol overrides must reference declared tasks")
         protocol = cls(
             _name(data["name"], "BrowserGym protocol name"),
             _digest(data["plan_id"], "BrowserGym protocol plan checksum"),
             _name(data["baseline"], "BrowserGym protocol baseline"),
-            _templates(data["tasks"]),
+            templates,
             _phase_seeds(data["seeds"]),
             json_text(variants),
             (
                 _bounded_int(data["seeds_per_block"], 1, _MAX_CASES, "BrowserGym seeds per block")
-                if version == _BLOCK_VERSION
+                if version in (_BLOCK_VERSION, _PHASE_TASK_VERSION)
+                else None
+            ),
+            (
+                _phase_tasks(data["phase_tasks"], templates)
+                if version == _PHASE_TASK_VERSION
                 else None
             ),
         )
@@ -126,7 +161,20 @@ class BrowserGymProtocol:
         }
         if self.seeds_per_block is not None:
             result.update(schema_version=_BLOCK_VERSION, seeds_per_block=self.seeds_per_block)
+        if self.phase_tasks is not None:
+            result.update(
+                schema_version=_PHASE_TASK_VERSION,
+                phase_tasks={phase: list(tasks) for phase, tasks in self.phase_tasks},
+            )
         return result
+
+    def task_ids(self, phase: str) -> tuple[str, ...]:
+        """Return the task identities in their predeclared order for one phase."""
+        if phase not in BROWSERGYM_PROTOCOL_PHASES:
+            raise ValueError("Choose the BrowserGym protocol development or evaluation phase")
+        if self.phase_tasks is None:
+            return tuple(case.task_id for case in self.tasks)
+        return dict(self.phase_tasks)[phase]
 
     def _seed_blocks(self, phase):
         phases = dict(self.phases)
@@ -155,19 +203,32 @@ class BrowserGymProtocol:
         return self._compile_study(phase, groups[block], block)
 
     def _compile_study(self, phase, seeds, block):
+        selected = self.task_ids(phase)
+        templates = {case.task_id: (index, case) for index, case in enumerate(self.tasks, start=1)}
+        ordered = tuple(templates[task_id] for task_id in selected)
         cases = tuple(
             replace(case, case_id=f"case-{index}-seed-{seed}", seed=seed)
             for seed in seeds
-            for index, case in enumerate(self.tasks, start=1)
+            for index, case in ordered
         )
         cohort = BrowserGymSuite(self.plan_id, cases)
         suffix = "" if self.seeds_per_block is None else f"-block-{block}"
+        variants = load_json(self._variants_json)
+        if self.phase_tasks is not None:
+            variants = {
+                arm: {
+                    "tasks": {
+                        task: patch for task, patch in variant["tasks"].items() if task in selected
+                    }
+                }
+                for arm, variant in variants.items()
+            }
         return BrowserGymStudy.from_dict(
             {
                 "schema_version": 1,
                 "name": f"protocol-{self.id[:32]}-{phase}{suffix}",
                 "baseline": self.baseline,
                 "cohort": cohort.to_dict(),
-                "variants": load_json(self._variants_json),
+                "variants": variants,
             }
         )
