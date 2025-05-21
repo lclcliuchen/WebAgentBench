@@ -1766,7 +1766,10 @@ def _benchmark(args):
                     "scheduled_cases": len(schedule.cases),
                 }
             )
-        return {"protocol_id": protocol.id, "phase": args.phase, "blocks": blocks}
+        report = {"protocol_id": protocol.id, "phase": args.phase, "blocks": blocks}
+        if protocol.phase_tasks is not None:
+            report["task_split"] = protocol.task_split()
+        return report
     if command in _PROTOCOL_STORE_COMMANDS:
         return _browsergym_protocol_store(args)
     if command == "browsergym-protocol-verify-checkpoint":

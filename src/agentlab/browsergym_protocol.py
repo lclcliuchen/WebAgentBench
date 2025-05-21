@@ -176,6 +176,17 @@ class BrowserGymProtocol:
             return tuple(case.task_id for case in self.tasks)
         return dict(self.phase_tasks)[phase]
 
+    def task_split(self) -> dict:
+        """Describe the task families common to both phases and exclusive to either phase."""
+        development, evaluation = (self.task_ids(phase) for phase in BROWSERGYM_PROTOCOL_PHASES)
+        return {
+            "development": list(development),
+            "evaluation": list(evaluation),
+            "shared": [task for task in evaluation if task in development],
+            "development_only": [task for task in development if task not in evaluation],
+            "evaluation_only": [task for task in evaluation if task not in development],
+        }
+
     def _seed_blocks(self, phase):
         phases = dict(self.phases)
         if not isinstance(phase, str) or phase not in phases:

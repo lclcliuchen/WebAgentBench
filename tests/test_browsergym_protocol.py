@@ -114,6 +114,25 @@ class BrowserGymProtocolTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "overrides must reference declared tasks"):
             BrowserGymProtocol.from_dict(manifest)
 
+    def test_cli_lists_the_predeclared_task_holdout_and_each_block_size(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "protocol.json"
+            path.write_text(json.dumps(_task_holdout_definition()))
+            with redirect_stdout(StringIO()) as output:
+                main(["benchmark", "browsergym-protocol-blocks", str(path), "development"])
+            report = json.loads(output.getvalue())
+        self.assertEqual(
+            report["task_split"],
+            {
+                "development": ["stock"],
+                "evaluation": ["routing", "stock"],
+                "shared": ["stock"],
+                "development_only": [],
+                "evaluation_only": ["routing"],
+            },
+        )
+        self.assertEqual([block["scheduled_cases"] for block in report["blocks"]], [6])
+
     def test_cli_lists_block_bindings_and_compiles_the_requested_study(self):
         body = _blocked_definition()
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
