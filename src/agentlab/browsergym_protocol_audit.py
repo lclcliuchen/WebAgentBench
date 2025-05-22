@@ -11,6 +11,7 @@ from .model import fingerprint, json_text
 
 _FORMAT = "agentlab.browsergym-protocol-audit.v1"
 _BLOCK_FORMAT = "agentlab.browsergym-protocol-audit.v2"
+_TASK_FORMAT = "agentlab.browsergym-protocol-audit.v3"
 _PhaseSource = BrowserGymTrace | Path | Sequence[BrowserGymTrace | Path]
 
 
@@ -154,6 +155,23 @@ def audit_browsergym_protocol(
             "evaluation_cases_repeated_at_other_evaluation_seeds": repeated,
         },
     }
+    if protocol.phase_tasks is not None:
+        split = protocol.task_split()
+        report["format"] = _TASK_FORMAT
+        report["task_split"] = split
+        for phase, observations in rows.items():
+            exclusive = set(split[f"{phase}_only"])
+            for row in observations:
+                row["task_exposure"] = f"{phase}_only" if row["task_id"] in exclusive else "shared"
+        report["overlap"].update(
+            evaluation_cases_on_held_out_tasks=sum(
+                row["task_exposure"] == "evaluation_only" for row in rows["evaluation"]
+            ),
+            evaluation_cases_with_new_reset_on_shared_tasks=sum(
+                row["task_exposure"] == "shared" and not row["development_matches"]
+                for row in rows["evaluation"]
+            ),
+        )
     if details:
         report["cases"] = rows
     return {**report, "audit_id": fingerprint(report)}
@@ -168,7 +186,7 @@ def verify_browsergym_protocol_audit(
     """Recompute the observed reset overlap from both original phase archives."""
     if (
         not isinstance(report, dict)
-        or report.get("format") not in (_FORMAT, _BLOCK_FORMAT)
+        or report.get("format") not in (_FORMAT, _BLOCK_FORMAT, _TASK_FORMAT)
         or "details" not in report
     ):
         raise ValueError("Expected a BrowserGym protocol audit with its original options")

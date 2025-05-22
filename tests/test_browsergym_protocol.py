@@ -76,6 +76,55 @@ def _audit_inputs(*, blocked=False):
     return protocol, development[0], evaluation[0]
 
 
+def _task_holdout_inputs():
+    body = _task_holdout_definition()
+    body.update(
+        seeds={"development": [3], "evaluation": [4, 5]},
+        seeds_per_block=1,
+        variants={"unchanged": {"tasks": {}}},
+    )
+    for task in body["tasks"]:
+        task.pop("policy", None)
+        task["script"] = []
+    protocol = BrowserGymProtocol.from_dict(body)
+    reference = _cutoff_trace()
+    original = reference.to_dict()
+    stock = original["cases"][0]["reset"]
+    routing = {
+        "page": "routing.html",
+        "values": {
+            "requested": "east",
+            "route": "",
+            "checked": 0,
+            "state": "working",
+            "receipt": "pending",
+        },
+        "accessibility": [],
+        "status": "in_progress",
+        "answer": None,
+        "image_id": stock["image_id"],
+    }
+    images = _Images()
+    images.add(stock["image_id"], reference.png(stock["image_id"]))
+
+    def build(study):
+        suite = study.schedule()
+        rows = []
+        for case in suite.cases:
+            reset = routing if case.task_id == "routing" else stock
+            if case.task_id == "stock" and case.seed == 5:
+                reset = {**stock, "values": {**stock["values"], "requested": 2}}
+            rows.append(_case_evidence(case, {"reset": reset, "steps": []}))
+        report = _identity(reference.dataset, reference.plan, suite, original["runtime"], rows)
+        return _verify_trace(reference.dataset, reference.plan, suite, report, images)
+
+    return (
+        protocol,
+        tuple(map(build, protocol.studies("development"))),
+        tuple(map(build, protocol.studies("evaluation"))),
+    )
+
+
 class BrowserGymProtocolTests(unittest.TestCase):
     def test_explicit_phase_tasks_keep_their_order_and_global_template_identity(self):
         manifest = _task_holdout_definition()
@@ -132,6 +181,23 @@ class BrowserGymProtocolTests(unittest.TestCase):
             },
         )
         self.assertEqual([block["scheduled_cases"] for block in report["blocks"]], [6])
+
+    def test_audit_distinguishes_unseen_tasks_from_new_resets_on_shared_tasks(self):
+        protocol, development, evaluation = _task_holdout_inputs()
+        report = audit_browsergym_protocol(protocol, development, evaluation, details=True)
+        self.assertEqual(report["format"], "agentlab.browsergym-protocol-audit.v3")
+        self.assertEqual(report["task_split"]["evaluation_only"], ["routing"])
+        overlap = report["overlap"]
+        self.assertEqual(overlap["evaluation_cases_with_development_match"], 1)
+        self.assertEqual(overlap["evaluation_cases_on_held_out_tasks"], 2)
+        self.assertEqual(overlap["evaluation_cases_with_new_reset_on_shared_tasks"], 1)
+        self.assertEqual(overlap["evaluation_cases_novel_to_development"], 3)
+        self.assertEqual(
+            [row["task_exposure"] for row in report["cases"]["evaluation"]],
+            ["evaluation_only", "shared", "evaluation_only", "shared"],
+        )
+        verified = verify_browsergym_protocol_audit(protocol, development, evaluation, report)
+        self.assertEqual(verified["audit_id"], report["audit_id"])
 
     def test_cli_lists_block_bindings_and_compiles_the_requested_study(self):
         body = _blocked_definition()
