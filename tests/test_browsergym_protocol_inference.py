@@ -6,7 +6,7 @@ from io import StringIO
 from pathlib import Path
 
 from test_browsergym_comparison import _terminal_trace
-from test_browsergym_protocol import _audit_inputs
+from test_browsergym_protocol import _audit_inputs, _task_holdout_inputs
 
 from agentlab import (
     analyze_browsergym_protocol_phase,
@@ -21,6 +21,47 @@ from agentlab.model import fingerprint
 
 
 class BrowserGymProtocolInferenceTests(unittest.TestCase):
+    def test_analyzes_held_out_tasks_and_shared_task_reset_novelty_independently(self):
+        protocol, development, evaluation = _task_holdout_inputs()
+        held_out = analyze_browsergym_protocol_phase(
+            protocol, "evaluation", evaluation, task_scope="held-out", details=True
+        )
+        self.assertEqual(held_out["format"], "agentlab.browsergym-protocol-inference.v3")
+        self.assertEqual(held_out["coverage"]["matched_cases"], 2)
+        self.assertEqual(held_out["coverage"]["matched_task_exposure"], {"evaluation_only": 2})
+        self.assertIsNone(held_out["coverage"]["cases_with_development_match"])
+        self.assertEqual(
+            held_out["coverage"]["exclusion_reasons"], {"task_outside_selected_scope": 2}
+        )
+        self.assertEqual(
+            verify_browsergym_protocol_inference(protocol, evaluation, held_out)["analysis_id"],
+            held_out["analysis_id"],
+        )
+        shared = analyze_browsergym_protocol_phase(
+            protocol,
+            "evaluation",
+            evaluation,
+            development=development,
+            novel_only=True,
+            task_scope="shared",
+            cluster="seed-and-reset",
+            details=True,
+        )
+        self.assertEqual(shared["coverage"]["matched_task_exposure"], {"shared": 1})
+        self.assertEqual(
+            shared["coverage"]["exclusion_reasons"],
+            {"task_outside_selected_scope": 2, "development_reset_reused": 1},
+        )
+        self.assertEqual(shared["seed_clusters"], [[5]])
+        actual = verify_browsergym_protocol_inference(
+            protocol, evaluation, shared, development=development
+        )
+        self.assertEqual(actual["analysis_id"], shared["analysis_id"])
+        with self.assertRaisesRegex(ValueError, "require an evaluation phase"):
+            analyze_browsergym_protocol_phase(
+                protocol, "development", development, task_scope="shared"
+            )
+
     def test_connected_seed_and_reset_groups_contribute_one_paired_direction(self):
         before = _terminal_trace(accepted=False)
         after = _terminal_trace(accepted=True)

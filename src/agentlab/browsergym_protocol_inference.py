@@ -18,7 +18,9 @@ from .model import fingerprint, json_text
 
 _FORMAT = "agentlab.browsergym-protocol-inference.v1"
 _CLUSTERED_FORMAT = "agentlab.browsergym-protocol-inference.v2"
+_TASK_FORMAT = "agentlab.browsergym-protocol-inference.v3"
 BROWSERGYM_PROTOCOL_CLUSTERS = ("seed", "seed-and-reset")
+BROWSERGYM_PROTOCOL_TASK_SCOPES = ("all", "shared", "held-out")
 
 
 def _seed_groups(rows):
@@ -41,7 +43,7 @@ def _seed_groups(rows):
     return tuple(tuple(seeds) for seeds in groups.values())
 
 
-def _block_rows(study, source, phase, block, by_reset, novel_only, clustered):
+def _block_rows(study, source, phase, block, by_reset, clustered):
     study, trace, records, runtime = _checked_block(study, source, f"{phase} block {block}")
     observed = _cohort(study, trace, records)
     resets = (
@@ -63,11 +65,7 @@ def _block_rows(study, source, phase, block, by_reset, novel_only, clustered):
             }
         if clustered:
             row["semantic_reset_id"] = resets[row["case_id"]][study.baseline]
-        row["exclusion"] = None
-        if row["reset_mismatches"]:
-            row["exclusion"] = "arm_reset_changed"
-        elif novel_only and row["development_matches"]:
-            row["exclusion"] = "development_reset_reused"
+        row["exclusion"] = "arm_reset_changed" if row["reset_mismatches"] else None
     receipt = {"block": block, "study_id": study.id, "trace_id": trace.id, "cases": len(observed)}
     return observed, receipt, runtime
 
@@ -79,11 +77,12 @@ def analyze_browsergym_protocol_phase(
     *,
     development: _PhaseSource | None = None,
     novel_only=False,
+    task_scope="all",
     cluster="seed",
     confidence=0.95,
     details=False,
 ) -> dict:
-    """Measure a common reset cohort across all blocks, optionally excluding reused states."""
+    """Measure paired outcomes across planned tasks and verified resets for the phase."""
     if (
         not isinstance(protocol, BrowserGymProtocol)
         or type(details) is not bool
@@ -94,6 +93,10 @@ def analyze_browsergym_protocol_phase(
         raise ValueError(
             "BrowserGym development reset checks require evaluation and development archives"
         )
+    if task_scope not in BROWSERGYM_PROTOCOL_TASK_SCOPES:
+        raise ValueError("BrowserGym protocol task scope must be 'all', 'shared', or 'held-out'")
+    if task_scope != "all" and phase != "evaluation":
+        raise ValueError("BrowserGym shared and held-out task scopes require an evaluation phase")
     if not isinstance(cluster, str) or cluster not in BROWSERGYM_PROTOCOL_CLUSTERS:
         raise ValueError("BrowserGym protocol inference cluster must be 'seed' or 'seed-and-reset'")
     clustered = cluster == "seed-and-reset"
@@ -109,14 +112,27 @@ def analyze_browsergym_protocol_phase(
 
     rows, blocks = [], []
     for index, (study, archive) in enumerate(sources):
-        observed, receipt, actual = _block_rows(
-            study, archive, phase, index, by_reset, novel_only, clustered
-        )
+        observed, receipt, actual = _block_rows(study, archive, phase, index, by_reset, clustered)
         if runtime is not None and runtime != actual:
             raise ValueError("BrowserGym protocol inference requires matching native runtimes")
         runtime = actual
         rows.extend(observed)
         blocks.append(receipt)
+
+    split = (
+        protocol.task_split() if protocol.phase_tasks is not None or task_scope != "all" else None
+    )
+    exclusive = set(split[f"{phase}_only"]) if split is not None else set()
+    required = {"all": None, "shared": "shared", "held-out": "evaluation_only"}[task_scope]
+    for row in rows:
+        if split is not None:
+            row["task_exposure"] = f"{phase}_only" if row["task_id"] in exclusive else "shared"
+        if row["exclusion"] is not None:
+            continue
+        if required is not None and row["task_exposure"] != required:
+            row["exclusion"] = "task_outside_selected_scope"
+        elif novel_only and row["development_matches"]:
+            row["exclusion"] = "development_reset_reused"
 
     common = [row for row in rows if row["exclusion"] is None]
     excluded = Counter(row["exclusion"] for row in rows if row["exclusion"] is not None)
@@ -159,6 +175,16 @@ def analyze_browsergym_protocol_phase(
             paired_test="two_sided_exact_cluster_sign_flip",
             assumptions="independent_clusters_and_sign_symmetry_under_the_null",
         )
+    if split is not None:
+        report.update(format=_TASK_FORMAT, task_scope=task_scope, task_split=split)
+        report["coverage"].update(
+            planned_task_exposure=dict(
+                sorted(Counter(row["task_exposure"] for row in rows).items())
+            ),
+            matched_task_exposure=dict(
+                sorted(Counter(row["task_exposure"] for row in common).items())
+            ),
+        )
     if details:
         report["cases"] = rows
     return {**report, "analysis_id": fingerprint(report)}
@@ -174,7 +200,7 @@ def verify_browsergym_protocol_inference(
     """Recompute the phase inference with the original block and novelty selections."""
     if (
         not isinstance(report, dict)
-        or report.get("format") not in (_FORMAT, _CLUSTERED_FORMAT)
+        or report.get("format") not in (_FORMAT, _CLUSTERED_FORMAT, _TASK_FORMAT)
         or not {"phase", "novel_only", "confidence", "details"} <= report.keys()
     ):
         raise ValueError("Expected BrowserGym protocol inference with its original options")
@@ -184,6 +210,7 @@ def verify_browsergym_protocol_inference(
         source,
         development=development,
         novel_only=report["novel_only"],
+        task_scope=report.get("task_scope", "all"),
         cluster=report.get("cluster", "seed"),
         confidence=report["confidence"],
         details=report["details"],
