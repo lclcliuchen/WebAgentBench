@@ -142,6 +142,7 @@ from .browsergym_protocol_audit import (
 from .browsergym_protocol_checkpoint import BrowserGymProtocolCheckpoint
 from .browsergym_protocol_inference import (
     BROWSERGYM_PROTOCOL_CLUSTERS,
+    BROWSERGYM_PROTOCOL_TASK_SCOPES,
     analyze_browsergym_protocol_phase,
     verify_browsergym_protocol_inference,
 )
@@ -1187,6 +1188,12 @@ def _add_browsergym_protocol_commands(commands):
         command.add_argument("--development-archive", type=Path, action="append", metavar="ARCHIVE")
     infer.add_argument("--novel-only", action="store_true")
     infer.add_argument(
+        "--task-scope",
+        choices=BROWSERGYM_PROTOCOL_TASK_SCOPES,
+        default="all",
+        help="select evaluation tasks by their predeclared development exposure",
+    )
+    infer.add_argument(
         "--cluster",
         choices=BROWSERGYM_PROTOCOL_CLUSTERS,
         default="seed",
@@ -1805,6 +1812,7 @@ def _benchmark(args):
             source,
             development=args.development_archive,
             novel_only=args.novel_only,
+            task_scope=args.task_scope,
             cluster=args.cluster,
             confidence=args.confidence,
             details=args.details,

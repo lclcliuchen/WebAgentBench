@@ -62,6 +62,51 @@ class BrowserGymProtocolInferenceTests(unittest.TestCase):
                 protocol, "development", development, task_scope="shared"
             )
 
+    def test_cli_verifies_a_saved_held_out_task_selection(self):
+        protocol, _, evaluation = _task_holdout_inputs()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest, first, second, report = (
+                str(root / name)
+                for name in ("protocol.json", "first.json", "second.json", "report.json")
+            )
+            Path(manifest).write_text(json.dumps(protocol.to_dict()))
+            evaluation[0].save(first)
+            evaluation[1].save(second)
+            with redirect_stdout(StringIO()) as output:
+                main(
+                    [
+                        "benchmark",
+                        "browsergym-protocol-infer",
+                        manifest,
+                        "evaluation",
+                        first,
+                        "--block",
+                        second,
+                        "--task-scope",
+                        "held-out",
+                        "--details",
+                    ]
+                )
+            Path(report).write_text(output.getvalue())
+            original = json.loads(output.getvalue())
+            with redirect_stdout(StringIO()) as output:
+                main(
+                    [
+                        "benchmark",
+                        "browsergym-protocol-verify-inference",
+                        manifest,
+                        first,
+                        report,
+                        "--block",
+                        second,
+                    ]
+                )
+            verified = json.loads(output.getvalue())
+        self.assertEqual(original["task_scope"], "held-out")
+        self.assertEqual(verified["analysis_id"], original["analysis_id"])
+        self.assertEqual(verified["coverage"]["matched_task_exposure"], {"evaluation_only": 2})
+
     def test_connected_seed_and_reset_groups_contribute_one_paired_direction(self):
         before = _terminal_trace(accepted=False)
         after = _terminal_trace(accepted=True)
