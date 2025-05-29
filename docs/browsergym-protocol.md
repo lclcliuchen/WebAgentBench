@@ -190,3 +190,39 @@ timings, and attempt histories stay in the original workspaces.
 `BrowserGymProtocolStore.checkpoint()` and `restore_checkpoint()` exchange
 progress, and `merge_browsergym_protocol_checkpoints()` joins separate local
 outputs.
+
+## Hold out task families during development
+
+Schema version 3 adds ordered `phase_tasks` lists to the seeded protocol.
+The compiler keeps each task's original template identity and applies the
+same predeclared policy overrides wherever that task runs. The task split
+appears in `browsergym-protocol-blocks` before execution. The audit counts
+evaluation-only task families separately from new reset states on shared
+tasks.
+
+```sh
+heldout="$work/task-holdout"
+python examples/browsergym/task-holdout.py "$heldout"
+agentlab benchmark browsergym-protocol-blocks "$heldout/protocol.json" evaluation
+agentlab benchmark browsergym-protocol-infer "$heldout/protocol.json" evaluation \
+  "$heldout/evaluation-0.json" --block "$heldout/evaluation-1.json" \
+  --task-scope held-out --cluster seed-and-reset --details
+```
+
+The bundled example runs six development episodes on the stock fixture and
+12 evaluation episodes across stock and routing. Both routing pairs are
+held out during development. Both stock pairs repeat a development reset.
+The example's held-out report retains two pairs. Its report for `--task-scope
+shared --novel-only` retains zero and records each exclusion. That reset
+filter uses both original development archives, supplied with separate
+`--development-archive` options.
+
+To verify the saved held-out comparison with its original settings, run
+
+```sh
+agentlab benchmark browsergym-protocol-verify-inference "$heldout/protocol.json" \
+  "$heldout/evaluation-0.json" "$heldout/held-out-tasks.json" \
+  --block "$heldout/evaluation-1.json" \
+  --development-archive "$heldout/development-0.json" \
+  --development-archive "$heldout/development-1.json"
+```

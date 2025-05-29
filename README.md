@@ -46,7 +46,7 @@ verified archives, and compare effects on a shared set of case and seed pairs.
 
 - [Browser studies, parameter grids, and portable archives](docs/browser-studies.md)
 - [Case-level reports and verification](docs/study-case-analysis.md)
-- [Seeded BrowserGym protocols](docs/browsergym-protocol.md)
+- [Seeded BrowserGym protocols and task holdouts](docs/browsergym-protocol.md)
 - [Paired inference for BrowserGym studies](docs/browsergym-inference.md)
 
 ## Run official MiniWoB tasks locally
