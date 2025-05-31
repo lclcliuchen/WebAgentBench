@@ -15,6 +15,7 @@ from test_browsergym_protocol import _audit_inputs, _blocked_definition
 from agentlab import BrowserGymProtocol, BrowserGymProtocolStore, BrowserGymRunStore
 from agentlab.browser_worker import _WorkerStopped
 from agentlab.browsergym import _identity, _select_evidence
+from agentlab.browsergym_runtime import _BrowserGymCaseError
 from agentlab.cli import main
 from agentlab.model import json_text
 
@@ -224,7 +225,29 @@ class BrowserGymProtocolExecutionTests(unittest.TestCase):
             for case in block.schedule().cases
         ]
         self.assertEqual(self.cases, expected)
-        self.assertEqual(len(self.launches), 4)
+        self.assertEqual(len(self.launches), 2)
+
+    def test_phase_reopens_the_shared_browser_after_a_disconnect(self):
+        initial = self.protocol.study("evaluation", block=0).schedule().cases[0].case_id
+        observe = self._observe
+
+        def disconnect(case_id, add_image):
+            if case_id == initial:
+                raise _BrowserGymCaseError("disconnected", "closed fixture browser")
+            return observe(case_id, add_image)
+
+        with BrowserGymProtocolStore(self.root) as store:
+            with patch.object(self, "_observe", disconnect):
+                first = store.run()
+            self.assertEqual((first["completed"], first["failed"]), (4, 1))
+            self.assertEqual(len(self.launches), 2)
+            self.assertEqual([row["completed"] for row in store.status()["blocks"]], [0, 2, 2])
+            retained = [store.export(index).id for index in (1, 2)]
+            resolved = store.run(retry_failed=True)
+            self.assertEqual((resolved["claimed"], resolved["completed"]), (2, 2))
+            self.assertEqual(len(self.launches), 3)
+            self.assertEqual(store.status()["blocks"][0]["pending"], 0)
+            self.assertEqual([store.export(index).id for index in (1, 2)], retained)
 
     def test_cli_applies_the_selected_block_and_claim_budget(self):
         arguments = [

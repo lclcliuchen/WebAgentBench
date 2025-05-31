@@ -1,6 +1,6 @@
 """Resumable queues and immutable archives for sealed BrowserGym Core suites."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from time import monotonic_ns
@@ -162,6 +162,39 @@ def _preview_job(workload_id, position, case, *, prior_failures=0, reclaims_expi
         "prior_failures": prior_failures,
         "reclaims_expired_lease": reclaims_expired_lease,
     }
+
+
+@contextmanager
+def _reuse_inline_browsergym(plan):
+    plan_id = plan.id
+    active = None
+    disconnected = False
+    with ExitStack() as browser:
+
+        @contextmanager
+        def session(pinned):
+            nonlocal active, disconnected
+            if pinned.id != plan_id:
+                raise ValueError("Shared BrowserGym session requires the original fixture plan")
+            if disconnected:
+                browser.close()
+                active = None
+                disconnected = False
+            if active is None:
+                active = browser.enter_context(_open_browsergym(plan))
+            version, execute = active
+
+            def execute_case(case, add_image):
+                nonlocal disconnected
+                try:
+                    return execute(case, add_image)
+                except _BrowserGymCaseError as error:
+                    disconnected = error.kind == "disconnected"
+                    raise
+
+            yield version, execute_case
+
+        yield session
 
 
 @dataclass(frozen=True)
@@ -660,7 +693,7 @@ class BrowserGymRunStore(_LeasedStore):
         return counts
 
     @contextmanager
-    def _session(self, snapshot, worker_timeout, stop=None):
+    def _session(self, snapshot, worker_timeout, stop=None, *, inline_session=None):
         if worker_timeout is not None:
             with (
                 _monitor_leases(self._path, stop) as watch,
@@ -677,7 +710,8 @@ class BrowserGymRunStore(_LeasedStore):
 
                 yield worker.version, execute_case
             return
-        with _open_browsergym(snapshot.plan) as (version, execute):
+        opener = _open_browsergym if inline_session is None else inline_session
+        with opener(snapshot.plan) as (version, execute):
 
             def execute_case(claim, add_image):
                 return execute(snapshot.suite.cases[claim.position], add_image)
@@ -722,6 +756,7 @@ class BrowserGymRunStore(_LeasedStore):
         shard=(0, 1),
         _expected_chromium=None,
         _deadline=None,
+        _inline_session=None,
     ):
         """Run available cases with a shared claim limit and bounded local browser workers."""
         attempt_limit = _attempt_limit(limit, retry_failed, max_attempts, retry_order)
@@ -745,6 +780,7 @@ class BrowserGymRunStore(_LeasedStore):
             "retry_order": retry_order,
             "shard": shard,
             "expected_chromium": _expected_chromium,
+            "inline_session": _inline_session,
         }
         if workers == 1 or limit in (0, 1):
             receipt = self._run_available(limit=limit, stop=deadline, **options)
@@ -772,6 +808,7 @@ class BrowserGymRunStore(_LeasedStore):
         group=None,
         stop=None,
         expected_chromium=None,
+        inline_session=None,
     ):
         counts = {"claimed": 0, "completed": 0, "discarded": 0}
         with self._transaction(write=True):
@@ -793,7 +830,7 @@ class BrowserGymRunStore(_LeasedStore):
         if packages != snapshot.packages:
             raise ValueError("BrowserGym worker package versions differ from the sealed workload")
         try:
-            with self._session(snapshot, worker_timeout, stop) as (
+            with self._session(snapshot, worker_timeout, stop, inline_session=inline_session) as (
                 version,
                 execute,
             ):

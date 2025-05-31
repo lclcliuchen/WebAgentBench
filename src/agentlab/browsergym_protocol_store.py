@@ -1,6 +1,7 @@
 """Keep the local execution queues for a sealed BrowserGym protocol phase."""
 
 from collections.abc import Iterable
+from contextlib import ExitStack
 from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,6 +25,7 @@ from .browsergym_store import (
     BrowserGymRunStore,
     _attempt_limit,
     _preview_job,
+    _reuse_inline_browsergym,
 )
 from .model import _fields, json_text, load_json
 from .store import _LeasedStore, _publish_store, _require_distinct_output, _sqlite_files
@@ -252,10 +254,15 @@ class BrowserGymProtocolStore(_LeasedStore):
         _validate_worker_timeout(worker_timeout)
         totals = dict.fromkeys(_WORK_COUNTS, 0)
         receipts = []
-        with self._transaction(write=True):
+        with self._transaction(write=True), ExitStack() as browser:
             snapshot = self._load()
             current = self._status(snapshot)
             chromium = current["chromium"]
+            inline_session = (
+                browser.enter_context(_reuse_inline_browsergym(snapshot.first.plan))
+                if worker_timeout is None
+                else None
+            )
             for progress in _selected_blocks(snapshot, current, block):
                 if limit is not None and totals["claimed"] >= limit:
                     break
@@ -278,6 +285,7 @@ class BrowserGymProtocolStore(_LeasedStore):
                         retry_order=retry_order,
                         _expected_chromium=chromium,
                         _deadline=deadline,
+                        _inline_session=inline_session,
                     )
                     chromium = store.status()["runtime"]["chromium"] or chromium
                 receipts.append({"block": index, **receipt})
