@@ -9,6 +9,7 @@ from dataclasses import replace
 from hashlib import sha256
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import PropertyMock, patch
 
 from agentlab import (
@@ -19,6 +20,7 @@ from agentlab import (
     replay_miniwob,
     run_miniwob,
 )
+from agentlab.browser_worker import _WorkerStopped
 from agentlab.cli import main
 from agentlab.miniwob import _FIXED_DEPENDENCIES, _episode_summary, _report
 from agentlab.model import json_text
@@ -156,6 +158,44 @@ class MiniWoBStoreTests(unittest.TestCase):
                 self.suite, RUNTIME, [_episode_fixture(case) for case in self.suite.cases]
             )
             self.assertEqual(odd.export(), expected)
+
+    @unittest.skipUnless(os.name == "posix", "worker deadlines require POSIX process groups")
+    def test_batch_deadline_requeues_only_the_active_case_without_recording_failure(self):
+        with patch("agentlab.browsergym_coordinator.monotonic", return_value=10) as clock:
+
+            @contextmanager
+            def worker(path, workload, timeout, stop):
+                self.assertEqual(timeout, 4)
+
+                def execute(position, identifier):
+                    if position == 1:
+                        clock.return_value = 14
+                        self.assertTrue(stop.is_set())
+                        raise _WorkerStopped
+                    return _episode_fixture(self.suite.cases[position])
+
+                yield SimpleNamespace(version=RUNTIME["chromium"], execute=execute)
+
+            with (
+                patch("agentlab.miniwob_store._MiniWoBWorker", worker),
+                MiniWoBRunStore(self.path) as store,
+            ):
+                initial = store.run(limit=0, run_timeout=4)
+                self.assertFalse(initial["run_deadline_reached"])
+                self.assertEqual(initial["claimed"], 0)
+                receipt = store.run(run_timeout=4)
+                self.assertEqual(
+                    receipt,
+                    {"claimed": 2, "completed": 1, "discarded": 1, "run_deadline_reached": True},
+                )
+                available = store.jobs(state="queued")["jobs"]
+                self.assertEqual(
+                    [job["case_id"] for job in available], ["02-negative", "03-cutoff"]
+                )
+                self.assertTrue(all(job["worker_failure"] is None for job in available))
+        with MiniWoBRunStore(self.path) as store:
+            self.assertEqual(store.run()["completed"], 2)
+            self.assertEqual(replay_miniwob(self.suite, store.export())["successes"], 1)
 
     def test_export_filters_recorded_episodes_to_the_requested_shard(self):
         even = partition_miniwob_suite(self.suite, (0, 2))

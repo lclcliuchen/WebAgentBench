@@ -12,6 +12,7 @@ from .browser_worker import (
     _WorkerStopped,
     _WorkerUnavailable,
 )
+from .browsergym_coordinator import _run_deadline
 from .miniwob import (
     _ORIGIN,
     _RUN_BYTES,
@@ -401,7 +402,7 @@ class MiniWoBRunStore(_LeasedStore):
         return counts
 
     @contextmanager
-    def _session(self, snapshot, fixtures, worker_timeout):
+    def _session(self, snapshot, fixtures, worker_timeout, stop=None):
         if worker_timeout is None:
             with _open_miniwob(fixtures, snapshot.packages) as (runtime, execute):
 
@@ -411,7 +412,7 @@ class MiniWoBRunStore(_LeasedStore):
                 yield runtime["chromium"], execute_claim
             return
         with (
-            _monitor_leases(self._path) as watch,
+            _monitor_leases(self._path, stop) as watch,
             _MiniWoBWorker(self._path, snapshot.workload_id, worker_timeout, watch) as worker,
         ):
 
@@ -427,6 +428,7 @@ class MiniWoBRunStore(_LeasedStore):
         limit=None,
         lease_seconds=DEFAULT_MINIWOB_LEASE_SECONDS,
         worker_timeout=None,
+        run_timeout=None,
         shard=(0, 1),
     ):
         """Execute available cases and publish verified complete episodes.
@@ -435,6 +437,7 @@ class MiniWoBRunStore(_LeasedStore):
             limit: Maximum case claims for this invocation.
             lease_seconds: Reclaim window renewed while a supervised worker remains active.
             worker_timeout: Optional POSIX subprocess deadline for startup and each case.
+            run_timeout: Optional POSIX elapsed budget shared by startup and all cases.
             shard: Optional zero-based index and count for case-position sharding.
 
         Returns:
@@ -449,6 +452,9 @@ class MiniWoBRunStore(_LeasedStore):
             raise ValueError("MiniWoB worker limit must be a nonnegative integer")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 86_400:
             raise ValueError("MiniWoB lease duration must be an integer from 1 to 86400 seconds")
+        deadline = _run_deadline(run_timeout, label="MiniWoB")
+        if worker_timeout is None:
+            worker_timeout = run_timeout
         _validate_worker_timeout(worker_timeout)
         counts = {"claimed": 0, "completed": 0, "discarded": 0}
         with self._transaction():
@@ -457,19 +463,24 @@ class MiniWoBRunStore(_LeasedStore):
             self._check_queue(snapshot.suite)
             if (
                 limit == 0
+                or (deadline is not None and deadline.is_set())
                 or self.connection.execute(
                     "SELECT 1 " + _READY + "LIMIT 1", (_now_ms(), count, index)
                 ).fetchone()
                 is None
             ):
+                if deadline is not None:
+                    counts["run_deadline_reached"] = deadline.reached
                 return counts
             fixtures = self._fixtures(snapshot.suite) if worker_timeout is None else None
         if _runtime_versions() != snapshot.packages:
             raise ValueError("MiniWoB worker package versions differ from the sealed workload")
         try:
-            with self._session(snapshot, fixtures, worker_timeout) as (chromium, execute):
+            with self._session(snapshot, fixtures, worker_timeout, deadline) as (chromium, execute):
                 runtime_id = self._bind_runtime(snapshot.workload_id, chromium)
                 while limit is None or counts["claimed"] < limit:
+                    if deadline is not None and deadline.is_set():
+                        break
                     claim = self._claim_next(snapshot.suite, lease_seconds, shard=(index, count))
                     if claim is None:
                         break
@@ -488,6 +499,8 @@ class MiniWoBRunStore(_LeasedStore):
                     counts["completed" if committed else "discarded"] += 1
         except _WorkerStopped:
             counts["discarded"] = counts["claimed"] - counts["completed"]
+        if deadline is not None:
+            counts["run_deadline_reached"] = deadline.reached
         return counts
 
     def status(self):

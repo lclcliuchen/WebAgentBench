@@ -1,4 +1,4 @@
-"""Coordinate bounded BrowserGym workers sharing one local lease queue."""
+"""Bound local browser work and coordinate workers sharing a BrowserGym lease queue."""
 
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -30,11 +30,11 @@ class _RunDeadline:
         self._cancelled.set()
 
 
-def _run_deadline(seconds):
+def _run_deadline(seconds, *, label="BrowserGym"):
     if seconds is None:
         return None
     if type(seconds) is not int or not 1 <= seconds <= 86_400:
-        raise ValueError("BrowserGym run timeout must be an integer from 1 to 86400 seconds")
+        raise ValueError(f"{label} run timeout must be an integer from 1 to 86400 seconds")
     return _RunDeadline(seconds)
 
 

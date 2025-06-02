@@ -113,6 +113,38 @@ class OfficialMiniWoBWorkerTests(unittest.TestCase):
         )
         self.assertEqual([row["raw_reward"] for row in expected["episodes"]], [1.0, 0.0, -1.0])
 
+    def test_batch_deadline_stops_owned_chromium_and_preserves_pending_official_cases(self):
+        expected = run_miniwob(self.suite, self.assets)
+        execute = _MiniWoBWorker.execute
+        stopped = []
+        with patch("agentlab.browsergym_coordinator.monotonic", return_value=100) as clock:
+
+            def suspend_second(worker, position, case_id):
+                if position == 1:
+                    stopped.append(worker._process)
+                    os.kill(worker._process.pid, signal.SIGSTOP)
+                    clock.return_value = 111
+                return execute(worker, position, case_id)
+
+            with (
+                patch.object(_MiniWoBWorker, "execute", suspend_second),
+                MiniWoBRunStore(self.store) as store,
+            ):
+                first = store.run(run_timeout=10, worker_timeout=20)
+                self.assertEqual(
+                    first,
+                    {"claimed": 2, "completed": 1, "discarded": 1, "run_deadline_reached": True},
+                )
+                waiting = store.jobs(state="queued")["jobs"]
+                self.assertEqual(
+                    [job["case_id"] for job in waiting], ["sequence-budget", "text-failure"]
+                )
+                self.assertTrue(all(job["worker_failure"] is None for job in waiting))
+        self.assertEqual([child.poll() for child in stopped], [-signal.SIGKILL])
+        with MiniWoBRunStore(self.store) as recovered:
+            self.assertEqual(recovered.run(worker_timeout=20)["completed"], 2)
+            self.assertEqual(recovered.export(), expected)
+
     def test_import_revokes_a_live_claim_and_terminates_its_browser_worker(self):
         expected = run_miniwob(self.suite, self.assets)
         first = partition_miniwob_suite(self.suite, (0, 3))
