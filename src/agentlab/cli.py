@@ -719,6 +719,12 @@ def _parser():
     miniwob_work.add_argument(
         "--worker-timeout", type=int, metavar="SECONDS", help="supervise Chromium on POSIX"
     )
+    miniwob_work.add_argument(
+        "--run-timeout",
+        type=int,
+        metavar="SECONDS",
+        help="share one elapsed budget across all cases",
+    )
     miniwob_work.add_argument("--shard", type=_shard, default=(0, 1), metavar="INDEX/COUNT")
     miniwob_status = benchmark_commands.add_parser(
         "miniwob-status", help="inspect a MiniWoB store's progress"
@@ -2065,6 +2071,7 @@ def _benchmark(args):
                     limit=args.limit,
                     lease_seconds=args.lease_seconds,
                     worker_timeout=args.worker_timeout,
+                    run_timeout=args.run_timeout,
                     shard=args.shard,
                 )
             if command == "miniwob-status":

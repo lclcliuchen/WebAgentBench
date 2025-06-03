@@ -4,7 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from hashlib import sha256
 from io import StringIO
@@ -196,6 +196,18 @@ class MiniWoBStoreTests(unittest.TestCase):
         with MiniWoBRunStore(self.path) as store:
             self.assertEqual(store.run()["completed"], 2)
             self.assertEqual(replay_miniwob(self.suite, store.export())["successes"], 1)
+
+    @unittest.skipUnless(os.name == "posix", "worker deadlines require POSIX process groups")
+    def test_cli_reports_the_batch_deadline_even_on_an_empty_selection(self):
+        instruction = ["benchmark", "miniwob-work", str(self.path), "--limit", "0", "--run-timeout"]
+        with redirect_stdout(StringIO()) as stdout:
+            main([*instruction, "4"])
+        self.assertFalse(json.loads(stdout.getvalue())["run_deadline_reached"])
+        with redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit) as rejected:
+            main([*instruction, "0"])
+        self.assertEqual(rejected.exception.code, 2)
+        self.assertIn("MiniWoB run timeout must be an integer", stderr.getvalue())
+        self.browser.assert_not_called()
 
     def test_export_filters_recorded_episodes_to_the_requested_shard(self):
         even = partition_miniwob_suite(self.suite, (0, 2))
@@ -496,11 +508,15 @@ class MiniWoBStoreTests(unittest.TestCase):
                     "20",
                     "--worker-timeout",
                     "10",
+                    "--run-timeout",
+                    "15",
                     "--shard",
                     "1/2",
                 ]
             )
-        run.assert_called_once_with(limit=1, lease_seconds=20, worker_timeout=10, shard=(1, 2))
+        run.assert_called_once_with(
+            limit=1, lease_seconds=20, worker_timeout=10, run_timeout=15, shard=(1, 2)
+        )
         self.assertEqual(json.loads(stream.getvalue()), {"claimed": 1})
         self.browser.assert_not_called()
 
