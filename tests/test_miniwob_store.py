@@ -209,6 +209,32 @@ class MiniWoBStoreTests(unittest.TestCase):
         self.assertIn("MiniWoB run timeout must be an integer", stderr.getvalue())
         self.browser.assert_not_called()
 
+    def test_shard_preview_skips_live_leases_and_matches_the_reclaimed_case(self):
+        with (
+            MiniWoBRunStore(self.path) as store,
+            MiniWoBRunStore(self.path, readonly=True) as inspector,
+            patch("agentlab.miniwob_store._now_ms", return_value=1000) as clock,
+        ):
+            stale = store._claim_next(self.suite, 1)
+            self.assertEqual(stale.case_id, "01-positive")
+            original = self.path.read_bytes()
+            preview = inspector.preview(limit=1, shard=(0, 2))
+            self.assertEqual(preview["eligible"], 1)
+            self.assertEqual(preview["selected"][0]["case_id"], "03-cutoff")
+            self.assertFalse(preview["selected"][0]["reclaims_expired_lease"])
+            clock.return_value = 2000
+            expired = inspector.preview(limit=1, shard=(0, 2))
+            self.assertEqual(expired["eligible"], 2)
+            self.assertEqual(expired["selected"][0]["case_id"], "01-positive")
+            self.assertTrue(expired["selected"][0]["reclaims_expired_lease"])
+            self.assertEqual(inspector.preview(limit=0, shard=(0, 2))["selected"], [])
+            self.assertEqual(self.path.read_bytes(), original)
+            self.browser.assert_not_called()
+            self.assertEqual(store.run(limit=1, shard=(0, 2))["completed"], 1)
+            self.assertEqual(
+                store.jobs(state="completed")["jobs"][0]["job_id"], expired["selected"][0]["job_id"]
+            )
+
     def test_export_filters_recorded_episodes_to_the_requested_shard(self):
         even = partition_miniwob_suite(self.suite, (0, 2))
         odd = partition_miniwob_suite(self.suite, (1, 2))

@@ -97,6 +97,21 @@ def _worker_failure_id(runtime_id, position, failure):
     return fingerprint({"runtime_id": runtime_id, "position": position, "failure": failure})
 
 
+def _validate_claim_limit(limit):
+    if limit is not None and (type(limit) is not int or limit < 0):
+        raise ValueError("MiniWoB worker limit must be a nonnegative integer")
+
+
+def _job_binding(workload_id, position, case):
+    return {
+        "job_id": _job_id(workload_id, position, case.identifier),
+        "position": position,
+        "case_id": case.identifier,
+        "task": case.task,
+        "seed": case.seed,
+    }
+
+
 @dataclass(frozen=True)
 class _Snapshot:
     suite: MiniWoBSuite
@@ -448,8 +463,7 @@ class MiniWoBRunStore(_LeasedStore):
             _WorkerUnavailable: A supervised worker exited or exceeded its deadline.
             BaseException: An interruption propagated after releasing the active claim.
         """
-        if limit is not None and (type(limit) is not int or limit < 0):
-            raise ValueError("MiniWoB worker limit must be a nonnegative integer")
+        _validate_claim_limit(limit)
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 86_400:
             raise ValueError("MiniWoB lease duration must be an integer from 1 to 86400 seconds")
         deadline = _run_deadline(run_timeout, label="MiniWoB")
@@ -502,6 +516,33 @@ class MiniWoBRunStore(_LeasedStore):
         if deadline is not None:
             counts["run_deadline_reached"] = deadline.reached
         return counts
+
+    def preview(self, *, limit=None, shard=(0, 1)) -> dict:
+        """Read the eligible MiniWoB jobs in the worker's claim order without reserving cases."""
+        _validate_claim_limit(limit)
+        with self._transaction():
+            snapshot = self._load_snapshot()
+            index, count = _validate_miniwob_shard(snapshot.suite, shard)
+            self._check_queue(snapshot.suite)
+            failures = self._worker_failures(snapshot)
+            ready = self.connection.execute(
+                "SELECT cases.position, expires_at_ms " + _READY + "ORDER BY position",
+                (_now_ms(), count, index),
+            ).fetchall()
+        return {
+            "suite_id": snapshot.suite.id,
+            "workload_id": snapshot.workload_id,
+            "shard": {"index": index, "count": count},
+            "eligible": len(ready),
+            "selected": [
+                {
+                    **_job_binding(snapshot.workload_id, position, snapshot.suite.cases[position]),
+                    "prior_worker_failures": failures.get(position, {}).get("count", 0),
+                    "reclaims_expired_lease": expires is not None,
+                }
+                for position, expires in ready[:limit]
+            ],
+        }
 
     def status(self):
         """Read queue progress and lease state without opening a browser."""
@@ -563,11 +604,7 @@ class MiniWoBRunStore(_LeasedStore):
                 continue
             jobs.append(
                 {
-                    "job_id": _job_id(snapshot.workload_id, position, case.identifier),
-                    "position": position,
-                    "case_id": case.identifier,
-                    "task": case.task,
-                    "seed": case.seed,
+                    **_job_binding(snapshot.workload_id, position, case),
                     "state": current,
                     "lease_expires_at_ms": expires,
                     "worker_failure": failures.get(position),
