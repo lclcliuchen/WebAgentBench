@@ -726,6 +726,7 @@ def _parser():
         help="share one elapsed budget across all cases",
     )
     miniwob_work.add_argument("--shard", type=_shard, default=(0, 1), metavar="INDEX/COUNT")
+    miniwob_work.add_argument("--dry-run", action="store_true", help="preview eligible cases")
     miniwob_status = benchmark_commands.add_parser(
         "miniwob-status", help="inspect a MiniWoB store's progress"
     )
@@ -2065,8 +2066,11 @@ def _benchmark(args):
         "miniwob-verify",
         "miniwob-export",
     ):
-        with MiniWoBRunStore(args.store, readonly=command != "miniwob-work") as store:
+        readonly = command != "miniwob-work" or args.dry_run
+        with MiniWoBRunStore(args.store, readonly=readonly) as store:
             if command == "miniwob-work":
+                if args.dry_run:
+                    return store.preview(limit=args.limit, shard=args.shard)
                 return store.run(
                     limit=args.limit,
                     lease_seconds=args.lease_seconds,

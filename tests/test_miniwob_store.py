@@ -235,6 +235,31 @@ class MiniWoBStoreTests(unittest.TestCase):
                 store.jobs(state="completed")["jobs"][0]["job_id"], expired["selected"][0]["job_id"]
             )
 
+    def test_cli_dry_run_prints_shard_selection_and_never_claims_a_case(self):
+        original = self.path.read_bytes()
+        with (
+            patch.object(
+                MiniWoBRunStore, "run", side_effect=AssertionError("dry run cannot execute")
+            ),
+            redirect_stdout(StringIO()) as stdout,
+        ):
+            main(
+                [
+                    "benchmark",
+                    "miniwob-work",
+                    str(self.path),
+                    "--shard",
+                    "0/2",
+                    "--limit",
+                    "1",
+                    "--dry-run",
+                ]
+            )
+        preview = json.loads(stdout.getvalue())
+        self.assertEqual(preview["eligible"], 2)
+        self.assertEqual([job["case_id"] for job in preview["selected"]], ["01-positive"])
+        self.assertEqual(self.path.read_bytes(), original)
+
     def test_export_filters_recorded_episodes_to_the_requested_shard(self):
         even = partition_miniwob_suite(self.suite, (0, 2))
         odd = partition_miniwob_suite(self.suite, (1, 2))
