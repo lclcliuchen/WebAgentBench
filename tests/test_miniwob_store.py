@@ -260,6 +260,31 @@ class MiniWoBStoreTests(unittest.TestCase):
         self.assertEqual([job["case_id"] for job in preview["selected"]], ["01-positive"])
         self.assertEqual(self.path.read_bytes(), original)
 
+    def test_retry_priority_claims_untried_cases_first_and_preserves_suite_order_in_export(self):
+        with (
+            MiniWoBRunStore(self.path) as store,
+            patch("agentlab.miniwob_store._now_ms", return_value=1000),
+        ):
+            runtime = store._bind_runtime(store.status()["workload_id"], RUNTIME["chromium"])
+            interrupted = store._claim_next(self.suite, 1)
+            self.assertTrue(store._record_worker_failure(interrupted, runtime, "deadline"))
+            self.assertEqual(store.preview(limit=1)["selected"][0]["case_id"], "01-positive")
+            preferred = store.preview(retry_order="fewest-failures")
+            self.assertEqual(
+                [case["case_id"] for case in preferred["selected"]],
+                ["02-negative", "03-cutoff", "01-positive"],
+            )
+            self.assertEqual(preferred["selected"][-1]["prior_worker_failures"], 1)
+            sharded = store.preview(limit=1, shard=(0, 2), retry_order="fewest-failures")
+            self.assertEqual(sharded["selected"][0]["case_id"], "03-cutoff")
+            self.assertEqual(store.run(limit=1, retry_order="fewest-failures")["completed"], 1)
+            self.assertEqual(store.jobs(state="completed")["jobs"][0]["case_id"], "02-negative")
+            self.assertEqual(store.run()["completed"], 2)
+            expected = _report(
+                self.suite, RUNTIME, [_episode_fixture(case) for case in self.suite.cases]
+            )
+            self.assertEqual(store.export(), expected)
+
     def test_export_filters_recorded_episodes_to_the_requested_shard(self):
         even = partition_miniwob_suite(self.suite, (0, 2))
         odd = partition_miniwob_suite(self.suite, (1, 2))
