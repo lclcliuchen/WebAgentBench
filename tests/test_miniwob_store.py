@@ -253,10 +253,13 @@ class MiniWoBStoreTests(unittest.TestCase):
                     "--limit",
                     "1",
                     "--dry-run",
+                    "--retry-order",
+                    "fewest-failures",
                 ]
             )
         preview = json.loads(stdout.getvalue())
         self.assertEqual(preview["eligible"], 2)
+        self.assertEqual(preview["retry_order"], "fewest-failures")
         self.assertEqual([job["case_id"] for job in preview["selected"]], ["01-positive"])
         self.assertEqual(self.path.read_bytes(), original)
 
@@ -586,12 +589,19 @@ class MiniWoBStoreTests(unittest.TestCase):
                     "10",
                     "--run-timeout",
                     "15",
+                    "--retry-order",
+                    "fewest-failures",
                     "--shard",
                     "1/2",
                 ]
             )
         run.assert_called_once_with(
-            limit=1, lease_seconds=20, worker_timeout=10, run_timeout=15, shard=(1, 2)
+            limit=1,
+            lease_seconds=20,
+            worker_timeout=10,
+            run_timeout=15,
+            retry_order="fewest-failures",
+            shard=(1, 2),
         )
         self.assertEqual(json.loads(stream.getvalue()), {"claimed": 1})
         self.browser.assert_not_called()

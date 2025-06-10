@@ -188,7 +188,12 @@ from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_registry import audit_miniwob_registry
 from .miniwob_shards import merge_miniwob_traces, partition_miniwob_suite
 from .miniwob_step_table import verify_miniwob_steps, write_miniwob_steps
-from .miniwob_store import _JOB_STATES, DEFAULT_MINIWOB_LEASE_SECONDS, MiniWoBRunStore
+from .miniwob_store import (
+    _JOB_STATES,
+    DEFAULT_MINIWOB_LEASE_SECONDS,
+    MINIWOB_RETRY_ORDERS,
+    MiniWoBRunStore,
+)
 from .model import Plan, json_text, load_json
 from .store import STATES, ExperimentStore, _require_distinct_output
 from .store import _sqlite_files as _browsergym_database_paths
@@ -727,6 +732,9 @@ def _parser():
     )
     miniwob_work.add_argument("--shard", type=_shard, default=(0, 1), metavar="INDEX/COUNT")
     miniwob_work.add_argument("--dry-run", action="store_true", help="preview eligible cases")
+    miniwob_work.add_argument(
+        "--retry-order", choices=MINIWOB_RETRY_ORDERS, default="suite", help="order eligible cases"
+    )
     miniwob_status = benchmark_commands.add_parser(
         "miniwob-status", help="inspect a MiniWoB store's progress"
     )
@@ -2070,12 +2078,15 @@ def _benchmark(args):
         with MiniWoBRunStore(args.store, readonly=readonly) as store:
             if command == "miniwob-work":
                 if args.dry_run:
-                    return store.preview(limit=args.limit, shard=args.shard)
+                    return store.preview(
+                        limit=args.limit, shard=args.shard, retry_order=args.retry_order
+                    )
                 return store.run(
                     limit=args.limit,
                     lease_seconds=args.lease_seconds,
                     worker_timeout=args.worker_timeout,
                     run_timeout=args.run_timeout,
+                    retry_order=args.retry_order,
                     shard=args.shard,
                 )
             if command == "miniwob-status":
