@@ -136,6 +136,10 @@ catalog. It prepares and runs one block at a time. The claim limit and batch
 deadline apply across block boundaries. When a deadline interrupts a case,
 the active claim returns to its block while earlier results stay committed.
 Use `--block` to run one planned block alone.
+An inline run reuses one Chromium process across ready blocks and opens a
+fresh context for each case. If Chromium disconnects, the next eligible
+block opens a fresh browser. Runs with a deadline supervise the worker
+process group bound to each block.
 `--dry-run` lists the jobs selected under the shared claim limit and retry
 options without preparing any blocks or starting Chromium. For this new
 workspace, the limit of 13 selects 12 cases from block zero and one from block
