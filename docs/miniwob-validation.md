@@ -231,6 +231,32 @@ When a verified import supersedes an active claim, the supervisor stops that
 worker and the imported episode remains the completed result. Completed traces use
 the same replay commands for either backend.
 
+## Preview and bound a MiniWoB batch
+
+```sh
+agentlab benchmark miniwob-work scratch/handoff.sqlite --limit 3 --dry-run
+agentlab benchmark miniwob-work scratch/handoff.sqlite --run-timeout 60 --worker-timeout 20
+agentlab benchmark miniwob-work scratch/handoff.sqlite --retry-order fewest-failures --limit 3 --dry-run
+agentlab benchmark miniwob-work scratch/handoff.sqlite --retry-order fewest-failures --worker-timeout 20
+```
+
+The dry run reports the current eligible cases, in claim order, from the
+chosen shard. It checks recorded deadline and exit counts and indicates
+which jobs would reclaim an expired lease. The command opens the queue
+read-only. `MiniWoBRunStore.preview()` provides the same query in Python.
+
+On POSIX, `--run-timeout` shares one elapsed budget across startup and episode
+execution. At the batch deadline, the supervisor releases the active claim
+and reports `run_deadline_reached`. Already verified episodes stay committed.
+A later worker can reclaim the released case. The per-worker limit still
+applies independently to startup and each episode. With only
+`--run-timeout`, its value also applies as the worker deadline.
+
+Choose `--retry-order fewest-failures` to prefer eligible cases with fewer
+recorded worker deadlines or exits. Suite position breaks ties. The default
+uses suite order. Both policies export completed episodes in the original
+suite order.
+
 ## Inspect queue jobs and worker interruptions
 
 Use `miniwob-jobs` to find a case's queue state, lease expiry, and verified
