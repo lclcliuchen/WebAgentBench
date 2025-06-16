@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
+from time import monotonic_ns
 
 from .browser import _MAX_FILE_BYTES, _MAX_TOTAL_BYTES
 from .browser_store import _job_id
@@ -29,18 +30,26 @@ from .miniwob import (
     _verify_episode,
     replay_miniwob,
 )
+from .miniwob_execution import (
+    _TIMING_SCHEMA,
+    _WORKER_FAILURE_KINDS,
+    _read_timings,
+    _save_timing,
+    _worker_failure_id,
+)
 from .miniwob_shards import _validate_miniwob_shard
 from .miniwob_worker import _MiniWoBWorker
 from .model import _fields, fingerprint, json_text, load_json
 from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
 
 _APPLICATION_ID = 0x414C4D31  # ALM1
-_STORE_VERSION = 2
-_FORMATS = {(_APPLICATION_ID, 1), (_APPLICATION_ID, _STORE_VERSION)}
+_FAILURE_VERSION = 2
+_TIMING_VERSION = 3
+_STORE_VERSION = _TIMING_VERSION
+_FORMATS = {(_APPLICATION_ID, version) for version in range(1, _STORE_VERSION + 1)}
 DEFAULT_MINIWOB_LEASE_SECONDS = 180
 MINIWOB_RETRY_ORDERS = ("suite", "fewest-failures")
 _JOB_STATES = ("queued", "leased", "expired", "completed")
-_WORKER_FAILURE_KINDS = ("deadline", "exited")
 _WORKER_FAILURE_SCHEMA = """CREATE TABLE worker_failures (
     position INTEGER PRIMARY KEY CHECK (position >= 0),
     count INTEGER NOT NULL CHECK (count > 0),
@@ -70,6 +79,7 @@ _SCHEMA = (
        )""",
     _LEASE_SCHEMA,
     _WORKER_FAILURE_SCHEMA,
+    _TIMING_SCHEMA,
 )
 _READY = (
     "FROM cases LEFT JOIN worker_leases USING (position) WHERE episode IS NULL "
@@ -92,10 +102,6 @@ def _runtime_id(workload_id, chromium):
 
 def _episode_id(runtime_id, position, episode):
     return fingerprint({"runtime_id": runtime_id, "position": position, "episode": episode})
-
-
-def _worker_failure_id(runtime_id, position, failure):
-    return fingerprint({"runtime_id": runtime_id, "position": position, "failure": failure})
 
 
 def _validate_claim_limit(limit):
@@ -294,21 +300,37 @@ class MiniWoBRunStore(_LeasedStore):
             token = self._lease_position(position, now + lease_seconds * 1000)
         return _Claim(position, case_id, token, lease_seconds)
 
-    def _commit(self, claim, runtime_id, episode):
+    def _upgrade_timings(self):
+        _, version = self._format()
+        if version < _FAILURE_VERSION:
+            self.connection.execute(_WORKER_FAILURE_SCHEMA)
+        if version < _TIMING_VERSION:
+            self.connection.execute(_TIMING_SCHEMA)
+            self.connection.execute(f"PRAGMA user_version = {_STORE_VERSION}")
+
+    def _commit(self, claim, runtime_id, episode, *, elapsed_us=None):
         with self._transaction(write=True):
             if not self._delete_claim(claim.position, claim.token):
                 return False
-            self._store_episode(claim.position, claim.case_id, runtime_id, episode)
+            event_id = self._store_episode(claim.position, claim.case_id, runtime_id, episode)
+            if elapsed_us is not None:
+                self._upgrade_timings()
+                attempt = self.connection.execute(
+                    "SELECT COALESCE((SELECT count FROM worker_failures WHERE position = ?), 0) + 1",
+                    (claim.position,),
+                ).fetchone()[0]
+                _save_timing(self.connection, claim.position, attempt, event_id, elapsed_us)
         return True
 
     def _store_episode(self, position, identifier, runtime_id, episode):
+        event_id = _episode_id(runtime_id, position, episode)
         changed = self.connection.execute(
             "UPDATE cases SET episode = ?, episode_id = ? "
             "WHERE position = ? AND case_id = ? AND episode IS NULL "
             "AND ? = (SELECT runtime_id FROM workload WHERE id = 1)",
             (
                 json_text(episode),
-                _episode_id(runtime_id, position, episode),
+                event_id,
                 position,
                 identifier,
                 runtime_id,
@@ -316,6 +338,7 @@ class MiniWoBRunStore(_LeasedStore):
         ).rowcount
         if changed != 1:
             raise ValueError("MiniWoB store case or runtime changed before publishing an episode")
+        return event_id
 
     def _worker_failures(self, snapshot):
         if self._format() == (_APPLICATION_ID, 1):
@@ -341,7 +364,7 @@ class MiniWoBRunStore(_LeasedStore):
             failures[position] = failure
         return failures
 
-    def _record_worker_failure(self, claim, runtime_id, kind):
+    def _record_worker_failure(self, claim, runtime_id, kind, *, elapsed_us=None):
         if kind not in _WORKER_FAILURE_KINDS:
             raise ValueError("Unknown MiniWoB worker failure kind")
         with self._transaction(write=True):
@@ -359,13 +382,12 @@ class MiniWoBRunStore(_LeasedStore):
                 is None
             ):
                 raise ValueError("MiniWoB failure no longer matches its sealed case and runtime")
-            if self._format() == (_APPLICATION_ID, 1):
-                self.connection.execute(_WORKER_FAILURE_SCHEMA)
-                self.connection.execute(f"PRAGMA user_version = {_STORE_VERSION}")
+            self._upgrade_timings()
             prior = self._worker_failures(snapshot).get(claim.position)
             count = 1 if prior is None else prior["count"] + 1
             now = _now_ms()
             failure = {"count": count, "kind": kind, "recorded_at_ms": now}
+            event_id = _worker_failure_id(runtime_id, claim.position, failure)
             self.connection.execute(
                 "INSERT INTO worker_failures (position, count, kind, recorded_at_ms, failure_id) "
                 "VALUES (?, ?, ?, ?, ?) ON CONFLICT (position) DO UPDATE SET "
@@ -376,9 +398,13 @@ class MiniWoBRunStore(_LeasedStore):
                     count,
                     kind,
                     now,
-                    _worker_failure_id(runtime_id, claim.position, failure),
+                    event_id,
                 ),
             )
+            if elapsed_us is not None:
+                _save_timing(
+                    self.connection, claim.position, count, event_id, elapsed_us, failure=failure
+                )
         return True
 
     def import_trace(self, trace: dict) -> dict:
@@ -524,12 +550,17 @@ class MiniWoBRunStore(_LeasedStore):
                         break
                     counts["claimed"] += 1
                     case = snapshot.suite.cases[claim.position]
+                    started = monotonic_ns()
                     try:
                         episode = execute(claim)
+                        elapsed = (monotonic_ns() - started) // 1_000
                         _verify_episode(case, episode)
-                        committed = self._commit(claim, runtime_id, episode)
+                        committed = self._commit(claim, runtime_id, episode, elapsed_us=elapsed)
                     except _WorkerUnavailable as error:
-                        self._record_worker_failure(claim, runtime_id, error.kind)
+                        elapsed = (monotonic_ns() - started) // 1_000
+                        self._record_worker_failure(
+                            claim, runtime_id, error.kind, elapsed_us=elapsed
+                        )
                         raise
                     except BaseException:
                         self._release_claim(claim.position, claim.token)
@@ -670,14 +701,16 @@ class MiniWoBRunStore(_LeasedStore):
         return verified
 
     def verify(self):
-        """Check SQLite integrity, fixture hashes, and every completed episode."""
+        """Check SQLite integrity, fixture hashes, episodes, and local execution timings."""
         with self._transaction():
             if [row[0] for row in self.connection.execute("PRAGMA quick_check")] != ["ok"]:
                 raise ValueError("MiniWoB store SQLite integrity check failed")
             snapshot = self._load_snapshot()
             fixtures = self._fixtures(snapshot.suite)
             episodes = self._verified_episodes(snapshot)
-            self._worker_failures(snapshot)
+            failures = self._worker_failures(snapshot)
+            if self._format()[1] >= _TIMING_VERSION:
+                _read_timings(self.connection, snapshot, failures)
         return {
             "suite_id": snapshot.suite.id,
             "workload_id": snapshot.workload_id,

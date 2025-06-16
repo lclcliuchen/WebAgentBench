@@ -288,6 +288,35 @@ class MiniWoBStoreTests(unittest.TestCase):
             )
             self.assertEqual(store.export(), expected)
 
+    def test_verification_binds_each_timed_retry_and_episode_to_their_outcomes(self):
+        with (
+            MiniWoBRunStore(self.path) as store,
+            patch("agentlab.miniwob_store._now_ms", return_value=1000),
+        ):
+            runtime = store._bind_runtime(store.status()["workload_id"], RUNTIME["chromium"])
+            for kind, elapsed in (("deadline", 700), ("exited", 140)):
+                claim = store._claim_next(self.suite, 1)
+                self.assertTrue(
+                    store._record_worker_failure(claim, runtime, kind, elapsed_us=elapsed)
+                )
+            with patch("agentlab.miniwob_store.monotonic_ns", side_effect=[1_000, 57_000]):
+                self.assertEqual(store.run(limit=1)["completed"], 1)
+            self.assertEqual(store.verify()["completed"], 1)
+            records = store.connection.execute(
+                "SELECT attempt, failure_kind, elapsed_us FROM execution_timings ORDER BY attempt"
+            ).fetchall()
+            self.assertEqual(
+                [tuple(row) for row in records],
+                [(1, "deadline", 700), (2, "exited", 140), (3, None, 56)],
+            )
+            store.connection.execute(
+                "UPDATE execution_timings SET elapsed_us = 9 WHERE attempt = 1"
+            )
+            with self.assertRaisesRegex(
+                ValueError, "timing differs from its recorded execution outcome"
+            ):
+                store.verify()
+
     def test_export_filters_recorded_episodes_to_the_requested_shard(self):
         even = partition_miniwob_suite(self.suite, (0, 2))
         odd = partition_miniwob_suite(self.suite, (1, 2))
@@ -410,9 +439,10 @@ class MiniWoBStoreTests(unittest.TestCase):
             MiniWoBRunStore(self.path) as store,
             patch("agentlab.miniwob_store._now_ms", return_value=1000) as clock,
         ):
+            self.assertEqual(store.run(limit=1)["completed"], 1)
+            store.connection.execute("DROP TABLE execution_timings")
             store.connection.execute("DROP TABLE worker_failures")
             store.connection.execute("PRAGMA user_version = 1")
-            self.assertEqual(store.run(limit=1)["completed"], 1)
             self.assertEqual(store.verify()["completed"], 1)
             runtime_id = store._load_snapshot().runtime_id
             stale = store._claim_next(self.suite, 1)
@@ -422,7 +452,7 @@ class MiniWoBStoreTests(unittest.TestCase):
             self.assertEqual(store._format()[1], 1)
             self.assertIsNone(store.jobs(state="leased")["jobs"][0]["worker_failure"])
             self.assertTrue(store._record_worker_failure(current, runtime_id, "deadline"))
-            self.assertEqual(store._format()[1], 2)
+            self.assertEqual(store._format()[1], 3)
             clock.return_value = 2500
             retry = store._claim_next(self.suite, 1)
             self.assertTrue(store._record_worker_failure(retry, runtime_id, "exited"))
