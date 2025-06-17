@@ -33,6 +33,7 @@ from .miniwob import (
 from .miniwob_execution import (
     _TIMING_SCHEMA,
     _WORKER_FAILURE_KINDS,
+    _execution_report,
     _read_timings,
     _save_timing,
     _worker_failure_id,
@@ -709,8 +710,7 @@ class MiniWoBRunStore(_LeasedStore):
             fixtures = self._fixtures(snapshot.suite)
             episodes = self._verified_episodes(snapshot)
             failures = self._worker_failures(snapshot)
-            if self._format()[1] >= _TIMING_VERSION:
-                _read_timings(self.connection, snapshot, failures)
+            self._timings(snapshot, failures)
         return {
             "suite_id": snapshot.suite.id,
             "workload_id": snapshot.workload_id,
@@ -718,6 +718,23 @@ class MiniWoBRunStore(_LeasedStore):
             "fixtures": len(fixtures),
             "completed": len(episodes),
         }
+
+    def _timings(self, snapshot, failures):
+        if self._format()[1] < _TIMING_VERSION:
+            return []
+        return _read_timings(self.connection, snapshot, failures)
+
+    def execution_report(self, *, shard=(0, 1), details=False) -> dict:
+        """Summarize verified local attempt durations and timing coverage by official task."""
+        if type(details) is not bool:
+            raise ValueError("MiniWoB execution report details selection must be boolean")
+        with self._transaction():
+            snapshot = self._load_snapshot()
+            shard = _validate_miniwob_shard(snapshot.suite, shard)
+            episodes = self._verified_episodes(snapshot)
+            failures = self._worker_failures(snapshot)
+            timings = self._timings(snapshot, failures)
+        return _execution_report(snapshot, shard, episodes, failures, timings, details)
 
     def export(self, *, allow_partial=False, shard=(0, 1)):
         """Export verified episodes in the canonical MiniWoB trace format.

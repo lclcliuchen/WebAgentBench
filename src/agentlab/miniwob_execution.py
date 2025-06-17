@@ -1,6 +1,8 @@
 """Verify timed MiniWoB episodes and worker failures against their sealed work."""
 
-from .browsergym_execution import _timing_id
+from collections import defaultdict
+
+from .browsergym_execution import _elapsed_summary, _timing_id
 from .model import fingerprint
 
 _WORKER_FAILURE_KINDS = ("deadline", "exited")
@@ -95,3 +97,59 @@ def _read_timings(connection, snapshot, failures):
             }
         )
     return timings
+
+
+def _summarize(positions, completed, failures, by_position):
+    episode_times = []
+    failure_times = []
+    for position in positions:
+        for row in by_position[position]:
+            elapsed = episode_times if row["failure_kind"] is None else failure_times
+            elapsed.append(row["elapsed_us"])
+    return {
+        "planned_cases": len(positions),
+        "episodes": _elapsed_summary(
+            sum(position in completed for position in positions), episode_times
+        ),
+        "worker_failures": _elapsed_summary(
+            sum(failures.get(position, {}).get("count", 0) for position in positions), failure_times
+        ),
+    }
+
+
+def _execution_report(snapshot, shard, episodes, failures, timings, details):
+    cases = snapshot.suite.cases
+    index, count = shard
+    positions = range(index, len(cases), count)
+    recorded = {episode["id"] for episode in episodes}
+    completed = {position for position in positions if cases[position].identifier in recorded}
+    by_position, by_task = defaultdict(list), defaultdict(list)
+    for row in timings:
+        by_position[row["position"]].append(row)
+    for position in positions:
+        by_task[cases[position].task].append(position)
+    report = {
+        "schema_version": 1,
+        "suite_id": snapshot.suite.id,
+        "workload_id": snapshot.workload_id,
+        "runtime": {**snapshot.packages, "chromium": snapshot.chromium},
+        "shard": {"index": index, "count": count},
+        "details": details,
+        "totals": _summarize(positions, completed, failures, by_position),
+        "tasks": {
+            task: _summarize(selected, completed, failures, by_position)
+            for task, selected in sorted(by_task.items())
+        },
+    }
+    if details:
+        report["attempts"] = [
+            {
+                "case_id": cases[position].identifier,
+                "task": cases[position].task,
+                "seed": cases[position].seed,
+                **row,
+            }
+            for position in positions
+            for row in by_position[position]
+        ]
+    return {**report, "report_id": fingerprint(report)}

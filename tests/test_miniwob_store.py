@@ -309,6 +309,10 @@ class MiniWoBStoreTests(unittest.TestCase):
                 [tuple(row) for row in records],
                 [(1, "deadline", 700), (2, "exited", 140), (3, None, 56)],
             )
+            report = store.execution_report(details=True)
+            self.assertEqual(report["totals"]["worker_failures"]["total_us"], 840)
+            self.assertEqual(report["totals"]["worker_failures"]["measured"], 2)
+            self.assertEqual(report["attempts"][-1]["elapsed_us"], 56)
             store.connection.execute(
                 "UPDATE execution_timings SET elapsed_us = 9 WHERE attempt = 1"
             )
@@ -316,6 +320,48 @@ class MiniWoBStoreTests(unittest.TestCase):
                 ValueError, "timing differs from its recorded execution outcome"
             ):
                 store.verify()
+
+    def test_version_two_results_keep_missing_timings_after_a_measured_resume(self):
+        subset = partition_miniwob_suite(self.suite, (1, 2))
+        incoming = _report(subset, RUNTIME, [_episode_fixture(subset.cases[0])])
+        with MiniWoBRunStore(self.path) as old:
+            old.import_trace(incoming)
+            old.connection.execute("DROP TABLE execution_timings")
+            old.connection.execute("PRAGMA user_version = 2")
+        with MiniWoBRunStore(self.path, readonly=True) as inspector:
+            legacy = inspector.execution_report(details=True)
+            self.assertEqual(legacy["totals"]["episodes"]["without_timing"], 1)
+            self.assertEqual(legacy["attempts"], [])
+            self.assertEqual(inspector._format()[1], 2)
+        with (
+            MiniWoBRunStore(self.path) as worker,
+            patch(
+                "agentlab.miniwob_store.monotonic_ns", side_effect=[1_000, 5_000, 10_000, 18_000]
+            ),
+        ):
+            self.assertEqual(worker.run()["completed"], 2)
+            self.assertEqual(worker._format()[1], 3)
+        with MiniWoBRunStore(self.path, readonly=True) as inspector:
+            measured = inspector.execution_report(details=True)
+            self.assertEqual(
+                measured["totals"]["episodes"],
+                {
+                    "recorded": 3,
+                    "measured": 2,
+                    "without_timing": 1,
+                    "total_us": 12,
+                    "min_us": 4,
+                    "p50_us": 4,
+                    "p95_us": 8,
+                    "max_us": 8,
+                },
+            )
+            self.assertEqual(
+                [row["case_id"] for row in measured["attempts"]], ["01-positive", "03-cutoff"]
+            )
+            other = inspector.execution_report(shard=(1, 2))
+            self.assertEqual(other["tasks"]["click-button"]["episodes"]["without_timing"], 1)
+            self.assertEqual(other["totals"]["episodes"]["measured"], 0)
 
     def test_export_filters_recorded_episodes_to_the_requested_shard(self):
         even = partition_miniwob_suite(self.suite, (0, 2))
