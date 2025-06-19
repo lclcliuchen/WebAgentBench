@@ -363,6 +363,29 @@ class MiniWoBStoreTests(unittest.TestCase):
             self.assertEqual(other["tasks"]["click-button"]["episodes"]["without_timing"], 1)
             self.assertEqual(other["totals"]["episodes"]["measured"], 0)
 
+    def test_cli_execution_report_selects_measured_attempts_for_the_requested_shard(self):
+        with (
+            MiniWoBRunStore(self.path) as store,
+            patch("agentlab.miniwob_store.monotonic_ns", side_effect=[2_000, 14_000]),
+        ):
+            self.assertEqual(store.run(shard=(1, 2))["completed"], 1)
+        before = self.path.read_bytes()
+        with redirect_stdout(StringIO()) as stdout:
+            main(
+                [
+                    "benchmark",
+                    "miniwob-execution-report",
+                    str(self.path),
+                    "--shard",
+                    "1/2",
+                    "--details",
+                ]
+            )
+        receipt = json.loads(stdout.getvalue())
+        self.assertEqual(receipt["totals"]["episodes"]["p95_us"], 12)
+        self.assertEqual(receipt["attempts"][0]["case_id"], "02-negative")
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_export_filters_recorded_episodes_to_the_requested_shard(self):
         even = partition_miniwob_suite(self.suite, (0, 2))
         odd = partition_miniwob_suite(self.suite, (1, 2))

@@ -744,6 +744,14 @@ def _parser():
     )
     miniwob_jobs.add_argument("store", type=Path)
     miniwob_jobs.add_argument("--state", choices=_JOB_STATES, help="include jobs in this state")
+    miniwob_execution = benchmark_commands.add_parser(
+        "miniwob-execution-report", help="summarize verified local MiniWoB attempt durations"
+    )
+    miniwob_execution.add_argument("store", type=Path)
+    miniwob_execution.add_argument("--shard", type=_shard, default=(0, 1), metavar="INDEX/COUNT")
+    miniwob_execution.add_argument(
+        "--details", action="store_true", help="include each measured attempt"
+    )
     miniwob_verify = benchmark_commands.add_parser(
         "miniwob-verify", help="verify stored MiniWoB fixtures and episodes"
     )
@@ -2071,6 +2079,7 @@ def _benchmark(args):
         "miniwob-work",
         "miniwob-status",
         "miniwob-jobs",
+        "miniwob-execution-report",
         "miniwob-verify",
         "miniwob-export",
     ):
@@ -2093,6 +2102,8 @@ def _benchmark(args):
                 return store.status()
             if command == "miniwob-jobs":
                 return store.jobs(state=args.state)
+            if command == "miniwob-execution-report":
+                return store.execution_report(shard=args.shard, details=args.details)
             if command == "miniwob-verify":
                 return store.verify()
             return (
