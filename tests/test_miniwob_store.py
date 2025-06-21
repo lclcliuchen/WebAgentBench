@@ -23,7 +23,7 @@ from agentlab import (
 from agentlab.browser_worker import _WorkerStopped
 from agentlab.cli import main
 from agentlab.miniwob import _FIXED_DEPENDENCIES, _episode_summary, _report
-from agentlab.model import json_text
+from agentlab.model import fingerprint, json_text
 
 PACKAGES = {**_FIXED_DEPENDENCIES, "numpy": "2.5.5"}
 RUNTIME = {**PACKAGES, "chromium": "160.0.8195.19"}
@@ -385,6 +385,24 @@ class MiniWoBStoreTests(unittest.TestCase):
         self.assertEqual(receipt["totals"]["episodes"]["p95_us"], 12)
         self.assertEqual(receipt["attempts"][0]["case_id"], "02-negative")
         self.assertEqual(self.path.read_bytes(), before)
+
+    def test_execution_report_verification_rechecks_the_saved_summary(self):
+        with MiniWoBRunStore(self.path) as store:
+            self.assertEqual(store.run(limit=1)["completed"], 1)
+            report = store.execution_report(details=True)
+        saved = self.root / "execution.json"
+        saved.write_text(json.dumps(report))
+        command = ["benchmark", "miniwob-verify-execution-report", str(self.path), str(saved)]
+        with redirect_stdout(StringIO()) as stdout:
+            main(command)
+        self.assertEqual(json.loads(stdout.getvalue())["report_id"], report["report_id"])
+        forged = {key: value for key, value in report.items() if key != "report_id"}
+        forged["totals"]["episodes"]["total_us"] += 1
+        saved.write_text(json.dumps({**forged, "report_id": fingerprint(forged)}))
+        with redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit) as rejected:
+            main(command)
+        self.assertEqual(rejected.exception.code, 2)
+        self.assertIn("execution report differs from recorded outcomes", stderr.getvalue())
 
     def test_export_filters_recorded_episodes_to_the_requested_shard(self):
         even = partition_miniwob_suite(self.suite, (0, 2))

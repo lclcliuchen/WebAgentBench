@@ -752,6 +752,11 @@ def _parser():
     miniwob_execution.add_argument(
         "--details", action="store_true", help="include each measured attempt"
     )
+    miniwob_verify_execution = benchmark_commands.add_parser(
+        "miniwob-verify-execution-report", help="recompute a saved MiniWoB execution report"
+    )
+    miniwob_verify_execution.add_argument("store", type=Path)
+    miniwob_verify_execution.add_argument("report", type=Path)
     miniwob_verify = benchmark_commands.add_parser(
         "miniwob-verify", help="verify stored MiniWoB fixtures and episodes"
     )
@@ -2080,6 +2085,7 @@ def _benchmark(args):
         "miniwob-status",
         "miniwob-jobs",
         "miniwob-execution-report",
+        "miniwob-verify-execution-report",
         "miniwob-verify",
         "miniwob-export",
     ):
@@ -2104,6 +2110,8 @@ def _benchmark(args):
                 return store.jobs(state=args.state)
             if command == "miniwob-execution-report":
                 return store.execution_report(shard=args.shard, details=args.details)
+            if command == "miniwob-verify-execution-report":
+                return store.verify_execution_report(_read_json(args.report, _RUN_BYTES))
             if command == "miniwob-verify":
                 return store.verify()
             return (

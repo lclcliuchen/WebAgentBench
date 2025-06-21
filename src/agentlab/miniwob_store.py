@@ -736,6 +736,24 @@ class MiniWoBRunStore(_LeasedStore):
             timings = self._timings(snapshot, failures)
         return _execution_report(snapshot, shard, episodes, failures, timings, details)
 
+    def verify_execution_report(self, report: dict) -> dict:
+        """Recompute a saved timing report using its original queue shard and detail selection."""
+        if (
+            not isinstance(report, dict)
+            or type(report.get("schema_version")) is not int
+            or report["schema_version"] != 1
+            or type(report.get("details")) is not bool
+        ):
+            raise ValueError("Expected a MiniWoB execution report with its original options")
+        shard = report.get("shard")
+        _fields(shard, {"index", "count"}, "MiniWoB execution report shard")
+        expected = self.execution_report(
+            shard=(shard["index"], shard["count"]), details=report["details"]
+        )
+        if json_text(report) != json_text(expected):
+            raise ValueError("MiniWoB execution report differs from recorded outcomes and timings")
+        return {name: expected[name] for name in ("report_id", "suite_id", "workload_id", "shard")}
+
     def export(self, *, allow_partial=False, shard=(0, 1)):
         """Export verified episodes in the canonical MiniWoB trace format.
 
