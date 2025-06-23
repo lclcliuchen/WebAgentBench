@@ -257,6 +257,21 @@ recorded worker deadlines or exits. Suite position breaks ties. The default
 uses suite order. Both policies export completed episodes in the original
 suite order.
 
+## Measure local execution attempts
+
+```sh
+agentlab benchmark miniwob-execution-report scratch/handoff.sqlite --details > scratch/miniwob-timing.json
+agentlab benchmark miniwob-verify-execution-report scratch/handoff.sqlite scratch/miniwob-timing.json
+```
+
+The report groups actual elapsed microseconds by official task. Completed
+episodes and worker failures each have measured counts, percentiles, and
+coverage. A verified import or an older queue contributes its recorded
+outcomes to `without_timing`. `--details` lists each measured attempt and
+its evidence identity. Use `--shard INDEX/COUNT` for the same case positions
+as a shard worker. Verification recomputes the saved report from the
+original queue and compares its complete contents.
+
 ## Inspect queue jobs and worker interruptions
 
 Use `miniwob-jobs` to find a case's queue state, lease expiry, and verified
