@@ -86,6 +86,7 @@ _READY = (
     "FROM cases LEFT JOIN worker_leases USING (position) WHERE episode IS NULL "
     "AND (expires_at_ms IS NULL OR expires_at_ms <= ?) AND cases.position % ? = ? "
 )
+_FAILURE_COUNT = "COALESCE((SELECT count FROM worker_failures WHERE position = cases.position), 0)"
 
 
 def _definition(suite, packages):
@@ -110,9 +111,15 @@ def _validate_claim_limit(limit):
         raise ValueError("MiniWoB worker limit must be a nonnegative integer")
 
 
-def _validate_retry_order(retry_order):
+def _validate_retry_options(retry_order, max_attempts):
     if retry_order not in MINIWOB_RETRY_ORDERS:
         raise ValueError("MiniWoB retry order must be 'suite' or 'fewest-failures'")
+    if max_attempts is not None and (
+        type(max_attempts) is not int or not 1 <= max_attempts < 2**63
+    ):
+        raise ValueError(
+            "MiniWoB attempt limit must be a positive integer up to 9223372036854775807"
+        )
 
 
 def _job_binding(workload_id, position, case):
@@ -274,25 +281,26 @@ class MiniWoBRunStore(_LeasedStore):
             )
         return runtime_id
 
-    def _ready_cases(self, now, shard, retry_order, *, limit=-1):
+    def _ready_cases(self, now, shard, retry_order, *, max_attempts=None, limit=-1):
         index, count = shard
-        ordering = "cases.position"
-        if retry_order == "fewest-failures" and self._format() != (_APPLICATION_ID, 1):
-            ordering = (
-                "COALESCE((SELECT count FROM worker_failures WHERE position = cases.position), 0), "
-                "cases.position"
-            )
+        use_failures = retry_order == "fewest-failures" or max_attempts is not None
+        failures = _FAILURE_COUNT if use_failures and self._format()[1] >= _FAILURE_VERSION else "0"
+        order = "cases.position" if retry_order == "suite" else f"{failures}, cases.position"
         return self.connection.execute(
             "SELECT cases.position, case_id, expires_at_ms "
             + _READY
-            + f"ORDER BY {ordering} LIMIT ?",
-            (now, count, index, limit),
+            + f"AND (? IS NULL OR {failures} < ?) ORDER BY {order} LIMIT ?",
+            (now, count, index, max_attempts, max_attempts, limit),
         )
 
-    def _claim_next(self, suite, lease_seconds, *, shard=(0, 1), retry_order="suite"):
+    def _claim_next(
+        self, suite, lease_seconds, *, shard=(0, 1), retry_order="suite", max_attempts=None
+    ):
         with self._transaction(write=True):
             now = _now_ms()
-            row = self._ready_cases(now, shard, retry_order, limit=1).fetchone()
+            row = self._ready_cases(
+                now, shard, retry_order, max_attempts=max_attempts, limit=1
+            ).fetchone()
             if row is None:
                 return None
             position, case_id, _ = row
@@ -489,6 +497,7 @@ class MiniWoBRunStore(_LeasedStore):
         worker_timeout=None,
         run_timeout=None,
         retry_order="suite",
+        max_attempts=None,
         shard=(0, 1),
     ):
         """Execute available cases and publish verified complete episodes.
@@ -499,6 +508,7 @@ class MiniWoBRunStore(_LeasedStore):
             worker_timeout: Optional POSIX subprocess deadline for startup and each case.
             run_timeout: Optional POSIX elapsed budget shared by startup and all cases.
             retry_order: Suite order or priority for cases with fewer recorded worker failures.
+            max_attempts: Optional per-case limit based on verified worker failure counts.
             shard: Optional zero-based index and count for case-position sharding.
 
         Returns:
@@ -510,7 +520,7 @@ class MiniWoBRunStore(_LeasedStore):
             BaseException: An interruption propagated after releasing the active claim.
         """
         _validate_claim_limit(limit)
-        _validate_retry_order(retry_order)
+        _validate_retry_options(retry_order, max_attempts)
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 86_400:
             raise ValueError("MiniWoB lease duration must be an integer from 1 to 86400 seconds")
         deadline = _run_deadline(run_timeout, label="MiniWoB")
@@ -522,13 +532,13 @@ class MiniWoBRunStore(_LeasedStore):
             snapshot = self._load_snapshot()
             index, count = _validate_miniwob_shard(snapshot.suite, shard)
             self._check_queue(snapshot.suite)
-            if retry_order == "fewest-failures":
+            if retry_order == "fewest-failures" or max_attempts is not None:
                 self._worker_failures(snapshot)
             if (
                 limit == 0
                 or (deadline is not None and deadline.is_set())
-                or self.connection.execute(
-                    "SELECT 1 " + _READY + "LIMIT 1", (_now_ms(), count, index)
+                or self._ready_cases(
+                    _now_ms(), (index, count), retry_order, max_attempts=max_attempts, limit=1
                 ).fetchone()
                 is None
             ):
@@ -545,7 +555,11 @@ class MiniWoBRunStore(_LeasedStore):
                     if deadline is not None and deadline.is_set():
                         break
                     claim = self._claim_next(
-                        snapshot.suite, lease_seconds, shard=(index, count), retry_order=retry_order
+                        snapshot.suite,
+                        lease_seconds,
+                        shard=(index, count),
+                        retry_order=retry_order,
+                        max_attempts=max_attempts,
                     )
                     if claim is None:
                         break
@@ -573,22 +587,33 @@ class MiniWoBRunStore(_LeasedStore):
             counts["run_deadline_reached"] = deadline.reached
         return counts
 
-    def preview(self, *, limit=None, shard=(0, 1), retry_order="suite") -> dict:
+    def preview(self, *, limit=None, shard=(0, 1), retry_order="suite", max_attempts=None) -> dict:
         """Read the eligible MiniWoB jobs in the worker's claim order without reserving cases."""
         _validate_claim_limit(limit)
-        _validate_retry_order(retry_order)
+        _validate_retry_options(retry_order, max_attempts)
         with self._transaction():
             snapshot = self._load_snapshot()
             index, count = _validate_miniwob_shard(snapshot.suite, shard)
             self._check_queue(snapshot.suite)
             failures = self._worker_failures(snapshot)
-            ready = self._ready_cases(_now_ms(), (index, count), retry_order).fetchall()
+            now = _now_ms()
+            ready = self._ready_cases(
+                now, (index, count), retry_order, max_attempts=max_attempts
+            ).fetchall()
+            cap = {}
+            if max_attempts is not None:
+                unbounded = self._ready_cases(now, (index, count), "suite").fetchall()
+                cap = {
+                    "max_attempts": max_attempts,
+                    "deferred_by_attempt_limit": len(unbounded) - len(ready),
+                }
         return {
             "suite_id": snapshot.suite.id,
             "workload_id": snapshot.workload_id,
             "shard": {"index": index, "count": count},
             "retry_order": retry_order,
             "eligible": len(ready),
+            **cap,
             "selected": [
                 {
                     **_job_binding(snapshot.workload_id, position, snapshot.suite.cases[position]),

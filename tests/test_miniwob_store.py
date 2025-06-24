@@ -288,6 +288,25 @@ class MiniWoBStoreTests(unittest.TestCase):
             )
             self.assertEqual(store.export(), expected)
 
+    def test_attempt_limit_defers_failed_cases_until_a_later_eligible_run(self):
+        with (
+            MiniWoBRunStore(self.path) as store,
+            patch("agentlab.miniwob_store._now_ms", return_value=1000),
+        ):
+            runtime = store._bind_runtime(store.status()["workload_id"], RUNTIME["chromium"])
+            failure = store._claim_next(self.suite, 1)
+            self.assertTrue(store._record_worker_failure(failure, runtime, "exited"))
+            preview = store.preview(shard=(0, 2), max_attempts=1)
+            self.assertEqual((preview["eligible"], preview["deferred_by_attempt_limit"]), (1, 1))
+            self.assertEqual(preview["selected"][0]["case_id"], "03-cutoff")
+            self.assertEqual(store.run(max_attempts=1)["completed"], 2)
+            self.assertEqual(store.status()["pending"], 1)
+            self.assertEqual(store.run(max_attempts=1)["claimed"], 0)
+            self.assertEqual(self.browser.call_count, 1)
+            self.assertEqual(store.preview(max_attempts=2)["selected"][0]["case_id"], "01-positive")
+            self.assertEqual(store.run(max_attempts=2)["completed"], 1)
+            self.assertEqual(store.status()["pending"], 0)
+
     def test_verification_binds_each_timed_retry_and_episode_to_their_outcomes(self):
         with (
             MiniWoBRunStore(self.path) as store,
