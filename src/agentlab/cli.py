@@ -735,6 +735,12 @@ def _parser():
     miniwob_work.add_argument(
         "--retry-order", choices=MINIWOB_RETRY_ORDERS, default="suite", help="order eligible cases"
     )
+    miniwob_work.add_argument(
+        "--max-attempts",
+        type=int,
+        metavar="COUNT",
+        help="defer cases after this many worker failures",
+    )
     miniwob_status = benchmark_commands.add_parser(
         "miniwob-status", help="inspect a MiniWoB store's progress"
     )
@@ -2094,7 +2100,10 @@ def _benchmark(args):
             if command == "miniwob-work":
                 if args.dry_run:
                     return store.preview(
-                        limit=args.limit, shard=args.shard, retry_order=args.retry_order
+                        limit=args.limit,
+                        shard=args.shard,
+                        retry_order=args.retry_order,
+                        max_attempts=args.max_attempts,
                     )
                 return store.run(
                     limit=args.limit,
@@ -2102,6 +2111,7 @@ def _benchmark(args):
                     worker_timeout=args.worker_timeout,
                     run_timeout=args.run_timeout,
                     retry_order=args.retry_order,
+                    max_attempts=args.max_attempts,
                     shard=args.shard,
                 )
             if command == "miniwob-status":
