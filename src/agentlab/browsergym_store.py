@@ -50,6 +50,7 @@ from .browsergym_worker import (
     _job_id,
 )
 from .browsergym_workload import BrowserGymWorkload, _definition
+from .case_controls import _ACTIVE_CONTROL, _CONTROL_SCHEMA, _CaseControls
 from .model import _fields, _label, fingerprint, json_text, load_json
 from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
 
@@ -69,13 +70,6 @@ _FAILURE_SCHEMA = """CREATE TABLE case_failures (
     kind TEXT NOT NULL,
     failure_id TEXT NOT NULL,
     PRIMARY KEY (position, attempt)
-) WITHOUT ROWID"""
-_CONTROL_SCHEMA = """CREATE TABLE case_controls (
-    position INTEGER NOT NULL REFERENCES cases(position),
-    sequence INTEGER NOT NULL CHECK (sequence >= 1),
-    transition TEXT NOT NULL CHECK (transition IN ('cancelled', 'requeued')),
-    control_id TEXT NOT NULL,
-    PRIMARY KEY (position, sequence)
 ) WITHOUT ROWID"""
 _SCHEMA = (
     """CREATE TABLE workload (
@@ -109,10 +103,6 @@ _SCHEMA = (
 _FAILURE_COUNT = (
     "(SELECT COUNT(*) FROM case_failures WHERE case_failures.position = cases.position)"
 )
-_ACTIVE_CONTROL = (
-    "COALESCE((SELECT transition FROM case_controls WHERE case_controls.position = cases.position "
-    "ORDER BY sequence DESC LIMIT 1), 'requeued') = 'requeued'"
-)
 _READY = (
     "FROM cases LEFT JOIN worker_leases USING (position) WHERE evidence IS NULL "
     "AND (expires_at_ms IS NULL OR expires_at_ms <= ?) AND cases.position > ? "
@@ -132,12 +122,6 @@ def _evidence_id(runtime_id, position, evidence):
 def _failure_id(runtime_id, position, attempt, kind):
     return fingerprint(
         {"runtime_id": runtime_id, "position": position, "attempt": attempt, "kind": kind}
-    )
-
-
-def _control_id(job_id, sequence, transition, previous):
-    return fingerprint(
-        {"job_id": job_id, "sequence": sequence, "transition": transition, "previous": previous}
     )
 
 
@@ -412,76 +396,26 @@ class BrowserGymRunStore(_LeasedStore):
             }
         return latest
 
+    def _control_ledger(self, snapshot):
+        return _CaseControls(
+            self.connection,
+            snapshot.workload_id,
+            tuple(case.case_id for case in snapshot.suite.cases),
+            identify=_job_id,
+            outcome_column="evidence",
+            label="BrowserGym",
+        )
+
     def _controls(self, snapshot):
-        controls, occupied = {}, set()
-        if self._format()[1] < _CONTROL_VERSION:
-            return controls
-        for position, sequence, transition, checksum, busy in self.connection.execute(
-            "SELECT case_controls.position, sequence, transition, control_id, "
-            "(evidence IS NOT NULL OR token IS NOT NULL) "
-            "FROM case_controls LEFT JOIN cases USING (position) "
-            "LEFT JOIN worker_leases USING (position) ORDER BY case_controls.position, sequence"
-        ):
-            if type(position) is not int or not 0 <= position < len(snapshot.suite.cases):
-                raise ValueError("BrowserGym store job control refers to an unplanned case")
-            job_id = _job_id(snapshot.workload_id, position, snapshot.suite.cases[position].case_id)
-            previous = controls.get(position)
-            expected = (
-                "requeued" if previous and previous["transition"] == "cancelled" else "cancelled"
-            )
-            if (
-                type(sequence) is not int
-                or sequence != (previous["sequence"] + 1 if previous else 1)
-                or transition != expected
-                or checksum
-                != _control_id(
-                    job_id, sequence, transition, previous["control_id"] if previous else None
-                )
-            ):
-                raise ValueError("BrowserGym store job control disagrees with its sealed history")
-            controls[position] = {
-                "sequence": sequence,
-                "transition": transition,
-                "control_id": checksum,
-            }
-            if busy:
-                occupied.add(position)
-        if any(controls[position]["transition"] == "cancelled" for position in occupied):
-            raise ValueError("BrowserGym store has a cancelled job with active or completed work")
-        return controls
+        return self._control_ledger(snapshot).read(enabled=self._format()[1] >= _CONTROL_VERSION)
 
     def _control(self, job_id, transition):
         with self._transaction(write=True):
             snapshot = self._load_snapshot()
             self._check_queue(snapshot.suite)
-            controls = self._controls(snapshot)
-            candidates = {
-                _job_id(snapshot.workload_id, position, case.case_id): position
-                for position, case in enumerate(snapshot.suite.cases)
-            }
-            if not isinstance(job_id, str) or job_id not in candidates:
-                raise ValueError("BrowserGym job ID is not part of the sealed workload")
-            position = candidates[job_id]
-            completed = self.connection.execute(
-                "SELECT evidence IS NOT NULL FROM cases WHERE position = ?", (position,)
-            ).fetchone()[0]
-            if completed:
-                raise ValueError("BrowserGym job already has committed evidence")
-            previous = controls.get(position)
-            if transition == (previous["transition"] if previous else "requeued"):
-                return False
-            self._upgrade()
-            sequence = previous["sequence"] + 1 if previous else 1
-            checksum = _control_id(
-                job_id, sequence, transition, previous["control_id"] if previous else None
-            )
-            self.connection.execute(
-                "INSERT INTO case_controls VALUES (?, ?, ?, ?)",
-                (position, sequence, transition, checksum),
-            )
-            if transition == "cancelled":
-                self.connection.execute("DELETE FROM worker_leases WHERE position = ?", (position,))
-        return True
+            ledger = self._control_ledger(snapshot)
+            controls = ledger.read(enabled=self._format()[1] >= _CONTROL_VERSION)
+            return ledger.change(job_id, transition, controls, self._upgrade)
 
     def cancel(self, job_id: str) -> bool:
         """Cancel an unfinished job and revoke any worker's right to publish its result."""
