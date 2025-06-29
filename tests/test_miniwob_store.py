@@ -349,6 +349,7 @@ class MiniWoBStoreTests(unittest.TestCase):
         incoming = _report(subset, RUNTIME, [_episode_fixture(subset.cases[0])])
         with MiniWoBRunStore(self.path) as old:
             old.import_trace(incoming)
+            old.connection.execute("DROP TABLE case_controls")
             old.connection.execute("DROP TABLE execution_timings")
             old.connection.execute("PRAGMA user_version = 2")
         with MiniWoBRunStore(self.path, readonly=True) as inspector:
@@ -363,7 +364,7 @@ class MiniWoBStoreTests(unittest.TestCase):
             ),
         ):
             self.assertEqual(worker.run()["completed"], 2)
-            self.assertEqual(worker._format()[1], 3)
+            self.assertEqual(worker._format()[1], 4)
         with MiniWoBRunStore(self.path, readonly=True) as inspector:
             measured = inspector.execution_report(details=True)
             self.assertEqual(
@@ -497,6 +498,47 @@ class MiniWoBStoreTests(unittest.TestCase):
                 store.run()
             self.assertEqual(store.status(), before)
 
+    def test_cancel_and_requeue_fence_late_results_and_preserve_the_official_case(self):
+        subset = partition_miniwob_suite(self.suite, (0, 3))
+        original = _episode_fixture(subset.cases[0])
+        incoming = _report(subset, RUNTIME, [original])
+        with MiniWoBRunStore(self.path) as operator, MiniWoBRunStore(self.path) as worker:
+            status = operator.status()
+            runtime = operator._bind_runtime(status["workload_id"], RUNTIME["chromium"])
+            claim = worker._claim_next(self.suite, 30)
+            selected = operator.jobs(state="leased")["jobs"][0]
+            identifier = selected["job_id"]
+            self.assertTrue(operator.cancel(identifier))
+            self.assertFalse(operator.cancel(identifier))
+            self.assertEqual(operator.status()["cancelled"], 1)
+            self.assertEqual(operator.status()["leased"], 0)
+            self.assertEqual(operator.preview()["eligible"], 2)
+            self.assertFalse(worker._commit(claim, runtime, original))
+            self.assertFalse(worker._record_worker_failure(claim, runtime, "exited"))
+            with self.assertRaisesRegex(ValueError, "cannot import a cancelled case"):
+                operator.import_trace(incoming)
+            control = operator.jobs(state="cancelled")["jobs"][0]["control"]
+            self.assertEqual((control["sequence"], control["transition"]), (1, "cancelled"))
+            self.assertTrue(operator.requeue(identifier))
+            self.assertFalse(operator.requeue(identifier))
+            first = operator.preview(limit=1)["selected"][0]
+            self.assertEqual((first["job_id"], first["seed"]), (identifier, selected["seed"]))
+            self.assertEqual(worker.run()["completed"], 3)
+            expected = _report(
+                self.suite, RUNTIME, [_episode_fixture(case) for case in self.suite.cases]
+            )
+            self.assertEqual(operator.export(), expected)
+            self.assertEqual(operator.verify()["completed"], 3)
+            with self.assertRaisesRegex(ValueError, "already has committed evidence"):
+                operator.cancel(identifier)
+            operator.connection.execute(
+                "UPDATE case_controls SET control_id = 'changed' WHERE sequence = 1"
+            )
+            with self.assertRaisesRegex(
+                ValueError, "job control disagrees with its sealed history"
+            ):
+                operator.verify()
+
     def test_job_status_reads_bound_results_and_live_or_expired_claims(self):
         subset = partition_miniwob_suite(self.suite, (1, 2))
         incoming = _report(subset, RUNTIME, [_episode_fixture(subset.cases[0])])
@@ -550,6 +592,7 @@ class MiniWoBStoreTests(unittest.TestCase):
             patch("agentlab.miniwob_store._now_ms", return_value=1000) as clock,
         ):
             self.assertEqual(store.run(limit=1)["completed"], 1)
+            store.connection.execute("DROP TABLE case_controls")
             store.connection.execute("DROP TABLE execution_timings")
             store.connection.execute("DROP TABLE worker_failures")
             store.connection.execute("PRAGMA user_version = 1")
@@ -562,7 +605,7 @@ class MiniWoBStoreTests(unittest.TestCase):
             self.assertEqual(store._format()[1], 1)
             self.assertIsNone(store.jobs(state="leased")["jobs"][0]["worker_failure"])
             self.assertTrue(store._record_worker_failure(current, runtime_id, "deadline"))
-            self.assertEqual(store._format()[1], 3)
+            self.assertEqual(store._format()[1], 4)
             clock.return_value = 2500
             retry = store._claim_next(self.suite, 1)
             self.assertTrue(store._record_worker_failure(retry, runtime_id, "exited"))

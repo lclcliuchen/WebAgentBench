@@ -145,6 +145,44 @@ class OfficialMiniWoBWorkerTests(unittest.TestCase):
             self.assertEqual(recovered.run(worker_timeout=20)["completed"], 2)
             self.assertEqual(recovered.export(), expected)
 
+    def test_cancelling_a_live_official_job_stops_its_worker_and_allows_explicit_requeue(self):
+        expected = run_miniwob(self.suite, self.assets)
+        execute = _MiniWoBWorker.execute
+        arrived = Event()
+        owned = []
+
+        def suspend_first(worker, position, case_id):
+            if position == 0:
+                owned.append(worker._process)
+                os.kill(worker._process.pid, signal.SIGSTOP)
+                arrived.set()
+            return execute(worker, position, case_id)
+
+        def work():
+            with MiniWoBRunStore(self.store) as worker:
+                return worker.run(worker_timeout=20)
+
+        with MiniWoBRunStore(self.store) as operator:
+            with (
+                ThreadPoolExecutor(max_workers=1) as executor,
+                patch.object(_MiniWoBWorker, "execute", suspend_first),
+            ):
+                pending = executor.submit(work)
+                self.assertTrue(arrived.wait(timeout=10))
+                job = operator.jobs(state="leased")["jobs"][0]
+                self.assertEqual(job["case_id"], "button")
+                self.assertTrue(operator.cancel(job["job_id"]))
+                self.assertEqual(
+                    pending.result(timeout=6), {"claimed": 1, "completed": 0, "discarded": 1}
+                )
+            self.assertEqual([process.poll() for process in owned], [-signal.SIGKILL])
+            cancelled = operator.jobs(state="cancelled")["jobs"][0]
+            self.assertIsNone(cancelled["worker_failure"])
+            self.assertEqual(operator.run(worker_timeout=20)["completed"], 2)
+            self.assertTrue(operator.requeue(job["job_id"]))
+            self.assertEqual(operator.run(worker_timeout=20)["completed"], 1)
+            self.assertEqual(operator.export(), expected)
+
     def test_import_revokes_a_live_claim_and_terminates_its_browser_worker(self):
         expected = run_miniwob(self.suite, self.assets)
         first = partition_miniwob_suite(self.suite, (0, 3))

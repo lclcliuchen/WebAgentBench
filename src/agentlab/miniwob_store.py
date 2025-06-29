@@ -14,6 +14,7 @@ from .browser_worker import (
     _WorkerUnavailable,
 )
 from .browsergym_coordinator import _run_deadline
+from .case_controls import _ACTIVE_CONTROL, _CONTROL_SCHEMA, _CaseControls
 from .miniwob import (
     _ORIGIN,
     _RUN_BYTES,
@@ -46,11 +47,12 @@ from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
 _APPLICATION_ID = 0x414C4D31  # ALM1
 _FAILURE_VERSION = 2
 _TIMING_VERSION = 3
-_STORE_VERSION = _TIMING_VERSION
+_CONTROL_VERSION = 4
+_STORE_VERSION = _CONTROL_VERSION
 _FORMATS = {(_APPLICATION_ID, version) for version in range(1, _STORE_VERSION + 1)}
 DEFAULT_MINIWOB_LEASE_SECONDS = 180
 MINIWOB_RETRY_ORDERS = ("suite", "fewest-failures")
-_JOB_STATES = ("queued", "leased", "expired", "completed")
+_JOB_STATES = ("queued", "leased", "expired", "completed", "cancelled")
 _WORKER_FAILURE_SCHEMA = """CREATE TABLE worker_failures (
     position INTEGER PRIMARY KEY CHECK (position >= 0),
     count INTEGER NOT NULL CHECK (count > 0),
@@ -81,6 +83,7 @@ _SCHEMA = (
     _LEASE_SCHEMA,
     _WORKER_FAILURE_SCHEMA,
     _TIMING_SCHEMA,
+    _CONTROL_SCHEMA,
 )
 _READY = (
     "FROM cases LEFT JOIN worker_leases USING (position) WHERE episode IS NULL "
@@ -283,13 +286,15 @@ class MiniWoBRunStore(_LeasedStore):
 
     def _ready_cases(self, now, shard, retry_order, *, max_attempts=None, limit=-1):
         index, count = shard
+        version = self._format()[1]
         use_failures = retry_order == "fewest-failures" or max_attempts is not None
-        failures = _FAILURE_COUNT if use_failures and self._format()[1] >= _FAILURE_VERSION else "0"
+        failures = _FAILURE_COUNT if use_failures and version >= _FAILURE_VERSION else "0"
+        active = _ACTIVE_CONTROL if version >= _CONTROL_VERSION else "1"
         order = "cases.position" if retry_order == "suite" else f"{failures}, cases.position"
         return self.connection.execute(
             "SELECT cases.position, case_id, expires_at_ms "
             + _READY
-            + f"AND (? IS NULL OR {failures} < ?) ORDER BY {order} LIMIT ?",
+            + f"AND {active} AND (? IS NULL OR {failures} < ?) ORDER BY {order} LIMIT ?",
             (now, count, index, max_attempts, max_attempts, limit),
         )
 
@@ -309,13 +314,45 @@ class MiniWoBRunStore(_LeasedStore):
             token = self._lease_position(position, now + lease_seconds * 1000)
         return _Claim(position, case_id, token, lease_seconds)
 
-    def _upgrade_timings(self):
+    def _upgrade(self):
         _, version = self._format()
         if version < _FAILURE_VERSION:
             self.connection.execute(_WORKER_FAILURE_SCHEMA)
         if version < _TIMING_VERSION:
             self.connection.execute(_TIMING_SCHEMA)
+        if version < _CONTROL_VERSION:
+            self.connection.execute(_CONTROL_SCHEMA)
+        if version < _STORE_VERSION:
             self.connection.execute(f"PRAGMA user_version = {_STORE_VERSION}")
+
+    def _control_ledger(self, snapshot):
+        return _CaseControls(
+            self.connection,
+            snapshot.workload_id,
+            tuple(case.identifier for case in snapshot.suite.cases),
+            identify=_job_id,
+            outcome_column="episode",
+            label="MiniWoB",
+        )
+
+    def _controls(self, snapshot):
+        return self._control_ledger(snapshot).read(enabled=self._format()[1] >= _CONTROL_VERSION)
+
+    def _control(self, job_id, transition):
+        with self._transaction(write=True):
+            snapshot = self._load_snapshot()
+            self._check_queue(snapshot.suite)
+            ledger = self._control_ledger(snapshot)
+            controls = ledger.read(enabled=self._format()[1] >= _CONTROL_VERSION)
+            return ledger.change(job_id, transition, controls, self._upgrade)
+
+    def cancel(self, job_id: str) -> bool:
+        """Cancel an unfinished official case and revoke any active worker claim for it."""
+        return self._control(job_id, "cancelled")
+
+    def requeue(self, job_id: str) -> bool:
+        """Return a cancelled MiniWoB case to the queue with its original seed and fixture."""
+        return self._control(job_id, "requeued")
 
     def _commit(self, claim, runtime_id, episode, *, elapsed_us=None):
         with self._transaction(write=True):
@@ -323,7 +360,7 @@ class MiniWoBRunStore(_LeasedStore):
                 return False
             event_id = self._store_episode(claim.position, claim.case_id, runtime_id, episode)
             if elapsed_us is not None:
-                self._upgrade_timings()
+                self._upgrade()
                 attempt = self.connection.execute(
                     "SELECT COALESCE((SELECT count FROM worker_failures WHERE position = ?), 0) + 1",
                     (claim.position,),
@@ -391,7 +428,7 @@ class MiniWoBRunStore(_LeasedStore):
                 is None
             ):
                 raise ValueError("MiniWoB failure no longer matches its sealed case and runtime")
-            self._upgrade_timings()
+            self._upgrade()
             prior = self._worker_failures(snapshot).get(claim.position)
             count = 1 if prior is None else prior["count"] + 1
             now = _now_ms()
@@ -449,6 +486,7 @@ class MiniWoBRunStore(_LeasedStore):
                 raise ValueError("MiniWoB store workload changed before importing results")
             self._fixtures(snapshot.suite)
             existing = {episode["id"]: episode for episode in self._verified_episodes(snapshot)}
+            controls = self._controls(snapshot)
             runtime_id = self._record_runtime(snapshot.workload_id, runtime["chromium"])
             for episode in trace["episodes"]:
                 identifier = episode["id"]
@@ -460,6 +498,8 @@ class MiniWoBRunStore(_LeasedStore):
                     counts["already_recorded"] += 1
                     continue
                 position = positions[identifier]
+                if controls.get(position, {}).get("transition") == "cancelled":
+                    raise ValueError(f"MiniWoB cannot import a cancelled case {identifier!r}")
                 counts["revoked_leases"] += self.connection.execute(
                     "DELETE FROM worker_leases WHERE position = ?", (position,)
                 ).rowcount
@@ -532,6 +572,7 @@ class MiniWoBRunStore(_LeasedStore):
             snapshot = self._load_snapshot()
             index, count = _validate_miniwob_shard(snapshot.suite, shard)
             self._check_queue(snapshot.suite)
+            self._controls(snapshot)
             if retry_order == "fewest-failures" or max_attempts is not None:
                 self._worker_failures(snapshot)
             if (
@@ -595,6 +636,7 @@ class MiniWoBRunStore(_LeasedStore):
             snapshot = self._load_snapshot()
             index, count = _validate_miniwob_shard(snapshot.suite, shard)
             self._check_queue(snapshot.suite)
+            self._controls(snapshot)
             failures = self._worker_failures(snapshot)
             now = _now_ms()
             ready = self._ready_cases(
@@ -629,6 +671,7 @@ class MiniWoBRunStore(_LeasedStore):
         with self._transaction():
             snapshot = self._load_snapshot()
             self._check_queue(snapshot.suite)
+            controls = self._controls(snapshot)
             now = _now_ms()
             counts = dict(
                 self.connection.execute(
@@ -640,11 +683,14 @@ class MiniWoBRunStore(_LeasedStore):
                     (now, now),
                 ).fetchone()
             )
+        cancelled = sum(control["transition"] == "cancelled" for control in controls.values())
+        counts["queued"] -= cancelled
         return {
             "suite_id": snapshot.suite.id,
             "workload_id": snapshot.workload_id,
             "runtime": {**snapshot.packages, "chromium": snapshot.chromium},
-            "pending": counts["queued"] + counts["leased"] + counts["expired"],
+            "pending": counts["total"] - counts["completed"],
+            "cancelled": cancelled,
             **counts,
         }
 
@@ -666,6 +712,7 @@ class MiniWoBRunStore(_LeasedStore):
             snapshot = self._load_snapshot()
             records = {episode["id"]: episode for episode in self._verified_episodes(snapshot)}
             failures = self._worker_failures(snapshot)
+            controls = self._controls(snapshot)
             now = _now_ms()
             leases = dict(
                 self.connection.execute("SELECT position, expires_at_ms FROM worker_leases")
@@ -674,8 +721,11 @@ class MiniWoBRunStore(_LeasedStore):
         for position, case in enumerate(snapshot.suite.cases):
             episode = records.get(case.identifier)
             expires = leases.get(position)
+            control = controls.get(position)
             if episode is not None:
                 current = "completed"
+            elif control is not None and control["transition"] == "cancelled":
+                current = "cancelled"
             elif expires is None:
                 current = "queued"
             else:
@@ -688,6 +738,7 @@ class MiniWoBRunStore(_LeasedStore):
                     "state": current,
                     "lease_expires_at_ms": expires,
                     "worker_failure": failures.get(position),
+                    "control": control,
                     "outcome": (
                         {**_episode_outcome(episode), "reward": episode["reward"]}
                         if episode is not None
@@ -735,6 +786,7 @@ class MiniWoBRunStore(_LeasedStore):
             fixtures = self._fixtures(snapshot.suite)
             episodes = self._verified_episodes(snapshot)
             failures = self._worker_failures(snapshot)
+            self._controls(snapshot)
             self._timings(snapshot, failures)
         return {
             "suite_id": snapshot.suite.id,
@@ -758,6 +810,7 @@ class MiniWoBRunStore(_LeasedStore):
             shard = _validate_miniwob_shard(snapshot.suite, shard)
             episodes = self._verified_episodes(snapshot)
             failures = self._worker_failures(snapshot)
+            self._controls(snapshot)
             timings = self._timings(snapshot, failures)
         return _execution_report(snapshot, shard, episodes, failures, timings, details)
 
@@ -798,6 +851,7 @@ class MiniWoBRunStore(_LeasedStore):
             snapshot = self._load_snapshot()
             index, count = _validate_miniwob_shard(snapshot.suite, shard)
             self._fixtures(snapshot.suite)
+            self._controls(snapshot)
             episodes = self._verified_episodes(snapshot, shard=(index, count))
         suite = snapshot.suite
         if count > 1:
