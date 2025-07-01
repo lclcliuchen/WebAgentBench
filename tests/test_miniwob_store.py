@@ -539,6 +539,26 @@ class MiniWoBStoreTests(unittest.TestCase):
             ):
                 operator.verify()
 
+    def test_cli_controls_change_the_next_official_claim_using_its_job_id(self):
+        with MiniWoBRunStore(self.path, readonly=True) as inspector:
+            original = inspector.preview(limit=1)["selected"][0]
+
+        def cli(command, *arguments):
+            with redirect_stdout(StringIO()) as stdout:
+                main(["benchmark", command, str(self.path), *arguments])
+            return json.loads(stdout.getvalue())
+
+        identifier = original["job_id"]
+        self.assertEqual(cli("miniwob-cancel", identifier), {"job_id": identifier, "changed": True})
+        held = cli("miniwob-jobs", "--state", "cancelled")["jobs"]
+        self.assertEqual([row["job_id"] for row in held], [identifier])
+        following = cli("miniwob-work", "--dry-run", "--limit", "1")["selected"][0]
+        self.assertEqual(following["case_id"], "02-negative")
+        self.assertEqual(
+            cli("miniwob-requeue", identifier), {"job_id": identifier, "changed": True}
+        )
+        self.assertEqual(cli("miniwob-work", "--dry-run", "--limit", "1")["selected"], [original])
+
     def test_job_status_reads_bound_results_and_live_or_expired_claims(self):
         subset = partition_miniwob_suite(self.suite, (1, 2))
         incoming = _report(subset, RUNTIME, [_episode_fixture(subset.cases[0])])

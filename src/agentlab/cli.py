@@ -750,6 +750,15 @@ def _parser():
     )
     miniwob_jobs.add_argument("store", type=Path)
     miniwob_jobs.add_argument("--state", choices=_JOB_STATES, help="include jobs in this state")
+    miniwob_cancel = benchmark_commands.add_parser(
+        "miniwob-cancel", help="cancel an unfinished MiniWoB job and revoke its claim"
+    )
+    miniwob_requeue = benchmark_commands.add_parser(
+        "miniwob-requeue", help="return a cancelled MiniWoB job to its sealed queue"
+    )
+    for control in (miniwob_cancel, miniwob_requeue):
+        control.add_argument("store", type=Path)
+        control.add_argument("job_id")
     miniwob_execution = benchmark_commands.add_parser(
         "miniwob-execution-report", help="summarize verified local MiniWoB attempt durations"
     )
@@ -2090,13 +2099,17 @@ def _benchmark(args):
         "miniwob-work",
         "miniwob-status",
         "miniwob-jobs",
+        "miniwob-cancel",
+        "miniwob-requeue",
         "miniwob-execution-report",
         "miniwob-verify-execution-report",
         "miniwob-verify",
         "miniwob-export",
     ):
-        readonly = command != "miniwob-work" or args.dry_run
-        with MiniWoBRunStore(args.store, readonly=readonly) as store:
+        writable = command in ("miniwob-cancel", "miniwob-requeue") or (
+            command == "miniwob-work" and not args.dry_run
+        )
+        with MiniWoBRunStore(args.store, readonly=not writable) as store:
             if command == "miniwob-work":
                 if args.dry_run:
                     return store.preview(
@@ -2118,6 +2131,10 @@ def _benchmark(args):
                 return store.status()
             if command == "miniwob-jobs":
                 return store.jobs(state=args.state)
+            if command == "miniwob-cancel":
+                return {"job_id": args.job_id, "changed": store.cancel(args.job_id)}
+            if command == "miniwob-requeue":
+                return {"job_id": args.job_id, "changed": store.requeue(args.job_id)}
             if command == "miniwob-execution-report":
                 return store.execution_report(shard=args.shard, details=args.details)
             if command == "miniwob-verify-execution-report":
