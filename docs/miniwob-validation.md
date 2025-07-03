@@ -257,6 +257,23 @@ recorded worker deadlines or exits. Suite position breaks ties. The default
 uses suite order. Both policies export completed episodes in the original
 suite order.
 
+Use `--max-attempts 2` to defer a case after two recorded worker failures.
+The dry run reports how many otherwise eligible cases the attempt limit
+deferred. A later invocation can raise the limit and resume those cases.
+
+## Cancel and requeue an official case
+
+Use the sealed `job_id` shown by `miniwob-jobs` with `miniwob-cancel` to
+remove an unfinished case from worker selection. Cancellation revokes its
+claim and stops a supervised worker that is still executing it. The queue
+records the case as `cancelled`, and the attempt history retains its prior
+verified activity.
+
+Run `miniwob-jobs STORE --state cancelled` to find the held cases. Pass the
+same job ID to `miniwob-requeue STORE JOB_ID` to make the original case and
+seed eligible again. Cancelled cases remain part of the sealed suite, and
+partial exports contain the verified episodes completed so far.
+
 ## Measure local execution attempts
 
 ```sh
