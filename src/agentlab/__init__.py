@@ -153,6 +153,7 @@ from .miniwob_registry import audit_miniwob_registry
 from .miniwob_shards import merge_miniwob_traces, partition_miniwob_suite
 from .miniwob_step_table import verify_miniwob_steps, write_miniwob_steps
 from .miniwob_store import MiniWoBRunStore
+from .miniwob_workload import MiniWoBWorkload
 from .model import Plan, Sample, Trial
 from .store import ExperimentStore
 
@@ -207,6 +208,7 @@ __all__ = [
     "MiniWoBAction",
     "MiniWoBRunStore",
     "MiniWoBSuite",
+    "MiniWoBWorkload",
     "Plan",
     "RecordedPredictions",
     "RecordedBrowserPolicyProvider",

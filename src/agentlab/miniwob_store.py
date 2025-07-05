@@ -18,7 +18,6 @@ from .case_controls import _ACTIVE_CONTROL, _CONTROL_SCHEMA, _CaseControls
 from .miniwob import (
     _ORIGIN,
     _RUN_BYTES,
-    MINIWOB_REVISION,
     MiniWoBSuite,
     _episode_outcome,
     _fixture_routes,
@@ -41,6 +40,7 @@ from .miniwob_execution import (
 )
 from .miniwob_shards import _validate_miniwob_shard
 from .miniwob_worker import _MiniWoBWorker
+from .miniwob_workload import _definition
 from .model import _fields, fingerprint, json_text, load_json
 from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
 
@@ -90,15 +90,6 @@ _READY = (
     "AND (expires_at_ms IS NULL OR expires_at_ms <= ?) AND cases.position % ? = ? "
 )
 _FAILURE_COUNT = "COALESCE((SELECT count FROM worker_failures WHERE position = cases.position), 0)"
-
-
-def _definition(suite, packages):
-    return {
-        "suite": suite.to_dict(),
-        "miniwob_revision": MINIWOB_REVISION,
-        "assets": suite.assets,
-        "packages": packages,
-    }
 
 
 def _runtime_id(workload_id, chromium):

@@ -1,0 +1,61 @@
+import tempfile
+import unittest
+from base64 import b64encode
+from hashlib import sha256
+from pathlib import Path
+from unittest.mock import PropertyMock, patch
+
+from test_miniwob_store import BODY, FIXTURE, PACKAGES, _case, _suite
+
+from agentlab import MiniWoBSuite, MiniWoBWorkload
+
+
+class MiniWoBWorkloadTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.assets = self.root / "assets"
+        target = self.assets / FIXTURE
+        target.parent.mkdir(parents=True)
+        target.write_bytes(BODY)
+        self.digest = sha256(BODY).hexdigest()
+        self.enterContext(
+            patch.object(
+                MiniWoBSuite,
+                "assets",
+                new_callable=PropertyMock,
+                side_effect=lambda: {FIXTURE: self.digest},
+            )
+        )
+        self.suite = _suite([_case("first", 42), _case("second", 73)])
+        self.workload = MiniWoBWorkload.from_inputs(self.suite, self.assets, PACKAGES)
+
+    def test_round_trip_preserves_pinned_fixtures_without_accessing_the_asset_directory(self):
+        path = self.root / "workload.json"
+        copy = self.root / "copy.json"
+        self.workload.save(path)
+        self.assets.rename(self.root / "relocated")
+        loaded = MiniWoBWorkload.load(path)
+        self.assertEqual(loaded.id, self.workload.id)
+        self.assertEqual(loaded.suite, self.suite)
+        self.assertEqual(loaded.packages, PACKAGES)
+        self.assertEqual(loaded.fixtures, {FIXTURE: BODY})
+        loaded.save(copy)
+        self.assertEqual(path.read_bytes(), copy.read_bytes())
+
+    def test_package_rejects_missing_changed_or_unpinned_fixture_bodies(self):
+        document = self.workload.to_dict()
+        document["fixtures"] = {}
+        with self.assertRaisesRegex(ValueError, "fixture checksums differ"):
+            MiniWoBWorkload.from_dict(document)
+        document = self.workload.to_dict()
+        document["fixtures"][self.digest] = b64encode(b"changed fixture").decode("ascii")
+        with self.assertRaisesRegex(ValueError, "checksum or encoding"):
+            MiniWoBWorkload.from_dict(document)
+        document = self.workload.to_dict()
+        document["assets"][FIXTURE] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "asset pins differ"):
+            MiniWoBWorkload.from_dict(document)
+        document = self.workload.to_dict()
+        document["workload_id"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "identity differs"):
+            MiniWoBWorkload.from_dict(document)
