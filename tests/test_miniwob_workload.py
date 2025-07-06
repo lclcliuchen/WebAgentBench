@@ -7,7 +7,7 @@ from unittest.mock import PropertyMock, patch
 
 from test_miniwob_store import BODY, FIXTURE, PACKAGES, _case, _suite
 
-from agentlab import MiniWoBSuite, MiniWoBWorkload
+from agentlab import MiniWoBRunStore, MiniWoBSuite, MiniWoBWorkload
 
 
 class MiniWoBWorkloadTests(unittest.TestCase):
@@ -59,3 +59,30 @@ class MiniWoBWorkloadTests(unittest.TestCase):
         document["workload_id"] = "0" * 64
         with self.assertRaisesRegex(ValueError, "identity differs"):
             MiniWoBWorkload.from_dict(document)
+
+    def test_portable_workload_initializes_the_same_queue_without_optional_dependencies(self):
+        first, second = self.root / "first.sqlite", self.root / "second.sqlite"
+        path = self.root / "dispatch.json"
+        with (
+            patch("agentlab.miniwob_store._runtime_versions", return_value=PACKAGES),
+            MiniWoBRunStore(first, create=True) as store,
+        ):
+            self.assertTrue(store.initialize(self.suite, self.assets))
+            expected = store.preview(limit=1)
+            original = store.workload()
+        self.assertEqual(original.id, expected["workload_id"])
+        original.save(path)
+        self.assets.rename(self.root / "moved")
+        with (
+            patch(
+                "agentlab.miniwob_store._runtime_versions",
+                side_effect=AssertionError("restoring a portable workload is offline"),
+            ),
+            MiniWoBRunStore(second, create=True) as store,
+        ):
+            workload = MiniWoBWorkload.load(path)
+            self.assertTrue(store.initialize_from_workload(workload))
+            self.assertFalse(store.initialize_from_workload(workload))
+            self.assertEqual(store.preview(limit=1), expected)
+            self.assertEqual(store.workload().to_dict(), original.to_dict())
+            self.assertEqual(store.verify()["fixtures"], 1)

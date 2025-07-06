@@ -16,12 +16,10 @@ from .browser_worker import (
 from .browsergym_coordinator import _run_deadline
 from .case_controls import _ACTIVE_CONTROL, _CONTROL_SCHEMA, _CaseControls
 from .miniwob import (
-    _ORIGIN,
     _RUN_BYTES,
     MiniWoBSuite,
     _episode_outcome,
     _fixture_routes,
-    _load_fixtures,
     _open_miniwob,
     _report,
     _runtime_versions,
@@ -40,7 +38,7 @@ from .miniwob_execution import (
 )
 from .miniwob_shards import _validate_miniwob_shard
 from .miniwob_worker import _MiniWoBWorker
-from .miniwob_workload import _definition
+from .miniwob_workload import MiniWoBWorkload, _definition
 from .model import _fields, fingerprint, json_text, load_json
 from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
 
@@ -154,13 +152,23 @@ class MiniWoBRunStore(_LeasedStore):
         """Snapshot the suite, official fixture bytes, package versions, and pending cases."""
         if not isinstance(suite, MiniWoBSuite):
             raise ValueError("MiniWoB store initialization requires a MiniWoBSuite")
-        suite = MiniWoBSuite.from_dict(suite.to_dict())
-        packages = _runtime_versions()
-        fixtures = _load_fixtures(suite, assets)
-        definition = _definition(suite, packages)
+        return self._initialize(MiniWoBWorkload.from_inputs(suite, assets, _runtime_versions()))
+
+    def initialize_from_workload(self, workload: MiniWoBWorkload) -> bool:
+        """Restore an empty official queue from its portable fixtures and pinned versions."""
+        if not isinstance(workload, MiniWoBWorkload):
+            raise ValueError("MiniWoB queue setup requires a portable workload")
+        suite = MiniWoBSuite.from_dict(workload.suite.to_dict())
+        sealed = MiniWoBWorkload._from_fixtures(suite, workload.packages, workload.fixtures)
+        return self._initialize(sealed)
+
+    def _initialize(self, workload):
+        suite = workload.suite
+        definition = _definition(suite, workload.packages)
         workload_id = fingerprint(definition)
-        if sum(len(body) for body, _, _ in fixtures.values()) > _MAX_TOTAL_BYTES:
-            raise ValueError("MiniWoB store fixture snapshot exceeds the supported size")
+        packed = json_text(definition)
+        if len(packed) > _RUN_BYTES:
+            raise ValueError("MiniWoB store workload exceeds its supported size")
         with self._transaction(write=True):
             identity = self._format()
             if identity in _FORMATS:
@@ -179,11 +187,11 @@ class MiniWoBRunStore(_LeasedStore):
                 self.connection.execute(statement)
             self.connection.execute(
                 "INSERT INTO workload (id, definition, workload_id) VALUES (1, ?, ?)",
-                (json_text(definition), workload_id),
+                (packed, workload_id),
             )
             self.connection.executemany(
                 "INSERT INTO fixtures VALUES (?, ?)",
-                ((name, fixtures[f"{_ORIGIN}/{name}"][0]) for name in definition["assets"]),
+                workload.fixtures.items(),
             )
             self.connection.executemany(
                 "INSERT INTO cases (position, case_id) VALUES (?, ?)",
@@ -223,7 +231,15 @@ class MiniWoBRunStore(_LeasedStore):
         with self._transaction():
             return self._load_snapshot().suite
 
-    def _fixtures(self, suite):
+    def workload(self) -> MiniWoBWorkload:
+        """Read the verified official fixture snapshot for offline workload transfer."""
+        with self._transaction():
+            snapshot = self._load_snapshot()
+            self._check_queue(snapshot.suite)
+            contents = self._fixture_contents(snapshot.suite)
+        return MiniWoBWorkload._from_fixtures(snapshot.suite, snapshot.packages, contents)
+
+    def _fixture_contents(self, suite):
         count, size, largest = self.connection.execute(
             "SELECT COUNT(*), COALESCE(SUM(LENGTH(content)), 0), COALESCE(MAX(LENGTH(content)), 0) FROM fixtures"
         ).fetchone()
@@ -232,7 +248,10 @@ class MiniWoBRunStore(_LeasedStore):
         contents = dict(self.connection.execute("SELECT path, content FROM fixtures"))
         if contents.keys() != suite.assets.keys():
             raise ValueError("MiniWoB store fixture paths differ from the pinned suite")
-        return _fixture_routes(suite, contents.__getitem__)
+        return contents
+
+    def _fixtures(self, suite):
+        return _fixture_routes(suite, self._fixture_contents(suite).__getitem__)
 
     def _check_queue(self, suite):
         actual = [
