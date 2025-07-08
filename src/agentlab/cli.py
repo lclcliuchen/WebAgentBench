@@ -194,6 +194,7 @@ from .miniwob_store import (
     MINIWOB_RETRY_ORDERS,
     MiniWoBRunStore,
 )
+from .miniwob_workload import MiniWoBWorkload
 from .model import Plan, json_text, load_json
 from .store import STATES, ExperimentStore, _require_distinct_output
 from .store import _sqlite_files as _browsergym_database_paths
@@ -713,6 +714,16 @@ def _parser():
     miniwob_init.add_argument("suite", type=Path)
     miniwob_init.add_argument("store", type=Path)
     miniwob_init.add_argument("--assets", type=Path, required=True, help="local MiniWoB HTML root")
+    miniwob_pack = benchmark_commands.add_parser(
+        "miniwob-pack", help="write the sealed MiniWoB workload with its official fixture bytes"
+    )
+    miniwob_pack.add_argument("store", type=Path)
+    miniwob_pack.add_argument("output", type=Path)
+    miniwob_unpack = benchmark_commands.add_parser(
+        "miniwob-unpack", help="initialize a MiniWoB store from a verified portable workload"
+    )
+    miniwob_unpack.add_argument("workload", type=Path)
+    miniwob_unpack.add_argument("store", type=Path)
     miniwob_work = benchmark_commands.add_parser(
         "miniwob-work", help="run pending cases from a sealed MiniWoB store"
     )
@@ -2080,6 +2091,26 @@ def _benchmark(args):
         trace = load_miniwob_trace(args.trace)
         with MiniWoBRunStore(args.store) as store:
             return store.import_trace(trace)
+    if command == "miniwob-pack":
+        _require_visual_output(
+            args.output, _browsergym_database_paths(args.store), label="MiniWoB workload"
+        )
+        with MiniWoBRunStore(args.store, readonly=True) as store:
+            workload = store.workload()
+        workload.save(args.output)
+        return {
+            "workload_id": workload.id,
+            "suite_id": workload.suite.id,
+            "cases": len(workload.suite.cases),
+            "fixtures": len(workload.fixtures),
+        }
+    if command == "miniwob-unpack":
+        for path in _browsergym_database_paths(args.store):
+            _require_visual_output(path, (args.workload,), label="MiniWoB store")
+        workload = MiniWoBWorkload.load(args.workload)
+        with MiniWoBRunStore(args.store, create=True) as store:
+            created = store.initialize_from_workload(workload)
+            return {"created": created, **store.status()}
     if command in ("miniwob-cases", "miniwob-verify-cases"):
         suite = MiniWoBSuite.load(args.suite)
         trace = load_miniwob_trace(args.trace)

@@ -1,13 +1,17 @@
 import tempfile
 import unittest
 from base64 import b64encode
+from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
+from io import StringIO
+from json import loads
 from pathlib import Path
 from unittest.mock import PropertyMock, patch
 
 from test_miniwob_store import BODY, FIXTURE, PACKAGES, _case, _suite
 
 from agentlab import MiniWoBRunStore, MiniWoBSuite, MiniWoBWorkload
+from agentlab.cli import main
 
 
 class MiniWoBWorkloadTests(unittest.TestCase):
@@ -86,3 +90,25 @@ class MiniWoBWorkloadTests(unittest.TestCase):
             self.assertEqual(store.preview(limit=1), expected)
             self.assertEqual(store.workload().to_dict(), original.to_dict())
             self.assertEqual(store.verify()["fixtures"], 1)
+
+    def test_cli_packages_and_unpacks_the_official_workload_without_overwriting_its_input(self):
+        source = self.root / "source.sqlite"
+        target = self.root / "worker.sqlite"
+        path = self.root / "official.json"
+        with MiniWoBRunStore(source, create=True) as store:
+            store.initialize_from_workload(self.workload)
+        before = source.read_bytes()
+        with redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit) as rejected:
+            main(["benchmark", "miniwob-pack", str(source), str(source)])
+        self.assertEqual(rejected.exception.code, 2)
+        self.assertIn("output must differ from its inputs", stderr.getvalue())
+        with redirect_stdout(StringIO()) as stdout:
+            main(["benchmark", "miniwob-pack", str(source), str(path)])
+        self.assertEqual(loads(stdout.getvalue())["workload_id"], self.workload.id)
+        with redirect_stdout(StringIO()) as stdout:
+            main(["benchmark", "miniwob-unpack", str(path), str(target)])
+        restored = loads(stdout.getvalue())
+        self.assertTrue(restored["created"])
+        self.assertEqual(restored["queued"], 2)
+        self.assertEqual(restored["workload_id"], self.workload.id)
+        self.assertEqual(source.read_bytes(), before)
