@@ -15,6 +15,7 @@ from .miniwob import (
     _load_fixtures,
     _validate_recorded_runtime,
 )
+from .miniwob_shards import partition_miniwob_suite
 from .model import _fields, fingerprint
 
 _FORMAT = "agentlab.miniwob-workload.v1"
@@ -129,6 +130,14 @@ class MiniWoBWorkload:
             **_definition(suite, workload.packages),
             "fixtures": _encoded((expected[name], body) for name, body in workload._fixtures),
         }
+
+    def partition(self, shard: tuple[int, int]):
+        """Dispatch a positional MiniWoB shard with its own required official fixtures."""
+        suite = partition_miniwob_suite(self.suite, shard)
+        original = self.fixtures
+        return self._from_fixtures(
+            suite, self.packages, {name: original[name] for name in suite.assets}
+        )
 
     def save(self, path: Path):
         """Atomically write the verified workload to a portable JSON document."""

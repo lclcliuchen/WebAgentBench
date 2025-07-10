@@ -10,7 +10,12 @@ from unittest.mock import PropertyMock, patch
 
 from test_miniwob_store import BODY, FIXTURE, PACKAGES, _case, _suite
 
-from agentlab import MiniWoBRunStore, MiniWoBSuite, MiniWoBWorkload
+from agentlab import (
+    MiniWoBRunStore,
+    MiniWoBSuite,
+    MiniWoBWorkload,
+    partition_miniwob_suite,
+)
 from agentlab.cli import main
 
 
@@ -112,3 +117,27 @@ class MiniWoBWorkloadTests(unittest.TestCase):
         self.assertEqual(restored["queued"], 2)
         self.assertEqual(restored["workload_id"], self.workload.id)
         self.assertEqual(source.read_bytes(), before)
+
+    def test_shards_preserve_the_case_order_and_include_their_own_pinned_fixtures(self):
+        text_path = "miniwob/enter-text.html"
+        text_body = b"separate local text fixture bytes"
+        (self.assets / text_path).write_bytes(text_body)
+        blobs = {"click-button": (FIXTURE, BODY), "enter-text": (text_path, text_body)}
+
+        def assets_for(suite):
+            return {
+                path: sha256(body).hexdigest()
+                for path, body in (blobs[case.task] for case in suite.cases)
+            }
+
+        suite = _suite([_case("first", 42), _case("second", 73, task="enter-text")])
+        with patch.object(MiniWoBSuite, "assets", property(assets_for)):
+            whole = MiniWoBWorkload.from_inputs(suite, self.assets, PACKAGES)
+            for index, (fixture, body) in enumerate(blobs.values()):
+                shard = whole.partition((index, 2))
+                self.assertEqual(shard.suite, partition_miniwob_suite(suite, (index, 2)))
+                self.assertEqual(shard.fixtures, {fixture: body})
+                self.assertEqual(shard.packages, whole.packages)
+                self.assertEqual(MiniWoBWorkload.from_dict(shard.to_dict()).id, shard.id)
+            with self.assertRaisesRegex(ValueError, "shard count exceeds"):
+                whole.partition((0, 3))
