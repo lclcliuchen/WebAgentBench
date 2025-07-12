@@ -141,3 +141,24 @@ class MiniWoBWorkloadTests(unittest.TestCase):
                 self.assertEqual(MiniWoBWorkload.from_dict(shard.to_dict()).id, shard.id)
             with self.assertRaisesRegex(ValueError, "shard count exceeds"):
                 whole.partition((0, 3))
+
+    def test_cli_packs_a_standalone_shard_and_reports_its_origin(self):
+        source = self.root / "source.sqlite"
+        output = self.root / "part.json"
+        with MiniWoBRunStore(source, create=True) as store:
+            store.initialize_from_workload(self.workload)
+        with redirect_stdout(StringIO()) as stdout:
+            main(["benchmark", "miniwob-pack", str(source), str(output), "--shard", "1/2"])
+        package = MiniWoBWorkload.load(output)
+        self.assertEqual(package.suite, partition_miniwob_suite(self.suite, (1, 2)))
+        self.assertEqual(
+            loads(stdout.getvalue()),
+            {
+                "cases": 1,
+                "fixtures": 1,
+                "shard": [1, 2],
+                "source_workload_id": self.workload.id,
+                "suite_id": package.suite.id,
+                "workload_id": package.id,
+            },
+        )

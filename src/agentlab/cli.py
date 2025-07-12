@@ -719,6 +719,9 @@ def _parser():
     )
     miniwob_pack.add_argument("store", type=Path)
     miniwob_pack.add_argument("output", type=Path)
+    miniwob_pack.add_argument(
+        "--shard", type=_shard, default=(0, 1), help="pack only the selected zero-based shard"
+    )
     miniwob_unpack = benchmark_commands.add_parser(
         "miniwob-unpack", help="initialize a MiniWoB store from a verified portable workload"
     )
@@ -2097,13 +2100,17 @@ def _benchmark(args):
         )
         with MiniWoBRunStore(args.store, readonly=True) as store:
             workload = store.workload()
-        workload.save(args.output)
-        return {
-            "workload_id": workload.id,
-            "suite_id": workload.suite.id,
-            "cases": len(workload.suite.cases),
-            "fixtures": len(workload.fixtures),
+        selected = workload if args.shard == (0, 1) else workload.partition(args.shard)
+        selected.save(args.output)
+        receipt = {
+            "workload_id": selected.id,
+            "suite_id": selected.suite.id,
+            "cases": len(selected.suite.cases),
+            "fixtures": len(selected.fixtures),
         }
+        if args.shard != (0, 1):
+            receipt.update(shard=list(args.shard), source_workload_id=workload.id)
+        return receipt
     if command == "miniwob-unpack":
         for path in _browsergym_database_paths(args.store):
             _require_visual_output(path, (args.workload,), label="MiniWoB store")
