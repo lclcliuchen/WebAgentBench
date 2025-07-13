@@ -211,6 +211,30 @@ Import and replay use the original case contracts and recorded runtime. After
 import, the replacement worker claims the remaining cases. In Python, use
 `store.export(allow_partial=True)` and `replay_miniwob(suite, trace, allow_partial=True)`.
 
+## Transfer a sealed workload
+
+A portable workload contains the suite, its required package versions, and
+the SHA-locked official fixtures. Pack a queue before sending the workload
+to another local execution directory. Transfer a verified trace separately
+if completed cases should carry over.
+
+```sh
+agentlab benchmark miniwob-pack scratch/miniwob.sqlite scratch/official.workload.json
+agentlab benchmark miniwob-unpack scratch/official.workload.json scratch/portable.sqlite
+agentlab benchmark miniwob-work scratch/portable.sqlite --dry-run
+agentlab benchmark miniwob-work scratch/portable.sqlite --worker-timeout 30
+agentlab benchmark miniwob-export scratch/portable.sqlite > scratch/portable-run.json
+agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/portable-run.json
+```
+
+Packing, unpacking, and structural replay require the Python standard
+library. Starting a worker requires the package versions recorded in the
+workload and a local copy of Chromium. The worker loads fixtures from the
+new queue. Use `miniwob-import` to carry a checkpoint forward after unpacking.
+In Python, call `store.workload()`, load the file with
+`MiniWoBWorkload.load(path)`, and pass it to
+`store.initialize_from_workload(workload)` on the destination.
+
 ## Supervise a local MiniWoB worker
 
 On POSIX, `--worker-timeout` runs one Chromium worker in a separate process
@@ -343,6 +367,27 @@ Missing cases, conflicting outcomes, and changed runtimes fail before the
 output is replaced. Merge and structural replay require only the Python
 standard library. In Python, use `partition_miniwob_suite(suite, (index, count))`
 and `merge_miniwob_traces(suite, fragments)`.
+
+To transfer separate shards from a sealed queue, use the same shard
+position with `miniwob-pack --shard INDEX/COUNT`. Each package contains
+the selected cases and the fixture bytes they require. Its receipt includes
+the original full workload ID and the shard workload ID. Keep the original
+full manifest for merging.
+
+```sh
+mkdir -p scratch/miniwob-shards
+for index in 0 1; do
+  shard="scratch/miniwob-shards/portable-$index"
+  agentlab benchmark miniwob-pack scratch/miniwob.sqlite "$shard.workload.json" --shard "$index/2"
+  agentlab benchmark miniwob-unpack "$shard.workload.json" "$shard.sqlite"
+  agentlab benchmark miniwob-work "$shard.sqlite"
+  agentlab benchmark miniwob-export "$shard.sqlite" > "$shard.trace.json"
+done
+agentlab benchmark miniwob-merge examples/miniwob/suite.json scratch/merged-portable.json \
+  scratch/miniwob-shards/portable-1.trace.json scratch/miniwob-shards/portable-0.trace.json
+```
+
+`workload.partition((index, count))` returns the same dispatch package in Python.
 
 To finish a partially completed split in a single queue, initialize it from
 the full suite and import the available traces. The import checks the
