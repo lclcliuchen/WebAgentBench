@@ -818,6 +818,7 @@ class MiniWoBRunStore(_LeasedStore):
         with self._transaction():
             snapshot = self._load_snapshot()
             shard = _validate_miniwob_shard(snapshot.suite, shard)
+            self._fixtures(snapshot.suite)
             episodes = self._verified_episodes(snapshot)
             failures = self._worker_failures(snapshot)
             self._controls(snapshot)

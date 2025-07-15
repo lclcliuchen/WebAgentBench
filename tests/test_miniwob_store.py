@@ -428,6 +428,19 @@ class MiniWoBStoreTests(unittest.TestCase):
         self.assertEqual(rejected.exception.code, 2)
         self.assertIn("execution report differs from recorded outcomes", stderr.getvalue())
 
+    def test_execution_report_rejects_a_queue_with_changed_fixture_bytes(self):
+        with MiniWoBRunStore(self.path) as store:
+            store.run(limit=1)
+            receipt = store.execution_report()
+            store.connection.execute(
+                "UPDATE fixtures SET content = ? WHERE path = ?", (b"different bytes", FIXTURE)
+            )
+        with MiniWoBRunStore(self.path, readonly=True) as inspector:
+            with self.assertRaisesRegex(ValueError, "Pinned MiniWoB asset checksum differs"):
+                inspector.execution_report()
+            with self.assertRaisesRegex(ValueError, "Pinned MiniWoB asset checksum differs"):
+                inspector.verify_execution_report(receipt)
+
     def test_export_filters_recorded_episodes_to_the_requested_shard(self):
         even = partition_miniwob_suite(self.suite, (0, 2))
         odd = partition_miniwob_suite(self.suite, (1, 2))
