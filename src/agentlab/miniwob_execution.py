@@ -3,6 +3,7 @@
 from collections import defaultdict
 
 from .browsergym_execution import _elapsed_summary, _timing_id
+from .miniwob import _episode_outcome
 from .model import fingerprint
 
 _WORKER_FAILURE_KINDS = ("deadline", "exited")
@@ -117,11 +118,36 @@ def _summarize(positions, completed, failures, by_position):
     }
 
 
-def _execution_report(snapshot, shard, episodes, failures, timings, details):
+def _case_execution(position, case, records, failures, controls, timings):
+    episode = records.get(case.identifier)
+    failure = failures.get(position)
+    control = controls.get(position)
+    timed_retry = [row["elapsed_us"] for row in timings if row["failure_kind"] is not None]
+    timed_completion = next((row for row in timings if row["failure_kind"] is None), None)
+    completed = episode is not None
+    cancelled = control is not None and control["transition"] == "cancelled"
+    return {
+        "position": position,
+        "case_id": case.identifier,
+        "task": case.task,
+        "seed": case.seed,
+        "state": "completed" if completed else "cancelled" if cancelled else "pending",
+        "outcome": _episode_outcome(episode) if completed else None,
+        "episode_fingerprint": fingerprint(episode) if completed else None,
+        "completion_timing": timed_completion,
+        "worker_failures": _elapsed_summary(failure["count"] if failure else 0, timed_retry),
+        "last_worker_failure": failure,
+        "last_control": control,
+    }
+
+
+def _execution_report(
+    snapshot, shard, episodes, failures, controls, timings, details, include_cases
+):
     cases = snapshot.suite.cases
     index, count = shard
     positions = range(index, len(cases), count)
-    recorded = {episode["id"] for episode in episodes}
+    recorded = {episode["id"]: episode for episode in episodes}
     completed = {position for position in positions if cases[position].identifier in recorded}
     by_position, by_task = defaultdict(list), defaultdict(list)
     for row in timings:
@@ -151,5 +177,12 @@ def _execution_report(snapshot, shard, episodes, failures, timings, details):
             }
             for position in positions
             for row in by_position[position]
+        ]
+    if include_cases:
+        report["cases"] = [
+            _case_execution(
+                position, cases[position], recorded, failures, controls, by_position[position]
+            )
+            for position in positions
         ]
     return {**report, "report_id": fingerprint(report)}

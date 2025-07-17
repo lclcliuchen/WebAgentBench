@@ -811,19 +811,33 @@ class MiniWoBRunStore(_LeasedStore):
             return []
         return _read_timings(self.connection, snapshot, failures)
 
-    def execution_report(self, *, shard=(0, 1), details=False) -> dict:
-        """Summarize verified local attempt durations and timing coverage by official task."""
-        if type(details) is not bool:
-            raise ValueError("MiniWoB execution report details selection must be boolean")
+    def execution_report(self, *, shard=(0, 1), details=False, include_cases=False) -> dict:
+        """Summarize verified local attempt durations and timing coverage by official task.
+
+        Args:
+            shard: Zero-based index and total number of disjoint shards.
+            details: Include a record for every measured attempt.
+            include_cases: Include outcomes and timing coverage for every planned case.
+
+        Returns:
+            A content-addressed report of the recorded execution.
+
+        Raises:
+            ValueError: The evidence or report options are invalid.
+        """
+        if type(details) is not bool or type(include_cases) is not bool:
+            raise ValueError("MiniWoB execution report detail selections must be boolean")
         with self._transaction():
             snapshot = self._load_snapshot()
             shard = _validate_miniwob_shard(snapshot.suite, shard)
             self._fixtures(snapshot.suite)
             episodes = self._verified_episodes(snapshot)
             failures = self._worker_failures(snapshot)
-            self._controls(snapshot)
+            controls = self._controls(snapshot)
             timings = self._timings(snapshot, failures)
-        return _execution_report(snapshot, shard, episodes, failures, timings, details)
+        return _execution_report(
+            snapshot, shard, episodes, failures, controls, timings, details, include_cases
+        )
 
     def verify_execution_report(self, report: dict) -> dict:
         """Recompute a saved timing report using its original queue shard and detail selection."""
@@ -837,7 +851,9 @@ class MiniWoBRunStore(_LeasedStore):
         shard = report.get("shard")
         _fields(shard, {"index", "count"}, "MiniWoB execution report shard")
         expected = self.execution_report(
-            shard=(shard["index"], shard["count"]), details=report["details"]
+            shard=(shard["index"], shard["count"]),
+            details=report["details"],
+            include_cases="cases" in report,
         )
         if json_text(report) != json_text(expected):
             raise ValueError("MiniWoB execution report differs from recorded outcomes and timings")

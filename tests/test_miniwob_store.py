@@ -441,6 +441,36 @@ class MiniWoBStoreTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Pinned MiniWoB asset checksum differs"):
                 inspector.verify_execution_report(receipt)
 
+    def test_case_details_include_imported_cancelled_and_measured_cases(self):
+        subset = partition_miniwob_suite(self.suite, (1, 3))
+        incoming = _report(subset, RUNTIME, [_episode_fixture(subset.cases[0])])
+        with (
+            MiniWoBRunStore(self.path) as store,
+            patch("agentlab.miniwob_store.monotonic_ns", side_effect=[1_000, 12_000]),
+        ):
+            store.import_trace(incoming)
+            self.assertEqual(store.run(limit=1)["completed"], 1)
+            job_id = store.jobs()["jobs"][2]["job_id"]
+            store.cancel(job_id)
+            plain = store.execution_report()
+            detailed = store.execution_report(include_cases=True)
+            receipt = store.verify_execution_report(detailed)
+        self.assertNotIn("cases", plain)
+        self.assertNotIn("attempts", detailed)
+        self.assertEqual(receipt["report_id"], detailed["report_id"])
+        measured, imported, cancelled = detailed["cases"]
+        self.assertEqual(measured["outcome"]["raw_reward"], 1)
+        self.assertEqual(measured["completion_timing"]["elapsed_us"], 11)
+        self.assertEqual(
+            measured["episode_fingerprint"], fingerprint(_episode_fixture(self.suite.cases[0]))
+        )
+        self.assertEqual(imported["state"], "completed")
+        self.assertEqual(imported["outcome"]["raw_reward"], -1)
+        self.assertIsNone(imported["completion_timing"])
+        self.assertEqual(cancelled["state"], "cancelled")
+        self.assertIsNone(cancelled["episode_fingerprint"])
+        self.assertEqual(cancelled["last_control"]["transition"], "cancelled")
+
     def test_export_filters_recorded_episodes_to_the_requested_shard(self):
         even = partition_miniwob_suite(self.suite, (0, 2))
         odd = partition_miniwob_suite(self.suite, (1, 2))
