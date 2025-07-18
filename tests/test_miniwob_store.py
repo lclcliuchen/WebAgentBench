@@ -403,11 +403,13 @@ class MiniWoBStoreTests(unittest.TestCase):
                     "--shard",
                     "1/2",
                     "--details",
+                    "--cases",
                 ]
             )
         receipt = json.loads(stdout.getvalue())
         self.assertEqual(receipt["totals"]["episodes"]["p95_us"], 12)
         self.assertEqual(receipt["attempts"][0]["case_id"], "02-negative")
+        self.assertEqual([case["outcome"]["raw_reward"] for case in receipt["cases"]], [-1])
         self.assertEqual(self.path.read_bytes(), before)
 
     def test_execution_report_verification_rechecks_the_saved_summary(self):
