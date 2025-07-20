@@ -149,6 +149,7 @@ from .comparison import compare_experiments
 from .miniwob import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
 from .miniwob_case_table import verify_miniwob_cases, write_miniwob_cases
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
+from .miniwob_execution_comparison import compare_miniwob_execution
 from .miniwob_registry import audit_miniwob_registry
 from .miniwob_shards import merge_miniwob_traces, partition_miniwob_suite
 from .miniwob_step_table import verify_miniwob_steps, write_miniwob_steps
@@ -231,6 +232,7 @@ __all__ = [
     "compare_browsergym_study",
     "compare_browsergym_traces",
     "compare_experiments",
+    "compare_miniwob_execution",
     "compare_miniwob_runs",
     "decode_viewport_png",
     "diagnose_browsergym_model_runs",
