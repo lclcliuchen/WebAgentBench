@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from hashlib import sha256
@@ -21,8 +22,10 @@ from agentlab import (
     MiniWoBWorkload,
     compare_miniwob_execution,
     partition_miniwob_suite,
+    verify_miniwob_execution_comparison,
 )
 from agentlab.miniwob import _report
+from agentlab.model import fingerprint
 
 
 class MiniWoBExecutionComparisonTests(unittest.TestCase):
@@ -118,3 +121,24 @@ class MiniWoBExecutionComparisonTests(unittest.TestCase):
         report = compare_miniwob_execution(self.baseline, self.candidate)
         self.assertEqual(report["totals"]["exclusions"], {"runtime_mismatch": 3})
         self.assertEqual(report["totals"]["comparable_cases"], 0)
+
+    def test_saved_comparison_is_recomputed_with_original_shard_and_attempts(self):
+        self._run(self.baseline, [100, 80, 60])
+        self._run(self.candidate, [70])
+        original = compare_miniwob_execution(
+            self.baseline, self.candidate, shard=(0, 2), details=True
+        )
+        saved = json.loads(json.dumps(original))
+        accepted = verify_miniwob_execution_comparison(self.baseline, self.candidate, saved)
+        self.assertEqual(accepted["comparison_id"], original["comparison_id"])
+        self.assertEqual(
+            accepted["report_ids"]["baseline"], original["evidence"]["baseline"]["report_id"]
+        )
+        saved["cases"][0]["elapsed_delta_us"] = -40
+        saved.pop("comparison_id")
+        saved["comparison_id"] = fingerprint(saved)
+        with self.assertRaisesRegex(ValueError, "differs from the verified queue records"):
+            verify_miniwob_execution_comparison(self.baseline, self.candidate, saved)
+        self._run(self.candidate, [90, 50])
+        with self.assertRaisesRegex(ValueError, "differs from the verified queue records"):
+            verify_miniwob_execution_comparison(self.baseline, self.candidate, original)

@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 
 from .browsergym_execution import _elapsed_summary
 from .miniwob_store import MiniWoBRunStore
-from .model import fingerprint
+from .model import _fields, fingerprint, json_text
 
 _FORMAT = "agentlab.miniwob-execution-comparison.v1"
 _ARMS = ("baseline", "candidate")
@@ -134,3 +134,42 @@ def compare_miniwob_execution(
     if details:
         report["cases"] = rows
     return {**report, "comparison_id": fingerprint(report)}
+
+
+def verify_miniwob_execution_comparison(
+    baseline: MiniWoBRunStore, candidate: MiniWoBRunStore, report: dict
+) -> dict:
+    """Recompute a saved execution comparison from both original queues.
+
+    Args:
+        baseline: Queue containing the reference execution.
+        candidate: Queue containing the execution under review.
+        report: Previously saved report to verify with its recorded options.
+
+    Returns:
+        The verified comparison, workload, and per-queue report identities.
+
+    Raises:
+        ValueError: The comparison is invalid or differs from the verified queue records.
+    """
+    if (
+        not isinstance(report, dict)
+        or report.get("format") != _FORMAT
+        or type(report.get("details")) is not bool
+    ):
+        raise ValueError("Expected a MiniWoB execution comparison with its original options")
+    shard = report.get("shard")
+    _fields(shard, {"index", "count"}, "MiniWoB execution comparison shard")
+    expected = compare_miniwob_execution(
+        baseline, candidate, shard=(shard["index"], shard["count"]), details=report["details"]
+    )
+    if json_text(report) != json_text(expected):
+        raise ValueError("MiniWoB execution comparison differs from the verified queue records")
+    return {
+        "comparison_id": expected["comparison_id"],
+        "suite_id": expected["suite_id"],
+        "workload_id": expected["workload_id"],
+        "report_ids": {
+            arm: evidence["report_id"] for arm, evidence in expected["evidence"].items()
+        },
+    }
