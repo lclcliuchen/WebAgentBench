@@ -185,6 +185,10 @@ from .miniwob import (
 )
 from .miniwob_case_table import verify_miniwob_cases, write_miniwob_cases
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
+from .miniwob_execution_comparison import (
+    compare_miniwob_execution,
+    verify_miniwob_execution_comparison,
+)
 from .miniwob_registry import audit_miniwob_registry
 from .miniwob_shards import merge_miniwob_traces, partition_miniwob_suite
 from .miniwob_step_table import verify_miniwob_steps, write_miniwob_steps
@@ -789,6 +793,23 @@ def _parser():
     )
     miniwob_verify_execution.add_argument("store", type=Path)
     miniwob_verify_execution.add_argument("report", type=Path)
+    miniwob_compare_execution = benchmark_commands.add_parser(
+        "miniwob-compare-execution", help="compare timed MiniWoB episodes on the same workload"
+    )
+    miniwob_verify_execution_pair = benchmark_commands.add_parser(
+        "miniwob-verify-execution-comparison",
+        help="recompute saved paired MiniWoB execution timings",
+    )
+    for command in (miniwob_compare_execution, miniwob_verify_execution_pair):
+        command.add_argument("baseline", type=Path)
+        command.add_argument("candidate", type=Path)
+    miniwob_compare_execution.add_argument(
+        "--shard", type=_shard, default=(0, 1), metavar="INDEX/COUNT"
+    )
+    miniwob_compare_execution.add_argument(
+        "--details", action="store_true", help="include eligibility and timings for every case"
+    )
+    miniwob_verify_execution_pair.add_argument("report", type=Path)
     miniwob_verify = benchmark_commands.add_parser(
         "miniwob-verify", help="verify stored MiniWoB fixtures and episodes"
     )
@@ -2121,6 +2142,18 @@ def _benchmark(args):
         with MiniWoBRunStore(args.store, create=True) as store:
             created = store.initialize_from_workload(workload)
             return {"created": created, **store.status()}
+    if command in ("miniwob-compare-execution", "miniwob-verify-execution-comparison"):
+        with (
+            MiniWoBRunStore(args.baseline, readonly=True) as baseline,
+            MiniWoBRunStore(args.candidate, readonly=True) as candidate,
+        ):
+            if command == "miniwob-compare-execution":
+                return compare_miniwob_execution(
+                    baseline, candidate, shard=args.shard, details=args.details
+                )
+            return verify_miniwob_execution_comparison(
+                baseline, candidate, _read_json(args.report, _RUN_BYTES)
+            )
     if command in ("miniwob-cases", "miniwob-verify-cases"):
         suite = MiniWoBSuite.load(args.suite)
         trace = load_miniwob_trace(args.trace)

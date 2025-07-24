@@ -1,7 +1,9 @@
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 from unittest.mock import PropertyMock, patch
 
@@ -24,6 +26,7 @@ from agentlab import (
     partition_miniwob_suite,
     verify_miniwob_execution_comparison,
 )
+from agentlab.cli import main
 from agentlab.miniwob import _report
 from agentlab.model import fingerprint
 
@@ -142,3 +145,20 @@ class MiniWoBExecutionComparisonTests(unittest.TestCase):
         self._run(self.candidate, [90, 50])
         with self.assertRaisesRegex(ValueError, "differs from the verified queue records"):
             verify_miniwob_execution_comparison(self.baseline, self.candidate, original)
+
+    def test_cli_round_trip_preserves_both_queue_files(self):
+        self._run(self.baseline, [100, 80, 60])
+        self._run(self.candidate, [70, 110, 60])
+        databases = [self.root / f"{name}.sqlite" for name in ("baseline", "candidate")]
+        inputs = [str(path) for path in databases]
+        previous = [path.read_bytes() for path in databases]
+        with redirect_stdout(StringIO()) as stdout:
+            main(["benchmark", "miniwob-compare-execution", *inputs, "--shard", "1/2", "--details"])
+        saved = self.root / "comparison.json"
+        saved.write_text(stdout.getvalue())
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(report["cases"][0]["elapsed_delta_us"], 30)
+        with redirect_stdout(StringIO()) as stdout:
+            main(["benchmark", "miniwob-verify-execution-comparison", *inputs, str(saved)])
+        self.assertEqual(json.loads(stdout.getvalue())["comparison_id"], report["comparison_id"])
+        self.assertEqual([path.read_bytes() for path in databases], previous)
