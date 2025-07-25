@@ -27,7 +27,7 @@ from agentlab import (
     verify_miniwob_execution_comparison,
 )
 from agentlab.cli import main
-from agentlab.miniwob import _report
+from agentlab.miniwob import _episode_summary, _report
 from agentlab.model import fingerprint
 
 
@@ -124,6 +124,35 @@ class MiniWoBExecutionComparisonTests(unittest.TestCase):
         report = compare_miniwob_execution(self.baseline, self.candidate)
         self.assertEqual(report["totals"]["exclusions"], {"runtime_mismatch": 3})
         self.assertEqual(report["totals"]["comparable_cases"], 0)
+
+    def test_different_episode_and_timeout_before_reset_have_distinct_exclusions(self):
+        incomplete = partition_miniwob_suite(self.suite, (0, 3))
+        timeout = _report(
+            incomplete, RUNTIME, [_episode_summary(incomplete.cases[0], None, None, [], "timeout")]
+        )
+        self.baseline.import_trace(timeout)
+        self.candidate.import_trace(timeout)
+        second = partition_miniwob_suite(self.suite, (1, 3))
+        negative = _episode_fixture(second.cases[0])
+        positive_frame = dict(negative["steps"][0]["after"], raw_reward=1.0, reward=1.0)
+        positive_steps = [{"action": negative["steps"][0]["action"], "after": positive_frame}]
+        positive = _episode_summary(
+            second.cases[0], negative["goal"], negative["initial"], positive_steps, "terminated"
+        )
+        self.baseline.import_trace(_report(second, RUNTIME, [negative]))
+        self.candidate.import_trace(_report(second, RUNTIME, [positive]))
+        analysis = compare_miniwob_execution(self.baseline, self.candidate, details=True)
+        self.assertEqual(
+            [row["exclusion"] for row in analysis["cases"]],
+            ["reset_unobserved", "episode_mismatch", "both_incomplete"],
+        )
+        mismatch = analysis["cases"][1]
+        self.assertEqual(
+            mismatch["baseline"]["outcome"]["reset_id"],
+            mismatch["candidate"]["outcome"]["reset_id"],
+        )
+        self.assertEqual(mismatch["baseline"]["outcome"]["raw_reward"], -1.0)
+        self.assertEqual(mismatch["candidate"]["outcome"]["raw_reward"], 1.0)
 
     def test_saved_comparison_is_recomputed_with_original_shard_and_attempts(self):
         self._run(self.baseline, [100, 80, 60])
