@@ -309,9 +309,41 @@ The report groups actual elapsed microseconds by official task. Completed
 episodes and worker failures each have measured counts, percentiles, and
 coverage. A verified import or an older queue contributes its recorded
 outcomes to `without_timing`. `--details` lists each measured attempt and
-its evidence identity. Use `--shard INDEX/COUNT` for the same case positions
-as a shard worker. Verification recomputes the saved report from the
-original queue and compares its complete contents.
+its evidence identity. `--cases` includes every planned case, its last
+control and worker failure, and any recorded outcome or completion
+measurement. Use `--shard INDEX/COUNT` for the same case positions as a
+shard worker. Verification recomputes the saved report from the original
+queue and compares its complete contents.
+
+## Compare verified execution times
+
+Unpack the same workload into two fresh queues. Each queue keeps its own
+measured attempt durations. Use the same Chromium version and run the
+workers sequentially under comparable local load.
+
+```sh
+agentlab benchmark miniwob-unpack scratch/official.workload.json scratch/timing-baseline.sqlite
+agentlab benchmark miniwob-unpack scratch/official.workload.json scratch/timing-candidate.sqlite
+agentlab benchmark miniwob-work scratch/timing-baseline.sqlite --worker-timeout 30
+agentlab benchmark miniwob-work scratch/timing-candidate.sqlite --worker-timeout 30
+agentlab benchmark miniwob-compare-execution scratch/timing-baseline.sqlite \
+  scratch/timing-candidate.sqlite --details > scratch/timing-comparison.json
+agentlab benchmark miniwob-verify-execution-comparison scratch/timing-baseline.sqlite \
+  scratch/timing-candidate.sqlite scratch/timing-comparison.json
+```
+
+The comparison pairs measurements for identical recorded episodes with an
+observed reset and the same runtime. Its signed microseconds show the
+candidate duration minus the baseline for each qualifying case. The report
+provides workload coverage, outcomes and worker failures for each queue,
+and paired summaries overall and by official task. Completed imports,
+incomplete cases, changed traces, and mismatched runtimes each have
+explicit exclusions. Durations describe the local attempt. Browser
+startup and batch throughput require separate measurements.
+
+Use `compare_miniwob_execution(baseline, candidate, details=True)` and
+`verify_miniwob_execution_comparison(baseline, candidate, report)` with
+read-only stores to run the same checks from Python.
 
 ## Inspect queue jobs and worker interruptions
 
