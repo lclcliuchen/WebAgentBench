@@ -2,9 +2,11 @@
 
 import sqlite3
 import time
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
+from hashlib import file_digest
 from itertools import zip_longest
 from os import link
+from os.path import lexists
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -13,6 +15,8 @@ from .model import SCHEMA_VERSION, Plan, evaluate, fingerprint, json_text, load_
 
 _APPLICATION_ID = 0x414C5632  # ALV2
 STATES = ("pending", "completed", "failed")
+_CHECKPOINT_BYTES = 256 << 20
+_CHECKPOINT_SECONDS = 30
 
 _METADATA_SCHEMA = """
 CREATE TABLE metadata (
@@ -95,6 +99,49 @@ def _publish_store(path, initialize):
         except FileExistsError:
             return False
     return True
+
+
+def _copy_checkpoint(source, destination):
+    size = source.execute("PRAGMA page_size").fetchone()[0]
+    count = source.execute("PRAGMA page_count").fetchone()[0]
+    if size * count > _CHECKPOINT_BYTES:
+        raise ValueError("Queue checkpoint exceeds its database size limit")
+    deadline = time.monotonic() + _CHECKPOINT_SECONDS
+
+    def progress(_status, _remaining, total):
+        if size * total > _CHECKPOINT_BYTES:
+            raise ValueError("Queue checkpoint exceeds its database size limit")
+        if time.monotonic() >= deadline:
+            raise ValueError("Queue checkpoint could not copy the source within 30 seconds")
+
+    with closing(sqlite3.connect(destination)) as output:
+        source.backup(output, pages=64, progress=progress, sleep=0.02)
+
+
+def _checkpoint_store(open_store, source, output):
+    output = Path(output).absolute()
+    _require_distinct_output(output, _sqlite_files(source), label="Queue checkpoint")
+    if any(lexists(path) for path in (output, *_sqlite_files(output)[1:])):
+        raise ValueError("Queue checkpoint requires an unused destination")
+    receipt = {}
+
+    def stage(path):
+        with open_store(source, readonly=True) as reader:
+            _copy_checkpoint(reader.connection, path)
+        with open_store(path) as checkpoint:
+            receipt.update(checkpoint.verify())
+            with checkpoint._transaction(write=True):
+                cleared = checkpoint.connection.execute("DELETE FROM worker_leases").rowcount
+            checkpoint.connection.execute("PRAGMA journal_mode = DELETE")
+            checkpoint.connection.execute("VACUUM")
+        path.chmod(0o600)
+        with path.open("rb") as database:
+            receipt["database_sha256"] = file_digest(database, "sha256").hexdigest()
+        receipt.update(database_bytes=path.stat().st_size, cleared_leases=cleared)
+
+    if not _publish_store(output, stage):
+        raise ValueError("Queue checkpoint requires an unused destination")
+    return receipt
 
 
 class _LeasedStore:

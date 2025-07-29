@@ -473,6 +473,54 @@ class MiniWoBStoreTests(unittest.TestCase):
         self.assertIsNone(cancelled["episode_fingerprint"])
         self.assertEqual(cancelled["last_control"]["transition"], "cancelled")
 
+    def test_checkpoint_keeps_timings_controls_and_results_without_the_active_lease(self):
+        output = self.root / "snapshot.sqlite"
+        with MiniWoBRunStore(self.path) as worker:
+            worker.connection.execute("PRAGMA journal_mode = WAL")
+            worker.run(limit=1)
+            runtime = worker._load_snapshot().runtime_id
+            attempt = worker._claim_next(self.suite, 10)
+            worker._record_worker_failure(attempt, runtime, "exited", elapsed_us=15)
+            live_claim = worker._claim_next(self.suite, 10)
+            worker.cancel(worker.jobs()["jobs"][2]["job_id"])
+            before = worker.execution_report(details=True, include_cases=True)
+            snapshot = worker.checkpoint(output)
+            self.assertEqual(worker.status()["leased"], 1)
+            self.assertEqual(worker.execution_report(details=True, include_cases=True), before)
+        database = output.read_bytes()
+        self.assertEqual(snapshot["database_sha256"], sha256(database).hexdigest())
+        self.assertEqual(snapshot["database_bytes"], len(database))
+        self.assertEqual(snapshot["cleared_leases"], 1)
+        self.assertNotIn(live_claim.token.encode(), database)
+        self.assertFalse(output.with_name(output.name + "-wal").exists())
+        with MiniWoBRunStore(output) as restored:
+            self.assertEqual(restored.status()["leased"], 0)
+            self.assertEqual(restored.status()["cancelled"], 1)
+            self.assertEqual(restored.execution_report(details=True, include_cases=True), before)
+            replacement = restored.jobs()["jobs"][1]
+            self.assertEqual(replacement["worker_failure"]["count"], 1)
+            self.assertEqual(restored.run(limit=1)["completed"], 1)
+            self.assertEqual(restored.status()["completed"], 2)
+
+    def test_checkpoint_rejects_overwrites_and_cleans_up_corrupt_snapshots(self):
+        existing = self.root / "existing.sqlite"
+        existing.write_bytes(b"prior data")
+        output = self.root / "snapshot.sqlite"
+        with MiniWoBRunStore(self.path) as worker:
+            with self.assertRaisesRegex(ValueError, "unused destination"):
+                worker.checkpoint(existing)
+            with self.assertRaisesRegex(ValueError, "must differ from its inputs"):
+                worker.checkpoint(self.path)
+            with patch("agentlab.store._CHECKPOINT_BYTES", 1):
+                with self.assertRaisesRegex(ValueError, "database size limit"):
+                    worker.checkpoint(output)
+            worker.connection.execute("UPDATE fixtures SET content = ?", (b"different bytes",))
+            with self.assertRaisesRegex(ValueError, "Pinned MiniWoB asset checksum differs"):
+                worker.checkpoint(output)
+        self.assertEqual(existing.read_bytes(), b"prior data")
+        self.assertFalse(output.exists())
+        self.assertEqual(list(self.root.glob(".prepare-*")), [])
+
     def test_export_filters_recorded_episodes_to_the_requested_shard(self):
         even = partition_miniwob_suite(self.suite, (0, 2))
         odd = partition_miniwob_suite(self.suite, (1, 2))

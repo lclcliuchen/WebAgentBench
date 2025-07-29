@@ -40,7 +40,7 @@ from .miniwob_shards import _validate_miniwob_shard
 from .miniwob_worker import _MiniWoBWorker
 from .miniwob_workload import MiniWoBWorkload, _definition
 from .model import _fields, fingerprint, json_text, load_json
-from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms
+from .store import _LEASE_SCHEMA, _checkpoint_store, _LeasedStore, _now_ms
 
 _APPLICATION_ID = 0x414C4D31  # ALM1
 _FAILURE_VERSION = 2
@@ -805,6 +805,17 @@ class MiniWoBRunStore(_LeasedStore):
             "fixtures": len(fixtures),
             "completed": len(episodes),
         }
+
+    def checkpoint(self, path: Path) -> dict:
+        """Create a verified MiniWoB queue copy that can resume local work immediately.
+
+        Args:
+            path: Unused destination SQLite path in a local directory.
+
+        Returns:
+            The verified queue inventory, file checksum, and removed lease count.
+        """
+        return _checkpoint_store(MiniWoBRunStore, self._path, path)
 
     def _timings(self, snapshot, failures):
         if self._format()[1] < _TIMING_VERSION:
