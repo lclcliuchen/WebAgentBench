@@ -121,6 +121,32 @@ class BrowserGymStoreTests(unittest.TestCase):
         self.assertEqual(self.store.verify()["completed"], 1)
         self.assertEqual(self.store.verify()["timing_records"], 0)
 
+    def test_checkpoint_preserves_the_verified_image_trace_and_timing_history(self):
+        self.initialize()
+        self.assertEqual(self.store.run(limit=1)["completed"], 1)
+        claim = self.store._claim_next(self.suite, 90)
+        partial = self.store.export(allow_partial=True)
+        timing = self.store.execution_report(details=True)
+        destination = self.path.with_name("checkpoint.sqlite")
+        receipt = self.store.checkpoint(destination)
+        self.assertEqual(
+            (receipt["completed"], receipt["images"], receipt["cleared_leases"]), (1, 1, 1)
+        )
+        self.assertEqual(self.store.status()["leased"], 1)
+        with BrowserGymRunStore(destination) as restored:
+            self.assertEqual(restored.export(allow_partial=True).id, partial.id)
+            self.assertEqual(restored.execution_report(details=True), timing)
+            self.assertEqual(restored.status()["leased"], 0)
+            self.assertEqual(restored.run()["completed"], 1)
+            completed = restored.export()
+        self.store._release_claim(claim.position, claim.token)
+        self.assertEqual(self.store.run()["completed"], 1)
+        original = self.store.export()
+        self.assertEqual(original.id, completed.id)
+        for case in completed.to_dict()["cases"]:
+            image_id = case["reset"]["image_id"]
+            self.assertEqual(original.png(image_id), completed.png(image_id))
+
     def test_interrupted_worker_releases_claim_and_incompatible_browser_is_rejected(self):
         self.initialize()
         with patch.object(self, "execute", side_effect=KeyboardInterrupt):
