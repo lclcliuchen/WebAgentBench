@@ -147,6 +147,24 @@ class BrowserGymStoreTests(unittest.TestCase):
             image_id = case["reset"]["image_id"]
             self.assertEqual(original.png(image_id), completed.png(image_id))
 
+    def test_cli_checkpoints_a_browsergym_queue_before_it_has_results(self):
+        self.initialize()
+        destination = self.path.with_name("waiting.sqlite")
+        argv = ["benchmark", "browsergym-checkpoint", str(self.path), str(destination)]
+        with redirect_stdout(StringIO()) as stdout:
+            main(argv)
+        receipt = json.loads(stdout.getvalue())
+        self.assertEqual(
+            (receipt["completed"], receipt["cases"], receipt["cleared_leases"]), (0, 2, 0)
+        )
+        with BrowserGymRunStore(destination, readonly=True) as copy:
+            self.assertEqual(copy.status()["queued"], 2)
+            self.assertEqual(copy.verify()["workload_id"], receipt["workload_id"])
+        with redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit) as rejected:
+            main(argv)
+        self.assertEqual(rejected.exception.code, 2)
+        self.assertIn("requires an unused destination", stderr.getvalue())
+
     def test_interrupted_worker_releases_claim_and_incompatible_browser_is_rejected(self):
         self.initialize()
         with patch.object(self, "execute", side_effect=KeyboardInterrupt):

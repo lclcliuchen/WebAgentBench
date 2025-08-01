@@ -814,6 +814,11 @@ def _parser():
         "miniwob-verify", help="verify stored MiniWoB fixtures and episodes"
     )
     miniwob_verify.add_argument("store", type=Path)
+    miniwob_checkpoint = benchmark_commands.add_parser(
+        "miniwob-checkpoint", help="copy a verified MiniWoB queue with its committed evidence"
+    )
+    miniwob_checkpoint.add_argument("store", type=Path)
+    miniwob_checkpoint.add_argument("output", type=Path)
     miniwob_export = benchmark_commands.add_parser(
         "miniwob-export", help="export verified MiniWoB episodes"
     )
@@ -1097,6 +1102,7 @@ _BROWSERGYM_STORE_COMMANDS = {
     "browsergym-cancel": "cancel an unfinished BrowserGym job by its sealed ID",
     "browsergym-requeue": "return a cancelled BrowserGym job to the queue",
     "browsergym-verify": "verify the sealed workload and recorded BrowserGym evidence",
+    "browsergym-checkpoint": "copy a verified BrowserGym queue with its committed evidence",
     "browsergym-export": "write the complete portable BrowserGym trace",
     "browsergym-import": "retain verified BrowserGym case evidence in an existing queue",
 }
@@ -1155,7 +1161,7 @@ def _add_browsergym_store_commands(commands):
             command.add_argument("--details", action="store_true", help="include timed attempts")
         if name == "browsergym-partitions":
             command.add_argument("--count", type=int, required=True)
-        if name == "browsergym-pack":
+        if name in ("browsergym-pack", "browsergym-checkpoint"):
             command.add_argument("output", type=Path)
         if name in ("browsergym-cancel", "browsergym-requeue"):
             command.add_argument("job_id")
@@ -1472,6 +1478,8 @@ def _browsergym_store(args):
             return {"job_id": args.job_id, "changed": control(args.job_id)}
         if command == "browsergym-verify":
             return store.verify()
+        if command == "browsergym-checkpoint":
+            return store.checkpoint(args.output)
         if command == "browsergym-import":
             return store.import_trace(BrowserGymTrace.load(args.archive))
         _require_visual_output(
@@ -2178,6 +2186,7 @@ def _benchmark(args):
         "miniwob-execution-report",
         "miniwob-verify-execution-report",
         "miniwob-verify",
+        "miniwob-checkpoint",
         "miniwob-export",
     ):
         writable = command in ("miniwob-cancel", "miniwob-requeue") or (
@@ -2217,6 +2226,8 @@ def _benchmark(args):
                 return store.verify_execution_report(_read_json(args.report, _RUN_BYTES))
             if command == "miniwob-verify":
                 return store.verify()
+            if command == "miniwob-checkpoint":
+                return store.checkpoint(args.output)
             return (
                 partition_miniwob_suite(store.load_suite(), args.shard).to_dict()
                 if args.suite

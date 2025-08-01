@@ -521,6 +521,20 @@ class MiniWoBStoreTests(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertEqual(list(self.root.glob(".prepare-*")), [])
 
+    def test_cli_checkpoint_can_be_opened_as_a_regular_official_queue(self):
+        with MiniWoBRunStore(self.path) as worker:
+            self.assertEqual(worker.run(limit=1)["completed"], 1)
+        destination = self.root / "destination.sqlite"
+        with redirect_stdout(StringIO()) as stdout:
+            main(["benchmark", "miniwob-checkpoint", str(self.path), str(destination)])
+        saved = json.loads(stdout.getvalue())
+        self.assertEqual(saved["database_sha256"], sha256(destination.read_bytes()).hexdigest())
+        with redirect_stdout(StringIO()) as stdout:
+            main(["benchmark", "miniwob-verify", str(destination)])
+        inspected = json.loads(stdout.getvalue())
+        self.assertEqual(inspected["workload_id"], saved["workload_id"])
+        self.assertEqual(inspected["completed"], 1)
+
     def test_export_filters_recorded_episodes_to_the_requested_shard(self):
         even = partition_miniwob_suite(self.suite, (0, 2))
         odd = partition_miniwob_suite(self.suite, (1, 2))
