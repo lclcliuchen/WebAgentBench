@@ -211,6 +211,28 @@ Import and replay use the original case contracts and recorded runtime. After
 import, the replacement worker claims the remaining cases. In Python, use
 `store.export(allow_partial=True)` and `replay_miniwob(suite, trace, allow_partial=True)`.
 
+## Capture a live queue checkpoint
+
+Use a SQLite checkpoint to carry committed episodes, elapsed timings,
+worker failures, and cancellation history. A checkpoint also retains the
+sealed suite and official fixture bytes. It clears copied claims so the
+new queue can resume them immediately.
+
+```sh
+agentlab benchmark miniwob-checkpoint scratch/handoff.sqlite scratch/checkpoint.sqlite \
+  > scratch/checkpoint-receipt.json
+agentlab benchmark miniwob-verify scratch/checkpoint.sqlite
+agentlab benchmark miniwob-work scratch/checkpoint.sqlite --worker-timeout 30
+agentlab benchmark miniwob-export scratch/checkpoint.sqlite > scratch/checkpoint-run.json
+agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/checkpoint-run.json
+```
+
+The source queue stays active. The command verifies the copied database
+before publishing it to an unused path and returns its SHA-256 and inventory.
+The checkpoint uses a single SQLite file that can be moved after capture.
+In Python, open `MiniWoBRunStore(path, readonly=True)` and call
+`store.checkpoint(destination)`.
+
 ## Transfer a sealed workload
 
 A portable workload contains the suite, its required package versions, and

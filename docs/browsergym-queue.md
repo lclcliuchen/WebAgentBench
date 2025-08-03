@@ -47,6 +47,31 @@ bindings, and the relationship between screenshots, actions, and native rewards.
 `browsergym-status` and `browsergym-verify` work without installing the optional
 browser packages.
 
+## Take a live queue checkpoint
+
+Create a single SQLite file while the original queue is running. It retains
+the sealed workload, committed cases and screenshots, worker failures,
+control transitions, and attempt timings. Active claims are cleared from
+the checkpoint and stay valid in the original queue.
+
+```sh
+agentlab benchmark browsergym-checkpoint workload.db checkpoint.db > checkpoint-receipt.json
+agentlab benchmark browsergym-verify checkpoint.db
+agentlab benchmark browsergym-work checkpoint.db --retry-failed --worker-timeout 30
+agentlab benchmark browsergym-export checkpoint.db checkpoint-trace.json
+agentlab benchmark browsergym-replay checkpoint-trace.json
+```
+
+The destination must be unused. The receipt records the verified inventory,
+the file SHA-256, and the number of copied leases cleared during capture.
+Checkpoint creation and verification use the Python standard library.
+The copied queue can run on its own with the recorded package and Chromium
+versions. A running original queue can continue to commit cases after
+the snapshot.
+
+In Python, open `BrowserGymRunStore(path, readonly=True)` and call
+`store.checkpoint(destination)`.
+
 With a small claim limit, use `--retry-order fewest-failures` to admit untried
 cases ahead of retries. Cases with the same number of failures keep their
 relative suite order, and `--max-attempts` still caps eligible retries. The
