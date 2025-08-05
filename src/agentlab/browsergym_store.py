@@ -52,7 +52,13 @@ from .browsergym_worker import (
 from .browsergym_workload import BrowserGymWorkload, _definition
 from .case_controls import _ACTIVE_CONTROL, _CONTROL_SCHEMA, _CaseControls
 from .model import _fields, _label, fingerprint, json_text, load_json
-from .store import _LEASE_SCHEMA, _checkpoint_store, _LeasedStore, _now_ms
+from .store import (
+    _LEASE_SCHEMA,
+    _checkpoint_store,
+    _LeasedStore,
+    _now_ms,
+    _verify_store_checkpoint,
+)
 
 _APPLICATION_ID = 0x414C4731  # ALG1
 _CONTROL_VERSION = 3
@@ -1015,6 +1021,10 @@ class BrowserGymRunStore(_LeasedStore):
             The verified queue inventory, file checksum, and removed lease count.
         """
         return _checkpoint_store(BrowserGymRunStore, self._path, path)
+
+    def verify_checkpoint(self, receipt: dict) -> dict:
+        """Verify the detached database and its recorded SHA-256 and inventory."""
+        return _verify_store_checkpoint(self, self._path, receipt)
 
     def execution_report(self, *, shard=(0, 1), details=False):
         """Summarize verified attempt durations and timing coverage for a sealed workload."""

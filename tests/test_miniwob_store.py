@@ -535,6 +535,19 @@ class MiniWoBStoreTests(unittest.TestCase):
         self.assertEqual(inspected["workload_id"], saved["workload_id"])
         self.assertEqual(inspected["completed"], 1)
 
+    def test_checkpoint_receipt_must_match_the_detached_database(self):
+        destination = self.root / "checkpoint.sqlite"
+        with MiniWoBRunStore(self.path, readonly=True) as source:
+            receipt = source.checkpoint(destination)
+        with MiniWoBRunStore(destination) as restored:
+            verified = restored.verify_checkpoint(receipt)
+            self.assertEqual(verified["database_sha256"], receipt["database_sha256"])
+            with self.assertRaisesRegex(ValueError, "receipt differs from the verified database"):
+                restored.verify_checkpoint(dict(receipt, completed=1))
+            self.assertEqual(restored.run(limit=1)["completed"], 1)
+            with self.assertRaisesRegex(ValueError, "checksum differs from the saved database"):
+                restored.verify_checkpoint(receipt)
+
     def test_export_filters_recorded_episodes_to_the_requested_shard(self):
         even = partition_miniwob_suite(self.suite, (0, 2))
         odd = partition_miniwob_suite(self.suite, (1, 2))

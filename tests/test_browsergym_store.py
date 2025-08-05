@@ -137,6 +137,7 @@ class BrowserGymStoreTests(unittest.TestCase):
             self.assertEqual(restored.export(allow_partial=True).id, partial.id)
             self.assertEqual(restored.execution_report(details=True), timing)
             self.assertEqual(restored.status()["leased"], 0)
+            self.assertEqual(restored.verify_checkpoint(receipt)["images"], 1)
             self.assertEqual(restored.run()["completed"], 1)
             completed = restored.export()
         self.store._release_claim(claim.position, claim.token)

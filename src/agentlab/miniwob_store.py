@@ -40,7 +40,13 @@ from .miniwob_shards import _validate_miniwob_shard
 from .miniwob_worker import _MiniWoBWorker
 from .miniwob_workload import MiniWoBWorkload, _definition
 from .model import _fields, fingerprint, json_text, load_json
-from .store import _LEASE_SCHEMA, _checkpoint_store, _LeasedStore, _now_ms
+from .store import (
+    _LEASE_SCHEMA,
+    _checkpoint_store,
+    _LeasedStore,
+    _now_ms,
+    _verify_store_checkpoint,
+)
 
 _APPLICATION_ID = 0x414C4D31  # ALM1
 _FAILURE_VERSION = 2
@@ -816,6 +822,10 @@ class MiniWoBRunStore(_LeasedStore):
             The verified queue inventory, file checksum, and removed lease count.
         """
         return _checkpoint_store(MiniWoBRunStore, self._path, path)
+
+    def verify_checkpoint(self, receipt: dict) -> dict:
+        """Verify the detached database and its recorded SHA-256 and inventory."""
+        return _verify_store_checkpoint(self, self._path, receipt)
 
     def _timings(self, snapshot, failures):
         if self._format()[1] < _TIMING_VERSION:
