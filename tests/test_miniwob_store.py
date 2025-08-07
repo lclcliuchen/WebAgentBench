@@ -529,10 +529,13 @@ class MiniWoBStoreTests(unittest.TestCase):
             main(["benchmark", "miniwob-checkpoint", str(self.path), str(destination)])
         saved = json.loads(stdout.getvalue())
         self.assertEqual(saved["database_sha256"], sha256(destination.read_bytes()).hexdigest())
+        receipt = self.root / "checkpoint-receipt.json"
+        receipt.write_text(stdout.getvalue())
         with redirect_stdout(StringIO()) as stdout:
-            main(["benchmark", "miniwob-verify", str(destination)])
+            main(["benchmark", "miniwob-verify-checkpoint", str(destination), str(receipt)])
         inspected = json.loads(stdout.getvalue())
         self.assertEqual(inspected["workload_id"], saved["workload_id"])
+        self.assertEqual(inspected["database_sha256"], saved["database_sha256"])
         self.assertEqual(inspected["completed"], 1)
 
     def test_checkpoint_receipt_must_match_the_detached_database(self):

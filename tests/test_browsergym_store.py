@@ -158,6 +158,13 @@ class BrowserGymStoreTests(unittest.TestCase):
         self.assertEqual(
             (receipt["completed"], receipt["cases"], receipt["cleared_leases"]), (0, 2, 0)
         )
+        receipt_path = self.path.with_name("checkpoint-receipt.json")
+        receipt_path.write_text(stdout.getvalue())
+        with redirect_stdout(StringIO()) as stdout:
+            main(["benchmark", "browsergym-verify-checkpoint", str(destination), str(receipt_path)])
+        self.assertEqual(
+            json.loads(stdout.getvalue())["database_sha256"], receipt["database_sha256"]
+        )
         with BrowserGymRunStore(destination, readonly=True) as copy:
             self.assertEqual(copy.status()["queued"], 2)
             self.assertEqual(copy.verify()["workload_id"], receipt["workload_id"])
