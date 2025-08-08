@@ -56,7 +56,7 @@ the checkpoint and stay valid in the original queue.
 
 ```sh
 agentlab benchmark browsergym-checkpoint workload.db checkpoint.db > checkpoint-receipt.json
-agentlab benchmark browsergym-verify checkpoint.db
+agentlab benchmark browsergym-verify-checkpoint checkpoint.db checkpoint-receipt.json
 agentlab benchmark browsergym-work checkpoint.db --retry-failed --worker-timeout 30
 agentlab benchmark browsergym-export checkpoint.db checkpoint-trace.json
 agentlab benchmark browsergym-replay checkpoint-trace.json
@@ -70,7 +70,8 @@ versions. A running original queue can continue to commit cases after
 the snapshot.
 
 In Python, open `BrowserGymRunStore(path, readonly=True)` and call
-`store.checkpoint(destination)`.
+`store.checkpoint(destination)`. Call `store.verify_checkpoint(receipt)`
+on the detached copy before resuming work there.
 
 With a small claim limit, use `--retry-order fewest-failures` to admit untried
 cases ahead of retries. Cases with the same number of failures keep their

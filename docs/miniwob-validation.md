@@ -221,7 +221,7 @@ new queue can resume them immediately.
 ```sh
 agentlab benchmark miniwob-checkpoint scratch/handoff.sqlite scratch/checkpoint.sqlite \
   > scratch/checkpoint-receipt.json
-agentlab benchmark miniwob-verify scratch/checkpoint.sqlite
+agentlab benchmark miniwob-verify-checkpoint scratch/checkpoint.sqlite scratch/checkpoint-receipt.json
 agentlab benchmark miniwob-work scratch/checkpoint.sqlite --worker-timeout 30
 agentlab benchmark miniwob-export scratch/checkpoint.sqlite > scratch/checkpoint-run.json
 agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/checkpoint-run.json
@@ -231,7 +231,8 @@ The source queue stays active. The command verifies the copied database
 before publishing it to an unused path and returns its SHA-256 and inventory.
 The checkpoint uses a single SQLite file that can be moved after capture.
 In Python, open `MiniWoBRunStore(path, readonly=True)` and call
-`store.checkpoint(destination)`.
+`store.checkpoint(destination)`. Open the copy and use
+`store.verify_checkpoint(receipt)` before resuming its pending cases.
 
 ## Transfer a sealed workload
 
