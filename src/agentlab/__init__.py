@@ -153,6 +153,7 @@ from .miniwob_execution_comparison import (
     compare_miniwob_execution,
     verify_miniwob_execution_comparison,
 )
+from .miniwob_quality import MiniWoBQualityCriteria
 from .miniwob_registry import audit_miniwob_registry
 from .miniwob_shards import merge_miniwob_traces, partition_miniwob_suite
 from .miniwob_step_table import verify_miniwob_steps, write_miniwob_steps
@@ -210,6 +211,7 @@ __all__ = [
     "EpisodeTrace",
     "HTTPBrowserPolicyProvider",
     "MiniWoBAction",
+    "MiniWoBQualityCriteria",
     "MiniWoBRunStore",
     "MiniWoBSuite",
     "MiniWoBWorkload",
