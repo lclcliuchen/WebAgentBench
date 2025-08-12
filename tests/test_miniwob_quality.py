@@ -3,7 +3,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agentlab import MiniWoBQualityCriteria
+from test_miniwob_comparison import _case, _run
+
+from agentlab import MiniWoBQualityCriteria, assess_miniwob_quality
 
 
 def _criteria(overall=None, tasks=None):
@@ -43,3 +45,48 @@ class MiniWoBQualityCriteriaTests(unittest.TestCase):
         for document, message in examples:
             with self.subTest(document=document), self.assertRaisesRegex(ValueError, message):
                 MiniWoBQualityCriteria.from_dict(document)
+
+
+class MiniWoBQualityAssessmentTests(unittest.TestCase):
+    def test_per_task_regression_is_visible_under_an_overall_allowance(self):
+        baseline = _run("before", _case("button", 1, -1), _case("link", 2, task="click-link"))
+        candidate = _run("after", _case("button", 1), _case("link", 2, -1, task="click-link"))
+        criteria = MiniWoBQualityCriteria.from_dict(
+            _criteria(
+                {
+                    "min_matched_cases": 2,
+                    "min_matched_seeds": 2,
+                    "min_candidate_successes": 1,
+                    "max_success_regressions": 1,
+                    "max_reward_regressions": 1,
+                },
+                {"click-link": {"min_matched_cases": 1, "max_success_regressions": 0}},
+            )
+        )
+        result = assess_miniwob_quality(criteria, *baseline, *candidate)
+        self.assertFalse(result["passed"])
+        self.assertTrue(result["overall"]["passed"])
+        self.assertEqual(result["overall"]["checks"]["max_reward_regressions"]["observed"], 1)
+        self.assertEqual(
+            result["tasks"]["click-link"]["checks"]["max_success_regressions"],
+            {"threshold": 0, "observed": 1, "passed": False},
+        )
+
+    def test_pending_cases_and_absent_required_tasks_cannot_satisfy_coverage(self):
+        available, pending = _case("recorded", 1), _case("pending", 2)
+        planned, _ = _run("planned", available, pending)
+        _, partial = _run("planned", available)
+        criteria = MiniWoBQualityCriteria.from_dict(
+            _criteria(
+                {"min_matched_cases": 1, "max_excluded_rows": 0},
+                {"enter-text": {"min_matched_cases": 1}},
+            )
+        )
+        result = assess_miniwob_quality(
+            criteria, planned, partial, planned, partial, allow_partial=True
+        )
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["overall"]["coverage"]["exclusion_reasons"], {"both_pending": 1})
+        self.assertEqual(result["overall"]["checks"]["max_excluded_rows"]["observed"], 1)
+        self.assertIsNone(result["tasks"]["enter-text"]["coverage"])
+        self.assertFalse(result["tasks"]["enter-text"]["checks"]["min_matched_cases"]["passed"])

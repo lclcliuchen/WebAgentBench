@@ -153,7 +153,7 @@ from .miniwob_execution_comparison import (
     compare_miniwob_execution,
     verify_miniwob_execution_comparison,
 )
-from .miniwob_quality import MiniWoBQualityCriteria
+from .miniwob_quality import MiniWoBQualityCriteria, assess_miniwob_quality
 from .miniwob_registry import audit_miniwob_registry
 from .miniwob_shards import merge_miniwob_traces, partition_miniwob_suite
 from .miniwob_step_table import verify_miniwob_steps, write_miniwob_steps
@@ -224,6 +224,7 @@ __all__ = [
     "analyze_browser_study",
     "analyze_browsergym_protocol_phase",
     "analyze_browsergym_study",
+    "assess_miniwob_quality",
     "audit_miniwob_registry",
     "audit_browsergym_protocol",
     "browser_study_cases",
