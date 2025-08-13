@@ -5,7 +5,12 @@ from pathlib import Path
 
 from test_miniwob_comparison import _case, _run
 
-from agentlab import MiniWoBQualityCriteria, assess_miniwob_quality
+from agentlab import (
+    MiniWoBQualityCriteria,
+    assess_miniwob_quality,
+    verify_miniwob_quality,
+)
+from agentlab.model import fingerprint
 
 
 def _criteria(overall=None, tasks=None):
@@ -90,3 +95,22 @@ class MiniWoBQualityAssessmentTests(unittest.TestCase):
         self.assertEqual(result["overall"]["checks"]["max_excluded_rows"]["observed"], 1)
         self.assertIsNone(result["tasks"]["enter-text"]["coverage"])
         self.assertFalse(result["tasks"]["enter-text"]["checks"]["min_matched_cases"]["passed"])
+
+    def test_reverification_rejects_rehashed_results_and_changed_requirements(self):
+        baseline = _run("before", _case("button", 1, -1))
+        candidate = _run("after", _case("button", 1))
+        criteria = MiniWoBQualityCriteria.from_dict(
+            _criteria({"min_matched_cases": 1, "max_success_regressions": 0})
+        )
+        measurement = assess_miniwob_quality(criteria, *baseline, *candidate)
+        receipt = verify_miniwob_quality(criteria, *baseline, *candidate, measurement)
+        self.assertTrue(receipt["passed"])
+        self.assertEqual(receipt["assessment_id"], measurement["assessment_id"])
+        different = MiniWoBQualityCriteria.from_dict(_criteria({"min_matched_cases": 1}))
+        with self.assertRaisesRegex(ValueError, "differs from its criteria and verified runs"):
+            verify_miniwob_quality(different, *baseline, *candidate, measurement)
+        forged = dict(measurement, passed=False)
+        forged.pop("assessment_id")
+        forged["assessment_id"] = fingerprint(forged)
+        with self.assertRaisesRegex(ValueError, "differs from its criteria and verified runs"):
+            verify_miniwob_quality(criteria, *baseline, *candidate, forged)

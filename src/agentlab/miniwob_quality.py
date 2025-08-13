@@ -7,7 +7,7 @@ from ._miniwob_tasks import TASKS
 from .browser import _bounded_read
 from .miniwob import _MAX_CASES, MiniWoBSuite
 from .miniwob_comparison import compare_miniwob_runs
-from .model import _fields, fingerprint, load_json
+from .model import _fields, fingerprint, json_text, load_json
 
 _SCHEMA = 1
 _ASSESSMENT_FORMAT = "agentlab.miniwob-quality-assessment.v1"
@@ -156,3 +156,49 @@ def assess_miniwob_quality(
         "tasks": tasks,
     }
     return {**report, "assessment_id": fingerprint(report)}
+
+
+def verify_miniwob_quality(
+    criteria: MiniWoBQualityCriteria,
+    baseline_suite: MiniWoBSuite,
+    baseline_trace: dict,
+    candidate_suite: MiniWoBSuite,
+    candidate_trace: dict,
+    report: dict,
+) -> dict:
+    """Recompute a saved MiniWoB assessment from its requirements and source runs.
+
+    Args:
+        criteria: Original comparison requirements.
+        baseline_suite: Original suite defining the baseline workload.
+        baseline_trace: Reference run with its observations and rewards.
+        candidate_suite: Original suite defining the candidate workload.
+        candidate_trace: Candidate run with its observations and rewards.
+        report: Saved MiniWoB quality assessment to verify.
+
+    Returns:
+        Verified identities and the measured result of the assessment.
+
+    Raises:
+        ValueError: A report differs from the recomputed evidence.
+    """
+    if (
+        not isinstance(report, dict)
+        or report.get("format") != _ASSESSMENT_FORMAT
+        or type(report.get("allow_partial")) is not bool
+    ):
+        raise ValueError("Expected a MiniWoB quality assessment with its original options")
+    actual = assess_miniwob_quality(
+        criteria,
+        baseline_suite,
+        baseline_trace,
+        candidate_suite,
+        candidate_trace,
+        allow_partial=report["allow_partial"],
+    )
+    if json_text(report) != json_text(actual):
+        raise ValueError("MiniWoB quality assessment differs from its criteria and verified runs")
+    return {
+        field: actual[field]
+        for field in ("assessment_id", "criteria_id", "comparison_id", "passed")
+    }
