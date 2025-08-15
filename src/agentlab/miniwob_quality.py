@@ -105,6 +105,20 @@ def _assess_scope(metrics, requirements):
     }
 
 
+def _diagnostics(rows):
+    diagnostics = []
+    for row in rows:
+        if row["exclusion"] is not None:
+            diagnostics.append({**row, "diagnostic": "excluded"})
+            continue
+        baseline, candidate = row["baseline"], row["candidate"]
+        if baseline["status"] == "terminal_positive" and candidate["status"] != "terminal_positive":
+            diagnostics.append({**row, "diagnostic": "success_regression"})
+        elif baseline["raw_reward"] > candidate["raw_reward"]:
+            diagnostics.append({**row, "diagnostic": "raw_reward_regression"})
+    return diagnostics
+
+
 def assess_miniwob_quality(
     criteria: MiniWoBQualityCriteria,
     baseline_suite: MiniWoBSuite,
@@ -113,6 +127,7 @@ def assess_miniwob_quality(
     candidate_trace: dict,
     *,
     allow_partial=False,
+    details=False,
 ) -> dict:
     """Evaluate explicit quality requirements on verified matched MiniWoB outcomes.
 
@@ -123,6 +138,7 @@ def assess_miniwob_quality(
         candidate_suite: Original suite defining the candidate workload.
         candidate_trace: Candidate run with its observations and rewards.
         allow_partial: Assess matched available traces with pending cases counted as exclusions.
+        details: Include the recorded outcomes behind exclusions and regressions.
 
     Returns:
         A reproducible assessment bound to the criteria and both source runs.
@@ -139,6 +155,7 @@ def assess_miniwob_quality(
         candidate_suite,
         candidate_trace,
         allow_partial=allow_partial,
+        details=details,
     )
     overall = _assess_scope(comparison["overall"], criteria.overall)
     tasks = {
@@ -155,6 +172,8 @@ def assess_miniwob_quality(
         "overall": overall,
         "tasks": tasks,
     }
+    if details:
+        report["case_diagnostics"] = _diagnostics(comparison["cases"])
     return {**report, "assessment_id": fingerprint(report)}
 
 
@@ -195,6 +214,7 @@ def verify_miniwob_quality(
         candidate_suite,
         candidate_trace,
         allow_partial=report["allow_partial"],
+        details="case_diagnostics" in report,
     )
     if json_text(report) != json_text(actual):
         raise ValueError("MiniWoB quality assessment differs from its criteria and verified runs")

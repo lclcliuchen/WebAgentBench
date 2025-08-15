@@ -114,3 +114,31 @@ class MiniWoBQualityAssessmentTests(unittest.TestCase):
         forged["assessment_id"] = fingerprint(forged)
         with self.assertRaisesRegex(ValueError, "differs from its criteria and verified runs"):
             verify_miniwob_quality(criteria, *baseline, *candidate, forged)
+
+    def test_diagnostics_retain_specific_regressions_and_exclusions(self):
+        baseline = _run(
+            "before", _case("raw", 1), _case("reset", 2), _case("both", 3), _case("unchanged", 4)
+        )
+        candidate = _run(
+            "after",
+            _case("raw", 1, 0.5),
+            _case("reset", 2, labels=("A", "Other")),
+            _case("both", 3, -1),
+            _case("unchanged", 4),
+        )
+        criteria = MiniWoBQualityCriteria.from_dict(_criteria({"min_matched_cases": 3}))
+        detailed = assess_miniwob_quality(criteria, *baseline, *candidate, details=True)
+        self.assertTrue(detailed["passed"])
+        self.assertEqual(
+            [
+                (row["candidate"]["case_id"], row["diagnostic"])
+                for row in detailed["case_diagnostics"]
+            ],
+            [
+                ("raw", "raw_reward_regression"),
+                ("reset", "excluded"),
+                ("both", "success_regression"),
+            ],
+        )
+        receipt = verify_miniwob_quality(criteria, *baseline, *candidate, detailed)
+        self.assertEqual(receipt["assessment_id"], detailed["assessment_id"])
