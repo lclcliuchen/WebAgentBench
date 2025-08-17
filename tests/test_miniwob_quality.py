@@ -1,6 +1,8 @@
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 
 from test_miniwob_comparison import _case, _run
@@ -10,6 +12,7 @@ from agentlab import (
     assess_miniwob_quality,
     verify_miniwob_quality,
 )
+from agentlab.cli import main
 from agentlab.model import fingerprint
 
 
@@ -142,3 +145,29 @@ class MiniWoBQualityAssessmentTests(unittest.TestCase):
         )
         receipt = verify_miniwob_quality(criteria, *baseline, *candidate, detailed)
         self.assertEqual(receipt["assessment_id"], detailed["assessment_id"])
+
+    def test_cli_enforcement_returns_a_status_and_keeps_the_verifiable_report(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        criteria = root / "criteria.json"
+        criteria.write_text(
+            json.dumps(_criteria({"min_matched_cases": 1, "max_success_regressions": 0}))
+        )
+        baseline = _run("before", _case("button", 1))
+        candidate = _run("after", _case("button", 1, -1))
+        arguments = [str(criteria)]
+        for name, (suite, trace) in (("baseline", baseline), ("candidate", candidate)):
+            suite_path, trace_path = root / f"{name}-suite.json", root / f"{name}-trace.json"
+            suite_path.write_text(json.dumps(suite.to_dict()))
+            trace_path.write_text(json.dumps(trace))
+            arguments.extend((str(suite_path), str(trace_path)))
+        with redirect_stdout(StringIO()) as stdout:
+            code = main(
+                ["benchmark", "miniwob-assess-quality", *arguments, "--details", "--enforce"]
+            )
+        self.assertEqual(code, 1)
+        report = root / "assessment.json"
+        report.write_text(stdout.getvalue())
+        with redirect_stdout(StringIO()) as stdout:
+            code = main(["benchmark", "miniwob-verify-quality", *arguments, str(report)])
+        self.assertEqual(code, 0)
+        self.assertFalse(json.loads(stdout.getvalue())["passed"])

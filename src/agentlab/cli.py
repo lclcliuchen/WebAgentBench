@@ -189,6 +189,11 @@ from .miniwob_execution_comparison import (
     compare_miniwob_execution,
     verify_miniwob_execution_comparison,
 )
+from .miniwob_quality import (
+    MiniWoBQualityCriteria,
+    assess_miniwob_quality,
+    verify_miniwob_quality,
+)
 from .miniwob_registry import audit_miniwob_registry
 from .miniwob_shards import merge_miniwob_traces, partition_miniwob_suite
 from .miniwob_step_table import verify_miniwob_steps, write_miniwob_steps
@@ -701,7 +706,21 @@ def _parser():
     miniwob_compare_verify = benchmark_commands.add_parser(
         "miniwob-compare-verify", help="recompute a saved MiniWoB comparison"
     )
-    for comparison in (miniwob_compare, miniwob_compare_verify):
+    miniwob_assess = benchmark_commands.add_parser(
+        "miniwob-assess-quality",
+        help="assess matched official outcomes against explicit requirements",
+    )
+    miniwob_verify_quality = benchmark_commands.add_parser(
+        "miniwob-verify-quality", help="recompute a saved MiniWoB quality assessment"
+    )
+    for quality in (miniwob_assess, miniwob_verify_quality):
+        quality.add_argument("criteria", type=Path)
+    for comparison in (
+        miniwob_compare,
+        miniwob_compare_verify,
+        miniwob_assess,
+        miniwob_verify_quality,
+    ):
         comparison.add_argument("baseline_suite", type=Path)
         comparison.add_argument("baseline_trace", type=Path)
         comparison.add_argument("candidate_suite", type=Path)
@@ -714,6 +733,16 @@ def _parser():
         help="report recorded results and pending planned cases",
     )
     miniwob_compare_verify.add_argument("report", type=Path)
+    miniwob_assess.add_argument(
+        "--allow-partial", action="store_true", help="count pending planned cases as exclusions"
+    )
+    miniwob_assess.add_argument(
+        "--details", action="store_true", help="include exact exclusions and outcome regressions"
+    )
+    miniwob_assess.add_argument(
+        "--enforce", action="store_true", help="exit with status 1 if the requirements are missed"
+    )
+    miniwob_verify_quality.add_argument("report", type=Path)
     miniwob_init = benchmark_commands.add_parser(
         "miniwob-init", help="snapshot a MiniWoB suite and official fixtures in SQLite"
     )
@@ -2096,7 +2125,12 @@ def _benchmark(args):
             case_id=args.case_id,
             allow_partial=args.allow_partial,
         )
-    if command in ("miniwob-compare", "miniwob-compare-verify"):
+    if command in (
+        "miniwob-compare",
+        "miniwob-compare-verify",
+        "miniwob-assess-quality",
+        "miniwob-verify-quality",
+    ):
         evidence = (
             MiniWoBSuite.load(args.baseline_suite),
             load_miniwob_trace(args.baseline_trace),
@@ -2105,6 +2139,16 @@ def _benchmark(args):
         )
         if command == "miniwob-compare-verify":
             return verify_miniwob_comparison(*evidence, load_browser_study_analysis(args.report))
+        if command == "miniwob-verify-quality":
+            criteria = MiniWoBQualityCriteria.load(args.criteria)
+            return verify_miniwob_quality(criteria, *evidence, _read_json(args.report, _RUN_BYTES))
+        if command == "miniwob-assess-quality":
+            return assess_miniwob_quality(
+                MiniWoBQualityCriteria.load(args.criteria),
+                *evidence,
+                allow_partial=args.allow_partial,
+                details=args.details,
+            )
         return compare_miniwob_runs(
             *evidence,
             confidence=args.confidence,
@@ -2364,4 +2408,6 @@ def main(argv=None):
         print(json_text(output))
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.exit(2, f"{parser.prog}: {error}\n")
+    if args.command == "benchmark" and args.benchmark_command == "miniwob-assess-quality":
+        return int(args.enforce and not output["passed"])
     return 0
