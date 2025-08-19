@@ -582,6 +582,36 @@ arm. With `--details`, each row gives the planned case IDs alongside recorded
 outcomes. `miniwob-compare-verify` reads the saved partial selection from the
 report and recomputes it against the same four source files.
 
+## Check a candidate against declared quality requirements
+
+Record the comparison requirements before evaluating the candidate.
+The eight-case example requires two matched seeds, six positive candidate
+outcomes, complete coverage, and no success or raw-reward regressions.
+Its task-specific limits retain the coverage for the deliberate budget
+cutoff and incorrect text submission. [Example criteria](../examples/miniwob/quality.json)
+
+```sh
+agentlab benchmark miniwob-assess-quality examples/miniwob/quality.json \
+  examples/miniwob/suite.json scratch/miniwob-run.json \
+  scratch/sealed-suite.json scratch/resumed-run.json \
+  --details --enforce > scratch/miniwob-quality.json
+agentlab benchmark miniwob-verify-quality examples/miniwob/quality.json \
+  examples/miniwob/suite.json scratch/miniwob-run.json \
+  scratch/sealed-suite.json scratch/resumed-run.json scratch/miniwob-quality.json
+```
+
+Each configured scope includes a minimum paired case count. Additional
+criteria can bound excluded rows and regressions or require a minimum
+seed count and candidate success count. With `--details`, the assessment
+includes the recorded cases behind exclusions and regressions. For a
+partially completed suite, `--allow-partial` counts pending cases as
+exclusions. The same criteria apply to the available evidence.
+
+`--enforce` returns exit status 1 when a requirement fails and still writes
+the full report to standard output. Invalid inputs return status 2. The
+verifier recomputes the assessment with the same criteria and verifies a
+recorded pass or failure. Both commands use the standard library.
+
 ## Update the fixture pin deliberately
 
 Treat task HTML, common scripts, and supporting assets as one snapshot. Before

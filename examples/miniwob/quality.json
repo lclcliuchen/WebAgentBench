@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "overall": {
+    "min_matched_cases": 8,
+    "min_matched_seeds": 2,
+    "min_candidate_successes": 6,
+    "max_excluded_rows": 0,
+    "max_success_regressions": 0,
+    "max_reward_regressions": 0
+  },
+  "tasks": {
+    "click-button-sequence": {
+      "min_matched_cases": 2,
+      "min_candidate_successes": 1
+    },
+    "enter-text": {
+      "min_matched_cases": 2,
+      "min_candidate_successes": 1,
+      "max_reward_regressions": 0
+    }
+  }
+}
