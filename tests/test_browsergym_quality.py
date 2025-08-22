@@ -1,9 +1,14 @@
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
-from agentlab import BrowserGymQualityCriteria
+from test_browsergym import _cutoff_trace
+from test_browsergym_comparison import _reframe, _terminal_trace
+
+from agentlab import BrowserGymQualityCriteria, assess_browsergym_quality
+from agentlab.browsergym import _binding
 
 
 def _criteria(overall=None, tasks=None):
@@ -39,3 +44,48 @@ class BrowserGymQualityCriteriaTests(unittest.TestCase):
         ):
             with self.subTest(document=document), self.assertRaisesRegex(ValueError, message):
                 BrowserGymQualityCriteria.from_dict(document)
+
+
+class BrowserGymQualityAssessmentTests(unittest.TestCase):
+    def test_verified_native_success_and_dataset_grade_have_independent_requirements(self):
+        baseline = _terminal_trace(accepted=True)
+        changed_grade = _terminal_trace(accepted=True, receipt="wrong-receipt")
+        criteria = BrowserGymQualityCriteria.from_dict(
+            _criteria(
+                {
+                    "min_matched_cases": 1,
+                    "min_candidate_successes": 1,
+                    "max_success_regressions": 0,
+                    "min_candidate_dataset_successes": 1,
+                    "max_dataset_regressions": 0,
+                }
+            )
+        )
+        unchanged = assess_browsergym_quality(criteria, baseline, baseline)
+        self.assertTrue(unchanged["passed"])
+        report = assess_browsergym_quality(criteria, baseline, changed_grade, details=True)
+        self.assertFalse(report["passed"])
+        checks = report["overall"]["checks"]
+        self.assertTrue(checks["min_candidate_successes"]["passed"])
+        self.assertFalse(checks["min_candidate_dataset_successes"]["passed"])
+        self.assertEqual(checks["max_dataset_regressions"]["observed"], 1)
+        self.assertEqual(report["case_diagnostics"][0]["diagnostics"], ["dataset_regression"])
+
+    def test_changed_contract_and_missing_task_fail_their_coverage_requirements(self):
+        baseline = _cutoff_trace()
+        shorter = replace(baseline.suite.cases[0], timeout_ms=2_000)
+        row = {**baseline.to_dict()["cases"][0], **_binding(shorter)}
+        candidate = _reframe(baseline, (shorter,), [row])
+        criteria = BrowserGymQualityCriteria.from_dict(
+            _criteria(
+                {"min_matched_cases": 1, "max_excluded_rows": 0},
+                {"stock": {"min_matched_cases": 1}, "routing": {"min_matched_cases": 1}},
+            )
+        )
+        report = assess_browsergym_quality(criteria, baseline, candidate, details=True)
+        self.assertFalse(report["passed"])
+        self.assertEqual(
+            report["tasks"]["stock"]["coverage"]["exclusion_reasons"], {"case_contract_changed": 1}
+        )
+        self.assertIsNone(report["tasks"]["routing"]["coverage"])
+        self.assertEqual(report["case_diagnostics"][0]["diagnostics"], ["excluded"])

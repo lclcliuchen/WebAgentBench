@@ -1,13 +1,17 @@
 """Explicit outcome and action requirements for verified BrowserGym Core traces."""
 
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
 from .browser_quality import (
+    _check_requirements,
     _quality_document,
     _quality_requirements,
     _read_quality_criteria,
 )
+from .browsergym import BrowserGymTrace
+from .browsergym_comparison import _passed, compare_browsergym_traces
 from .browsergym_suite import _MAX_CASES, _MAX_STEPS
 from .model import fingerprint
 
@@ -21,6 +25,7 @@ _LIMITS = {
     "max_dataset_regressions": (0, _MAX_CASES),
     "max_added_actions": (0, _MAX_CASES * _MAX_STEPS),
 }
+_FORMAT = "agentlab.browsergym-quality-assessment.v1"
 
 
 @dataclass(frozen=True)
@@ -48,3 +53,103 @@ class BrowserGymQualityCriteria:
     def to_dict(self) -> dict:
         """Return the criteria in their portable JSON format."""
         return _quality_document(self.overall, self.tasks)
+
+
+def _added_actions(row):
+    baseline, candidate = row["baseline"], row["candidate"]
+    if _passed(baseline) and _passed(candidate):
+        return max(candidate["actions"] - baseline["actions"], 0)
+    return 0
+
+
+def _assess_scope(rows, stats, requirements):
+    paired = [row for row in rows if row["exclusion"] is None]
+    exclusions = Counter(row["exclusion"] for row in rows if row["exclusion"] is not None)
+    completion = stats.get("transitions", {})
+    grades = stats.get("dataset_transitions", {})
+    quantities = {
+        "min_matched_cases": len(paired),
+        "min_matched_seeds": stats.get("seeds", 0),
+        "min_candidate_successes": completion.get("both_passed", 0) + completion.get("improved", 0),
+        "min_candidate_dataset_successes": grades.get("both_passed", 0) + grades.get("improved", 0),
+        "max_excluded_rows": len(rows) - len(paired),
+        "max_success_regressions": completion.get("regressed", 0),
+        "max_dataset_regressions": grades.get("regressed", 0),
+        "max_added_actions": sum(_added_actions(row) for row in paired),
+    }
+    coverage = {
+        "baseline_cases": sum(row["baseline"] is not None for row in rows),
+        "candidate_cases": sum(row["candidate"] is not None for row in rows),
+        "matched_cases": len(paired),
+        "excluded_rows": len(rows) - len(paired),
+        "exclusion_reasons": dict(sorted(exclusions.items())),
+    }
+    return _check_requirements(quantities, requirements, coverage if rows else None)
+
+
+def _diagnostics(rows):
+    for row in rows:
+        if row["exclusion"] is not None:
+            yield {**row, "diagnostics": ["excluded"]}
+            continue
+        before, after = row["baseline"], row["candidate"]
+        reasons = []
+        if _passed(before) and not _passed(after):
+            reasons.append("success_regression")
+        if before["dataset_grade"] == "passed" and after["dataset_grade"] != "passed":
+            reasons.append("dataset_regression")
+        if _added_actions(row):
+            reasons.append("added_actions")
+        if reasons:
+            yield {**row, "diagnostics": reasons}
+
+
+def assess_browsergym_quality(
+    criteria: BrowserGymQualityCriteria,
+    baseline: BrowserGymTrace,
+    candidate: BrowserGymTrace,
+    *,
+    details=False,
+) -> dict:
+    """Evaluate declared limits on verified, matching BrowserGym Core episodes.
+
+    Args:
+        criteria: Required coverage, outcomes, dataset grades, and action limits.
+        baseline: Verified reference archive on the shared benchmark.
+        candidate: Candidate archive with the same benchmark and runtime.
+        details: Include the exact outcomes behind exclusions and regressions.
+
+    Returns:
+        The measured requirements and a reproducible identity for the assessment.
+
+    Raises:
+        ValueError: The criteria, evidence, or selection is invalid.
+    """
+    if not isinstance(criteria, BrowserGymQualityCriteria):
+        raise ValueError("BrowserGym quality assessment requires validated criteria")
+    if type(details) is not bool:
+        raise ValueError("BrowserGym quality assessment details must be boolean")
+    criteria = BrowserGymQualityCriteria.from_dict(criteria.to_dict())
+    comparison = compare_browsergym_traces(baseline, candidate, details=True)
+    rows = comparison["cases"]
+    tasks = defaultdict(list)
+    for row in rows:
+        tasks[row["task_id"]].append(row)
+    by_task = {
+        task: _assess_scope(tasks.get(task, ()), comparison["tasks"].get(task, {}), requirements)
+        for task, requirements in criteria.tasks
+    }
+    overall = _assess_scope(rows, comparison["matched"], criteria.overall)
+    report = {
+        "format": _FORMAT,
+        "criteria_id": criteria.id,
+        "comparison_id": comparison["comparison_id"],
+        "baseline_trace_id": comparison["baseline_trace_id"],
+        "candidate_trace_id": comparison["candidate_trace_id"],
+        "passed": overall["passed"] and all(result["passed"] for result in by_task.values()),
+        "overall": overall,
+        "tasks": by_task,
+    }
+    if details:
+        report["case_diagnostics"] = list(_diagnostics(rows))
+    return {**report, "assessment_id": fingerprint(report)}
