@@ -130,7 +130,11 @@ from .browsergym_protocol_store import (
     merge_browsergym_protocol_checkpoints,
 )
 from .browsergym_protocol_workload import BrowserGymProtocolWorkload
-from .browsergym_quality import BrowserGymQualityCriteria, assess_browsergym_quality
+from .browsergym_quality import (
+    BrowserGymQualityCriteria,
+    assess_browsergym_quality,
+    verify_browsergym_quality,
+)
 from .browsergym_review_ui import write_browsergym_review_ui
 from .browsergym_step_table import verify_browsergym_steps, write_browsergym_steps
 from .browsergym_store import BrowserGymRunStore
@@ -287,6 +291,7 @@ __all__ = [
     "verify_browsergym_model_diagnostics",
     "verify_browsergym_protocol_audit",
     "verify_browsergym_protocol_inference",
+    "verify_browsergym_quality",
     "verify_browsergym_steps",
     "verify_browsergym_study",
     "verify_browsergym_study_arm",

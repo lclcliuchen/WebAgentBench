@@ -13,7 +13,7 @@ from .browser_quality import (
 from .browsergym import BrowserGymTrace
 from .browsergym_comparison import _passed, compare_browsergym_traces
 from .browsergym_suite import _MAX_CASES, _MAX_STEPS
-from .model import fingerprint
+from .model import fingerprint, json_text
 
 _LIMITS = {
     "min_matched_cases": (1, _MAX_CASES),
@@ -153,3 +153,38 @@ def assess_browsergym_quality(
     if details:
         report["case_diagnostics"] = list(_diagnostics(rows))
     return {**report, "assessment_id": fingerprint(report)}
+
+
+def verify_browsergym_quality(
+    criteria: BrowserGymQualityCriteria,
+    baseline: BrowserGymTrace,
+    candidate: BrowserGymTrace,
+    report: dict,
+) -> dict:
+    """Recompute a saved BrowserGym assessment from its original inputs.
+
+    Args:
+        criteria: Original coverage and outcome requirements.
+        baseline: Verified reference archive.
+        candidate: Verified candidate archive.
+        report: Recorded quality assessment to verify.
+
+    Returns:
+        The verified requirements, comparison, and assessment identities.
+
+    Raises:
+        ValueError: The assessment differs from its requirements or verified input archives.
+    """
+    if not isinstance(report, dict) or report.get("format") != _FORMAT:
+        raise ValueError("Expected a BrowserGym quality assessment")
+    recomputed = assess_browsergym_quality(
+        criteria, baseline, candidate, details="case_diagnostics" in report
+    )
+    if json_text(report) != json_text(recomputed):
+        raise ValueError(
+            "BrowserGym quality assessment differs from its criteria and verified traces"
+        )
+    return {
+        field: recomputed[field]
+        for field in ("assessment_id", "criteria_id", "comparison_id", "passed")
+    }

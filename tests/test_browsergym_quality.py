@@ -7,8 +7,13 @@ from pathlib import Path
 from test_browsergym import _cutoff_trace
 from test_browsergym_comparison import _reframe, _terminal_trace
 
-from agentlab import BrowserGymQualityCriteria, assess_browsergym_quality
+from agentlab import (
+    BrowserGymQualityCriteria,
+    assess_browsergym_quality,
+    verify_browsergym_quality,
+)
 from agentlab.browsergym import _binding
+from agentlab.model import fingerprint
 
 
 def _criteria(overall=None, tasks=None):
@@ -89,3 +94,21 @@ class BrowserGymQualityAssessmentTests(unittest.TestCase):
         )
         self.assertIsNone(report["tasks"]["routing"]["coverage"])
         self.assertEqual(report["case_diagnostics"][0]["diagnostics"], ["excluded"])
+
+    def test_verified_receipt_requires_the_original_criteria_and_archives(self):
+        baseline = _terminal_trace(accepted=True)
+        variant = _terminal_trace(accepted=False)
+        rules = BrowserGymQualityCriteria.from_dict(
+            _criteria({"min_matched_cases": 1, "max_success_regressions": 0})
+        )
+        report = assess_browsergym_quality(rules, baseline, variant, details=True)
+        receipt = verify_browsergym_quality(rules, baseline, variant, report)
+        self.assertFalse(receipt["passed"])
+        self.assertEqual(receipt["assessment_id"], report["assessment_id"])
+        with self.assertRaisesRegex(ValueError, "differs from its criteria and verified traces"):
+            verify_browsergym_quality(rules, variant, baseline, report)
+        forged = dict(report, case_diagnostics=[])
+        forged.pop("assessment_id")
+        forged["assessment_id"] = fingerprint(forged)
+        with self.assertRaisesRegex(ValueError, "differs from its criteria and verified traces"):
+            verify_browsergym_quality(rules, baseline, variant, forged)
