@@ -12,6 +12,12 @@ _FORMAT = "agentlab.browsergym-comparison.v1"
 _ENVIRONMENT_FIELDS = ("dataset_id", "plan_id", "viewport", "runtime")
 
 
+def _case_contract(case):
+    return {
+        name: value for name, value in case.to_dict().items() if name not in {"script", "policy"}
+    }
+
+
 def _snapshot(trace):
     if not isinstance(trace, BrowserGymTrace):
         raise ValueError("BrowserGym comparison requires two trace archives")
@@ -20,14 +26,7 @@ def _snapshot(trace):
     entries = dict(
         zip((case.case_id for case in verified.suite.cases), report["cases"], strict=True)
     )
-    contracts = {
-        case.case_id: {
-            name: value
-            for name, value in case.to_dict().items()
-            if name not in {"script", "policy"}
-        }
-        for case in verified.suite.cases
-    }
+    contracts = {case.case_id: _case_contract(case) for case in verified.suite.cases}
     return report, entries, contracts, {case.id: case for case in verified.dataset.cases}
 
 

@@ -11,8 +11,8 @@ from .browser_quality import (
     _read_quality_criteria,
 )
 from .browsergym import BrowserGymTrace
-from .browsergym_comparison import _passed, compare_browsergym_traces
-from .browsergym_suite import _MAX_CASES, _MAX_STEPS
+from .browsergym_comparison import _case_contract, _passed, compare_browsergym_traces
+from .browsergym_suite import _MAX_CASES, _MAX_STEPS, BrowserGymSuite
 from .model import fingerprint, json_text
 
 _LIMITS = {
@@ -104,12 +104,49 @@ def _diagnostics(rows):
             yield {**row, "diagnostics": reasons}
 
 
+def _planned_rows(suite, baseline, candidate, records):
+    if not isinstance(suite, BrowserGymSuite):
+        raise ValueError("BrowserGym quality assessment requires a valid planned suite")
+    suite = BrowserGymSuite.from_dict(suite.to_dict())
+    suite.require_plan(baseline.plan)
+    planned = {case.case_id: _case_contract(case) for case in suite.cases}
+    for trace in (baseline, candidate):
+        for case in trace.suite.cases:
+            if planned.get(case.case_id) != _case_contract(case):
+                raise ValueError(
+                    f"BrowserGym quality case {case.case_id!r} differs from its planned contract"
+                )
+    recorded = {row["case_id"]: row for row in records}
+    rows = []
+    for case in suite.cases:
+        row = recorded.get(case.case_id)
+        if row is None:
+            rows.append(
+                {
+                    "case_id": case.case_id,
+                    "task_id": case.task_id,
+                    "seed": case.seed,
+                    "baseline": None,
+                    "candidate": None,
+                    "exclusion": "both_pending",
+                }
+            )
+        elif row["baseline"] is None:
+            rows.append({**row, "exclusion": "baseline_pending"})
+        elif row["candidate"] is None:
+            rows.append({**row, "exclusion": "candidate_pending"})
+        else:
+            rows.append(row)
+    return suite, rows
+
+
 def assess_browsergym_quality(
     criteria: BrowserGymQualityCriteria,
     baseline: BrowserGymTrace,
     candidate: BrowserGymTrace,
     *,
     details=False,
+    planned_suite: BrowserGymSuite | None = None,
 ) -> dict:
     """Evaluate declared limits on verified, matching BrowserGym Core episodes.
 
@@ -118,6 +155,7 @@ def assess_browsergym_quality(
         baseline: Verified reference archive on the shared benchmark.
         candidate: Candidate archive with the same benchmark and runtime.
         details: Include the exact outcomes behind exclusions and regressions.
+        planned_suite: Original suite for recognizing pending cases in either archive.
 
     Returns:
         The measured requirements and a reproducible identity for the assessment.
@@ -132,6 +170,8 @@ def assess_browsergym_quality(
     criteria = BrowserGymQualityCriteria.from_dict(criteria.to_dict())
     comparison = compare_browsergym_traces(baseline, candidate, details=True)
     rows = comparison["cases"]
+    if planned_suite is not None:
+        planned_suite, rows = _planned_rows(planned_suite, baseline, candidate, rows)
     tasks = defaultdict(list)
     for row in rows:
         tasks[row["task_id"]].append(row)
@@ -152,6 +192,8 @@ def assess_browsergym_quality(
     }
     if details:
         report["case_diagnostics"] = list(_diagnostics(rows))
+    if planned_suite is not None:
+        report["planned_suite_id"] = planned_suite.id
     return {**report, "assessment_id": fingerprint(report)}
 
 
@@ -160,6 +202,8 @@ def verify_browsergym_quality(
     baseline: BrowserGymTrace,
     candidate: BrowserGymTrace,
     report: dict,
+    *,
+    planned_suite: BrowserGymSuite | None = None,
 ) -> dict:
     """Recompute a saved BrowserGym assessment from its original inputs.
 
@@ -168,6 +212,7 @@ def verify_browsergym_quality(
         baseline: Verified reference archive.
         candidate: Verified candidate archive.
         report: Recorded quality assessment to verify.
+        planned_suite: Original planned suite if recorded in the assessment.
 
     Returns:
         The verified requirements, comparison, and assessment identities.
@@ -178,7 +223,11 @@ def verify_browsergym_quality(
     if not isinstance(report, dict) or report.get("format") != _FORMAT:
         raise ValueError("Expected a BrowserGym quality assessment")
     recomputed = assess_browsergym_quality(
-        criteria, baseline, candidate, details="case_diagnostics" in report
+        criteria,
+        baseline,
+        candidate,
+        details="case_diagnostics" in report,
+        planned_suite=planned_suite,
     )
     if json_text(report) != json_text(recomputed):
         raise ValueError(

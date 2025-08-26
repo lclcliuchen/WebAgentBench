@@ -9,6 +9,7 @@ from test_browsergym_comparison import _reframe, _terminal_trace
 
 from agentlab import (
     BrowserGymQualityCriteria,
+    BrowserGymSuite,
     assess_browsergym_quality,
     verify_browsergym_quality,
 )
@@ -112,3 +113,35 @@ class BrowserGymQualityAssessmentTests(unittest.TestCase):
         forged["assessment_id"] = fingerprint(forged)
         with self.assertRaisesRegex(ValueError, "differs from its criteria and verified traces"):
             verify_browsergym_quality(rules, baseline, variant, forged)
+
+    def test_planned_suite_counts_cases_missing_from_both_archives(self):
+        recorded = _cutoff_trace()
+        case = recorded.suite.cases[0]
+        planned = BrowserGymSuite(recorded.plan.id, (case, replace(case, case_id="pending")))
+        rules = BrowserGymQualityCriteria.from_dict(
+            _criteria({"min_matched_cases": 1, "max_excluded_rows": 0})
+        )
+        self.assertTrue(assess_browsergym_quality(rules, recorded, recorded)["passed"])
+        report = assess_browsergym_quality(
+            rules, recorded, recorded, planned_suite=planned, details=True
+        )
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["planned_suite_id"], planned.id)
+        self.assertEqual(report["overall"]["coverage"]["exclusion_reasons"], {"both_pending": 1})
+        self.assertEqual(report["case_diagnostics"][0]["case_id"], "pending")
+        receipt = verify_browsergym_quality(
+            rules, recorded, recorded, report, planned_suite=planned
+        )
+        self.assertEqual(receipt["assessment_id"], report["assessment_id"])
+
+    def test_planned_contract_rejects_budget_changes_and_allows_policy_changes(self):
+        accepted, incorrect = _terminal_trace(accepted=True), _terminal_trace(accepted=False)
+        rules = BrowserGymQualityCriteria.from_dict(_criteria())
+        assessment = assess_browsergym_quality(
+            rules, accepted, incorrect, planned_suite=accepted.suite
+        )
+        self.assertTrue(assessment["passed"])
+        case = replace(accepted.suite.cases[0], timeout_ms=2_000)
+        wrong_budget = BrowserGymSuite(accepted.plan.id, (case,))
+        with self.assertRaisesRegex(ValueError, "differs from its planned contract"):
+            assess_browsergym_quality(rules, accepted, incorrect, planned_suite=wrong_budget)
