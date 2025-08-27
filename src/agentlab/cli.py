@@ -151,6 +151,11 @@ from .browsergym_protocol_store import (
     merge_browsergym_protocol_checkpoints,
 )
 from .browsergym_protocol_workload import BrowserGymProtocolWorkload
+from .browsergym_quality import (
+    BrowserGymQualityCriteria,
+    assess_browsergym_quality,
+    verify_browsergym_quality,
+)
 from .browsergym_review_ui import (
     DEFAULT_BROWSERGYM_REVIEW_UI_BYTES,
     write_browsergym_review_ui,
@@ -555,6 +560,18 @@ def _parser():
     browsergym_verify_comparison = benchmark_commands.add_parser(
         "browsergym-verify-comparison", help="recompute a saved BrowserGym comparison"
     )
+    browsergym_assess = benchmark_commands.add_parser(
+        "browsergym-assess-quality",
+        help="assess paired BrowserGym outcomes and action requirements",
+    )
+    browsergym_verify_quality = benchmark_commands.add_parser(
+        "browsergym-verify-quality", help="recompute a saved BrowserGym quality assessment"
+    )
+    for quality in (browsergym_assess, browsergym_verify_quality):
+        quality.add_argument("criteria", type=Path)
+        quality.add_argument(
+            "--suite", type=Path, help="original suite for counting unfinished planned cases"
+        )
     browsergym_diagnose = benchmark_commands.add_parser(
         "browsergym-diagnose", help="find the first behavioral difference between verified cases"
     )
@@ -568,6 +585,8 @@ def _parser():
     for comparison in (
         browsergym_compare,
         browsergym_verify_comparison,
+        browsergym_assess,
+        browsergym_verify_quality,
         browsergym_diagnose,
         browsergym_verify_diagnostics,
         browsergym_diagnostics_html,
@@ -577,6 +596,13 @@ def _parser():
     browsergym_compare.add_argument("--confidence", type=float, default=0.95)
     browsergym_compare.add_argument("--details", action="store_true")
     browsergym_verify_comparison.add_argument("report", type=Path)
+    browsergym_assess.add_argument(
+        "--details", action="store_true", help="include exact exclusions and outcome regressions"
+    )
+    browsergym_assess.add_argument(
+        "--enforce", action="store_true", help="exit with status 1 if the requirements are missed"
+    )
+    browsergym_verify_quality.add_argument("report", type=Path)
     browsergym_diagnose.add_argument("--case", dest="case_id")
     browsergym_verify_diagnostics.add_argument("report", type=Path)
     browsergym_diagnostics_html.add_argument("output", type=Path)
@@ -2090,6 +2116,22 @@ def _benchmark(args):
         return compare_browsergym_traces(
             baseline, candidate, confidence=args.confidence, details=args.details
         )
+    if command in ("browsergym-assess-quality", "browsergym-verify-quality"):
+        criteria = BrowserGymQualityCriteria.load(args.criteria)
+        baseline = BrowserGymTrace.load(args.baseline)
+        candidate = BrowserGymTrace.load(args.candidate)
+        planned = BrowserGymSuite.load(args.suite) if args.suite is not None else None
+        if command == "browsergym-verify-quality":
+            return verify_browsergym_quality(
+                criteria,
+                baseline,
+                candidate,
+                _read_json(args.report, _RUN_BYTES),
+                planned_suite=planned,
+            )
+        return assess_browsergym_quality(
+            criteria, baseline, candidate, planned_suite=planned, details=args.details
+        )
     if command in (
         "browsergym-diagnose",
         "browsergym-verify-diagnostics",
@@ -2408,6 +2450,9 @@ def main(argv=None):
         print(json_text(output))
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.exit(2, f"{parser.prog}: {error}\n")
-    if args.command == "benchmark" and args.benchmark_command == "miniwob-assess-quality":
+    if args.command == "benchmark" and args.benchmark_command in (
+        "browsergym-assess-quality",
+        "miniwob-assess-quality",
+    ):
         return int(args.enforce and not output["passed"])
     return 0

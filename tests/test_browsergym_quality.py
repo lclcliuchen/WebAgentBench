@@ -1,7 +1,9 @@
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 
 from test_browsergym import _cutoff_trace
@@ -14,6 +16,7 @@ from agentlab import (
     verify_browsergym_quality,
 )
 from agentlab.browsergym import _binding
+from agentlab.cli import main
 from agentlab.model import fingerprint
 
 
@@ -145,3 +148,28 @@ class BrowserGymQualityAssessmentTests(unittest.TestCase):
         wrong_budget = BrowserGymSuite(accepted.plan.id, (case,))
         with self.assertRaisesRegex(ValueError, "differs from its planned contract"):
             assess_browsergym_quality(rules, accepted, incorrect, planned_suite=wrong_budget)
+
+    def test_cli_enforces_the_dataset_requirement_and_verifies_the_recorded_failure(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        baseline, candidate = _terminal_trace(accepted=True), _terminal_trace(accepted=False)
+        first, second = directory / "first.json", directory / "second.json"
+        baseline.save(first)
+        candidate.save(second)
+        criteria = directory / "criteria.json"
+        criteria.write_text(
+            json.dumps(_criteria({"min_matched_cases": 1, "max_dataset_regressions": 0}))
+        )
+        plan = directory / "planned.json"
+        plan.write_text(json.dumps(baseline.suite.to_dict()))
+        sources = [str(criteria), str(first), str(second), "--suite", str(plan)]
+        with redirect_stdout(StringIO()) as stdout:
+            code = main(
+                ["benchmark", "browsergym-assess-quality", *sources, "--enforce", "--details"]
+            )
+        self.assertEqual(code, 1)
+        stored = directory / "report.json"
+        stored.write_text(stdout.getvalue())
+        with redirect_stdout(StringIO()) as stdout:
+            code = main(["benchmark", "browsergym-verify-quality", *sources, str(stored)])
+        self.assertEqual(code, 0)
+        self.assertFalse(json.loads(stdout.getvalue())["passed"])
