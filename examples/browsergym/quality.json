@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "overall": {
+    "min_matched_cases": 5,
+    "min_matched_seeds": 3,
+    "min_candidate_successes": 3,
+    "min_candidate_dataset_successes": 3,
+    "max_excluded_rows": 0,
+    "max_success_regressions": 0,
+    "max_dataset_regressions": 0,
+    "max_added_actions": 0
+  },
+  "tasks": {
+    "routing": {
+      "min_matched_cases": 2,
+      "max_added_actions": 0
+    }
+  }
+}

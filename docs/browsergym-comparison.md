@@ -82,6 +82,33 @@ content checksum and verification independently recomputes the saved report
 with its original options. Use `browsergym-replay --rerun` when you need to
 repeat Chromium execution against the sealed fixture bytes.
 
+## Apply declared quality requirements
+
+The example criteria require all five cases and three seeds in the shared
+cohort. They check native success and dataset grades independently and cap
+added actions among cases that passed in both runs. [Example criteria](../examples/browsergym/quality.json)
+
+```sh
+agentlab benchmark browsergym-assess-quality "$fixtures/quality.json" \
+  "$work/baseline.json" "$work/candidate.json" --suite "$fixtures/suite.json" \
+  --details > "$work/quality.json"
+agentlab benchmark browsergym-verify-quality "$fixtures/quality.json" \
+  "$work/baseline.json" "$work/candidate.json" "$work/quality.json" \
+  --suite "$fixtures/suite.json"
+```
+
+The candidate above loses the `stock-success` case and gains
+`routing-wrong`. Its aggregate pass count stays at three, while the
+assessment records one native regression and one dataset regression.
+Use `--enforce` to return status 1 for missed requirements and still
+write the full report. Invalid inputs return status 2.
+
+`--suite` preserves the original case contracts and counts cases missing
+from either archive as pending. Use the same suite during verification.
+The Python API exposes `BrowserGymQualityCriteria`, `assess_browsergym_quality`,
+and `verify_browsergym_quality`. These operations verify existing evidence
+and run with the standard library.
+
 ## Find the first behavioral difference
 
 ```sh
