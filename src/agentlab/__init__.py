@@ -153,6 +153,7 @@ from .browsergym_workload import BrowserGymWorkload
 from .comparison import compare_experiments
 from .miniwob import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
 from .miniwob_case_table import verify_miniwob_cases, write_miniwob_cases
+from .miniwob_cohort import compile_miniwob_cohort
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_execution_comparison import (
     compare_miniwob_execution,
@@ -251,6 +252,7 @@ __all__ = [
     "compare_experiments",
     "compare_miniwob_execution",
     "compare_miniwob_runs",
+    "compile_miniwob_cohort",
     "decode_viewport_png",
     "diagnose_browsergym_model_runs",
     "diagnose_browsergym_study",

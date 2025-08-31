@@ -474,6 +474,11 @@ class _Rule:
         }
 
 
+def _validate_seed(seed):
+    if type(seed) is not int or not 0 <= seed < 2**32:
+        raise ValueError("MiniWoB seed must be an unsigned 32-bit integer")
+
+
 @dataclass(frozen=True)
 class _Case:
     identifier: str
@@ -494,8 +499,7 @@ class _Case:
         if not isinstance(task, str) or task not in TASKS:
             raise ValueError(f"Unsupported local MiniWoB task {task!r}")
         seed, budget = data["seed"], data["max_actions"]
-        if type(seed) is not int or not 0 <= seed < 2**32:
-            raise ValueError("MiniWoB seed must be an unsigned 32-bit integer")
+        _validate_seed(seed)
         if type(budget) is not int or not 1 <= budget <= _MAX_ACTIONS:
             raise ValueError(f"MiniWoB max_actions must be from 1 to {_MAX_ACTIONS}")
         _validate_timeout(data["timeout_ms"])
