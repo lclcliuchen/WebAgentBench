@@ -189,6 +189,7 @@ from .miniwob import (
     run_miniwob,
 )
 from .miniwob_case_table import verify_miniwob_cases, write_miniwob_cases
+from .miniwob_cohort import compile_miniwob_cohort, verify_miniwob_cohort
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_execution_comparison import (
     compare_miniwob_execution,
@@ -726,6 +727,19 @@ def _parser():
         "miniwob-audit", help="verify pinned task registrations and local fixture files"
     )
     miniwob_audit.add_argument("--assets", type=Path, help="validate a local MiniWoB HTML root")
+    miniwob_compile_cohort = benchmark_commands.add_parser(
+        "miniwob-compile-cohort", help="expand a case template across selected official seeds"
+    )
+    miniwob_verify_cohort = benchmark_commands.add_parser(
+        "miniwob-verify-cohort", help="verify an expanded suite against its template and seeds"
+    )
+    for cohort in (miniwob_compile_cohort, miniwob_verify_cohort):
+        cohort.add_argument("template", type=Path)
+        cohort.add_argument(
+            "--seed", type=_nonnegative, dest="seeds", action="append", required=True
+        )
+        cohort.add_argument("--name", help="suite name override")
+    miniwob_verify_cohort.add_argument("cohort", type=Path)
     miniwob_compare = benchmark_commands.add_parser(
         "miniwob-compare", help="compare verified MiniWoB runs on matched resets"
     )
@@ -2158,6 +2172,13 @@ def _benchmark(args):
         return run_miniwob(MiniWoBSuite.load(args.suite), args.assets)
     if command == "miniwob-audit":
         return audit_miniwob_registry(args.assets)
+    if command in ("miniwob-compile-cohort", "miniwob-verify-cohort"):
+        template = MiniWoBSuite.load(args.template)
+        if command == "miniwob-compile-cohort":
+            return compile_miniwob_cohort(template, args.seeds, name=args.name).to_dict()
+        return verify_miniwob_cohort(
+            template, MiniWoBSuite.load(args.cohort), args.seeds, name=args.name
+        )
     if command == "miniwob-replay":
         return replay_miniwob(
             MiniWoBSuite.load(args.suite),

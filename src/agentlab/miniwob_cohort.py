@@ -56,3 +56,38 @@ def compile_miniwob_cohort(
     if len(json_text(result.to_dict())) + 1 > _MANIFEST_BYTES:
         raise ValueError("MiniWoB cohort exceeds the suite manifest byte budget")
     return result
+
+
+def verify_miniwob_cohort(
+    template: MiniWoBSuite,
+    cohort: MiniWoBSuite,
+    seeds: Iterable[int],
+    *,
+    name: str | None = None,
+) -> dict:
+    """Verify an expanded suite against its original template and seed selection.
+
+    Args:
+        template: Original validated case template.
+        cohort: Expanded suite to check.
+        seeds: Original seed selection for the cohort.
+        name: Suite name override used during the expansion.
+
+    Returns:
+        The verified suite identifiers and the seed and task coverage.
+
+    Raises:
+        ValueError: The expanded suite differs from its template and selected seeds.
+    """
+    if not isinstance(cohort, MiniWoBSuite):
+        raise ValueError("Expected an expanded MiniWoB suite")
+    expected = compile_miniwob_cohort(template, seeds, name=name)
+    if MiniWoBSuite.from_dict(cohort.to_dict()) != expected:
+        raise ValueError("MiniWoB cohort differs from its template and seed selection")
+    return {
+        "template_suite_id": MiniWoBSuite.from_dict(template.to_dict()).id,
+        "cohort_suite_id": expected.id,
+        "seeds": sorted({case.seed for case in expected.cases}),
+        "task_families": len({case.task for case in expected.cases}),
+        "cases": len(expected.cases),
+    }

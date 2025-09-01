@@ -1,10 +1,16 @@
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from itertools import count
+from pathlib import Path
 from unittest.mock import patch
 
 from test_miniwob_store import _case, _suite
 
-from agentlab import MiniWoBSuite, compile_miniwob_cohort
+from agentlab import MiniWoBSuite, compile_miniwob_cohort, verify_miniwob_cohort
+from agentlab.cli import main
 
 
 class MiniWoBCohortTests(unittest.TestCase):
@@ -56,3 +62,32 @@ class MiniWoBCohortTests(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "manifest byte budget"),
         ):
             compile_miniwob_cohort(template, [0, 2**32 - 1])
+
+    def test_verification_rejects_a_missing_seed_and_changed_case_budgets(self):
+        template = _suite([_case("button", 1)])
+        original = compile_miniwob_cohort(template, [42, 73])
+        with self.assertRaisesRegex(ValueError, "differs from its template and seed selection"):
+            verify_miniwob_cohort(template, original, [42])
+        document = original.to_dict()
+        document["cases"][0]["max_actions"] += 1
+        changed = MiniWoBSuite.from_dict(document)
+        with self.assertRaisesRegex(ValueError, "differs from its template and seed selection"):
+            verify_miniwob_cohort(template, changed, [42, 73])
+
+    def test_cli_emits_a_normal_suite_and_reverifies_its_template(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        template = _suite([_case("button", 1)])
+        original = root / "template.json"
+        original.write_text(json.dumps(template.to_dict()))
+        flags = ["--seed", "73", "--seed", "42", "--name", "new cohort"]
+        with redirect_stdout(StringIO()) as stdout:
+            main(["benchmark", "miniwob-compile-cohort", str(original), *flags])
+        dispatched = root / "cohort.json"
+        dispatched.write_text(stdout.getvalue())
+        cohort = MiniWoBSuite.load(dispatched)
+        with redirect_stdout(StringIO()) as stdout:
+            main(["benchmark", "miniwob-verify-cohort", str(original), str(dispatched), *flags])
+        receipt = json.loads(stdout.getvalue())
+        self.assertEqual(receipt["template_suite_id"], template.id)
+        self.assertEqual(receipt["cohort_suite_id"], cohort.id)
+        self.assertEqual(receipt["seeds"], [42, 73])
