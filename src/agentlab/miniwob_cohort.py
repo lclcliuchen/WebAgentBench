@@ -1,10 +1,14 @@
 """Compile repeatable official MiniWoB seed cohorts from normal suites."""
 
+from collections import defaultdict
 from collections.abc import Iterable
 from itertools import islice
 
+from ._miniwob_tasks import MINIWOB_REVISION
 from .miniwob import _MANIFEST_BYTES, _MAX_CASES, MiniWoBSuite, _validate_seed
-from .model import json_text
+from .model import fingerprint, json_text
+
+_AUDIT_FORMAT = "agentlab.miniwob-cohort-audit.v1"
 
 
 def _cohort_seeds(seeds, capacity):
@@ -91,3 +95,85 @@ def verify_miniwob_cohort(
         "task_families": len({case.task for case in expected.cases}),
         "cases": len(expected.cases),
     }
+
+
+def _cohort_inventory(suite):
+    indices = defaultdict(lambda: defaultdict(list))
+    for case in suite.cases:
+        indices[case.task][case.seed].append(case.identifier)
+    info = {
+        "suite_id": suite.id,
+        "cases": len(suite.cases),
+        "fixture_set_id": fingerprint(suite.assets),
+        "task_families": len(indices),
+        "task_seed_pairs": sum(len(seeds) for seeds in indices.values()),
+        "seed_values": sorted({case.seed for case in suite.cases}),
+    }
+    return indices, info
+
+
+def audit_miniwob_cohorts(
+    development: MiniWoBSuite, evaluation: MiniWoBSuite, *, details=False
+) -> dict:
+    """Report overlapping task and seed assignments in planned MiniWoB cohorts.
+
+    Args:
+        development: Suite used for policy development and initial measurements.
+        evaluation: Planned evaluation suite.
+        details: Include both lists of case IDs for each shared task and seed.
+
+    Returns:
+        A reproducible audit of planned overlap and held-out task and seed coverage.
+
+    Raises:
+        ValueError: An input suite or detail selection is invalid.
+    """
+    if not isinstance(development, MiniWoBSuite) or not isinstance(evaluation, MiniWoBSuite):
+        raise ValueError("MiniWoB cohort audit requires two planned suites")
+    if type(details) is not bool:
+        raise ValueError("MiniWoB cohort audit details must be boolean")
+    earlier, dev_info = _cohort_inventory(MiniWoBSuite.from_dict(development.to_dict()))
+    later, eval_info = _cohort_inventory(MiniWoBSuite.from_dict(evaluation.to_dict()))
+    tasks, shared = {}, []
+    for task in sorted(earlier.keys() | later.keys()):
+        first, second = earlier.get(task, {}), later.get(task, {})
+        overlap = sorted(first.keys() & second.keys())
+        tasks[task] = {
+            "development_seeds": sorted(first),
+            "evaluation_seeds": sorted(second),
+            "shared_seeds": overlap,
+            "evaluation_only_seeds": sorted(second.keys() - first.keys()),
+            "evaluation_cases_with_shared_seed": sum(len(second[seed]) for seed in overlap),
+        }
+        shared.extend(
+            {
+                "task": task,
+                "seed": seed,
+                "development_case_ids": first[seed],
+                "evaluation_case_ids": second[seed],
+            }
+            for seed in overlap
+        )
+    report = {
+        "format": _AUDIT_FORMAT,
+        "miniwob_revision": MINIWOB_REVISION,
+        "development": dev_info,
+        "evaluation": eval_info,
+        "coverage": {
+            "shared_task_families": sorted(earlier.keys() & later.keys()),
+            "evaluation_only_task_families": sorted(later.keys() - earlier.keys()),
+            "shared_seed_values": sorted(
+                set(dev_info["seed_values"]) & set(eval_info["seed_values"])
+            ),
+            "shared_task_seed_pairs": len(shared),
+            "evaluation_only_task_seed_pairs": eval_info["task_seed_pairs"] - len(shared),
+            "evaluation_cases_with_shared_task_seed": sum(
+                len(pair["evaluation_case_ids"]) for pair in shared
+            ),
+        },
+        "tasks": tasks,
+        "details": details,
+    }
+    if details:
+        report["shared_task_seeds"] = shared
+    return {**report, "audit_id": fingerprint(report)}

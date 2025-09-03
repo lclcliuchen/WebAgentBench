@@ -9,7 +9,12 @@ from unittest.mock import patch
 
 from test_miniwob_store import _case, _suite
 
-from agentlab import MiniWoBSuite, compile_miniwob_cohort, verify_miniwob_cohort
+from agentlab import (
+    MiniWoBSuite,
+    audit_miniwob_cohorts,
+    compile_miniwob_cohort,
+    verify_miniwob_cohort,
+)
 from agentlab.cli import main
 
 
@@ -91,3 +96,40 @@ class MiniWoBCohortTests(unittest.TestCase):
         self.assertEqual(receipt["template_suite_id"], template.id)
         self.assertEqual(receipt["cohort_suite_id"], cohort.id)
         self.assertEqual(receipt["seeds"], [42, 73])
+
+    def test_cohort_audit_distinguishes_repeated_cases_from_shared_task_seeds(self):
+        development = _suite(
+            [
+                _case("dev-shared", 42),
+                _case("dev-only-button", 73),
+                _case("dev-only-text", 200, task="enter-text"),
+            ]
+        )
+        evaluation = _suite(
+            [
+                _case("shared-one", 42),
+                _case("shared-two", 42),
+                _case("new-button", 81),
+                _case("new-link", 200, task="click-link"),
+            ]
+        )
+        audit = audit_miniwob_cohorts(development, evaluation, details=True)
+        self.assertEqual(audit["coverage"]["shared_task_seed_pairs"], 1)
+        self.assertEqual(audit["coverage"]["evaluation_only_task_seed_pairs"], 2)
+        self.assertEqual(audit["coverage"]["evaluation_cases_with_shared_task_seed"], 2)
+        self.assertEqual(audit["coverage"]["shared_seed_values"], [42, 200])
+        self.assertEqual(audit["coverage"]["shared_task_families"], ["click-button"])
+        self.assertEqual(audit["coverage"]["evaluation_only_task_families"], ["click-link"])
+        self.assertEqual(
+            audit["shared_task_seeds"],
+            [
+                {
+                    "task": "click-button",
+                    "seed": 42,
+                    "development_case_ids": ["dev-shared"],
+                    "evaluation_case_ids": ["shared-one", "shared-two"],
+                }
+            ],
+        )
+        self.assertEqual(audit["tasks"]["enter-text"]["evaluation_seeds"], [])
+        self.assertNotIn("shared_task_seeds", audit_miniwob_cohorts(development, evaluation))
