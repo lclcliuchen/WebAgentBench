@@ -177,3 +177,36 @@ def audit_miniwob_cohorts(
     if details:
         report["shared_task_seeds"] = shared
     return {**report, "audit_id": fingerprint(report)}
+
+
+def verify_miniwob_cohort_audit(
+    development: MiniWoBSuite, evaluation: MiniWoBSuite, report: dict
+) -> dict:
+    """Recompute a saved MiniWoB overlap audit against its planned suites.
+
+    Args:
+        development: Original development suite.
+        evaluation: Original evaluation suite.
+        report: Previously recorded overlap audit.
+
+    Returns:
+        Verified suite identities and the number of shared task and seed pairs.
+
+    Raises:
+        ValueError: The audit differs from its original suite plans.
+    """
+    if (
+        not isinstance(report, dict)
+        or report.get("format") != _AUDIT_FORMAT
+        or type(report.get("details")) is not bool
+    ):
+        raise ValueError("Expected a MiniWoB cohort audit with its original options")
+    actual = audit_miniwob_cohorts(development, evaluation, details=report["details"])
+    if json_text(report) != json_text(actual):
+        raise ValueError("MiniWoB cohort audit differs from the verified suite plans")
+    return {
+        "audit_id": actual["audit_id"],
+        "development_suite_id": actual["development"]["suite_id"],
+        "evaluation_suite_id": actual["evaluation"]["suite_id"],
+        "shared_task_seed_pairs": actual["coverage"]["shared_task_seed_pairs"],
+    }

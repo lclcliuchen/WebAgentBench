@@ -157,6 +157,7 @@ from .miniwob_cohort import (
     audit_miniwob_cohorts,
     compile_miniwob_cohort,
     verify_miniwob_cohort,
+    verify_miniwob_cohort_audit,
 )
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_execution_comparison import (
@@ -307,6 +308,7 @@ __all__ = [
     "verify_browsergym_study_inference",
     "verify_miniwob_comparison",
     "verify_miniwob_cohort",
+    "verify_miniwob_cohort_audit",
     "verify_miniwob_cases",
     "verify_miniwob_execution_comparison",
     "verify_miniwob_quality",

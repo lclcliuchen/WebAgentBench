@@ -189,7 +189,12 @@ from .miniwob import (
     run_miniwob,
 )
 from .miniwob_case_table import verify_miniwob_cases, write_miniwob_cases
-from .miniwob_cohort import compile_miniwob_cohort, verify_miniwob_cohort
+from .miniwob_cohort import (
+    audit_miniwob_cohorts,
+    compile_miniwob_cohort,
+    verify_miniwob_cohort,
+    verify_miniwob_cohort_audit,
+)
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_execution_comparison import (
     compare_miniwob_execution,
@@ -740,6 +745,22 @@ def _parser():
         )
         cohort.add_argument("--name", help="suite name override")
     miniwob_verify_cohort.add_argument("cohort", type=Path)
+    miniwob_audit_cohorts = benchmark_commands.add_parser(
+        "miniwob-audit-cohorts", help="check whether planned MiniWoB cohorts reuse tasks and seeds"
+    )
+    miniwob_verify_cohort_audit = benchmark_commands.add_parser(
+        "miniwob-verify-cohort-audit", help="recompute a saved MiniWoB cohort overlap audit"
+    )
+    for audit in (miniwob_audit_cohorts, miniwob_verify_cohort_audit):
+        audit.add_argument("development", type=Path)
+        audit.add_argument("evaluation", type=Path)
+    miniwob_audit_cohorts.add_argument("--details", action="store_true")
+    miniwob_audit_cohorts.add_argument(
+        "--require-disjoint-task-seeds",
+        action="store_true",
+        help="exit with status 1 when a task and seed combination occurs in both suites",
+    )
+    miniwob_verify_cohort_audit.add_argument("report", type=Path)
     miniwob_compare = benchmark_commands.add_parser(
         "miniwob-compare", help="compare verified MiniWoB runs on matched resets"
     )
@@ -2179,6 +2200,14 @@ def _benchmark(args):
         return verify_miniwob_cohort(
             template, MiniWoBSuite.load(args.cohort), args.seeds, name=args.name
         )
+    if command in ("miniwob-audit-cohorts", "miniwob-verify-cohort-audit"):
+        development = MiniWoBSuite.load(args.development)
+        evaluation = MiniWoBSuite.load(args.evaluation)
+        if command == "miniwob-verify-cohort-audit":
+            return verify_miniwob_cohort_audit(
+                development, evaluation, _read_json(args.report, _RUN_BYTES)
+            )
+        return audit_miniwob_cohorts(development, evaluation, details=args.details)
     if command == "miniwob-replay":
         return replay_miniwob(
             MiniWoBSuite.load(args.suite),
@@ -2476,4 +2505,8 @@ def main(argv=None):
         "miniwob-assess-quality",
     ):
         return int(args.enforce and not output["passed"])
+    if args.command == "benchmark" and args.benchmark_command == "miniwob-audit-cohorts":
+        return int(
+            args.require_disjoint_task_seeds and output["coverage"]["shared_task_seed_pairs"] > 0
+        )
     return 0

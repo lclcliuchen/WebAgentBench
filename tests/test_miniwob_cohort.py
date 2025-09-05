@@ -14,8 +14,10 @@ from agentlab import (
     audit_miniwob_cohorts,
     compile_miniwob_cohort,
     verify_miniwob_cohort,
+    verify_miniwob_cohort_audit,
 )
 from agentlab.cli import main
+from agentlab.model import fingerprint
 
 
 class MiniWoBCohortTests(unittest.TestCase):
@@ -133,3 +135,37 @@ class MiniWoBCohortTests(unittest.TestCase):
         )
         self.assertEqual(audit["tasks"]["enter-text"]["evaluation_seeds"], [])
         self.assertNotIn("shared_task_seeds", audit_miniwob_cohorts(development, evaluation))
+
+    def test_audit_verification_rejects_rehashed_coverages_and_different_plans(self):
+        before = _suite([_case("development", 42)])
+        after = _suite([_case("evaluation", 42)])
+        audit = audit_miniwob_cohorts(before, after, details=True)
+        receipt = verify_miniwob_cohort_audit(before, after, audit)
+        self.assertEqual(receipt["shared_task_seed_pairs"], 1)
+        self.assertEqual(receipt["audit_id"], audit["audit_id"])
+        newer = _suite([_case("evaluation", 73)])
+        with self.assertRaisesRegex(ValueError, "differs from the verified suite plans"):
+            verify_miniwob_cohort_audit(before, newer, audit)
+        audit["coverage"]["shared_task_seed_pairs"] = 0
+        audit.pop("audit_id")
+        audit["audit_id"] = fingerprint(audit)
+        with self.assertRaisesRegex(ValueError, "differs from the verified suite plans"):
+            verify_miniwob_cohort_audit(before, after, audit)
+
+    def test_cli_reports_an_overlap_even_when_enforcement_exits_with_failure(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        development, evaluation = root / "development.json", root / "evaluation.json"
+        development.write_text(json.dumps(_suite([_case("training", 42)]).to_dict()))
+        evaluation.write_text(json.dumps(_suite([_case("testing", 42)]).to_dict()))
+        args = [str(development), str(evaluation)]
+        with redirect_stdout(StringIO()) as stdout:
+            code = main(
+                ["benchmark", "miniwob-audit-cohorts", *args, "--require-disjoint-task-seeds"]
+            )
+        self.assertEqual(code, 1)
+        report = root / "audit.json"
+        report.write_text(stdout.getvalue())
+        with redirect_stdout(StringIO()) as stdout:
+            code = main(["benchmark", "miniwob-verify-cohort-audit", *args, str(report)])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(stdout.getvalue())["shared_task_seed_pairs"], 1)
