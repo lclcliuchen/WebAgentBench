@@ -130,6 +130,42 @@ agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/miniwob-ru
   --case text-failure --assets "$MINIWOB_HTML" --rerun
 ```
 
+## Compile planned seed cohorts
+
+Use a regular suite as a template when the same policies and budgets
+should run across several seeds. Each expanded case keeps its task and
+policy and receives the selected seed in its case ID. Use an explicit
+development and evaluation split before running the browser.
+
+```sh
+mkdir -p scratch/cohorts
+template=examples/miniwob/cohort-template.json
+agentlab benchmark miniwob-compile-cohort "$template" --seed 42 --seed 73 \
+  > scratch/cohorts/development.json
+agentlab benchmark miniwob-compile-cohort "$template" --seed 95713 --seed 242531 \
+  > scratch/cohorts/evaluation.json
+agentlab benchmark miniwob-verify-cohort "$template" scratch/cohorts/evaluation.json \
+  --seed 95713 --seed 242531
+agentlab benchmark miniwob-audit-cohorts scratch/cohorts/development.json \
+  scratch/cohorts/evaluation.json --details --require-disjoint-task-seeds \
+  > scratch/cohorts/audit.json
+agentlab benchmark miniwob-verify-cohort-audit scratch/cohorts/development.json \
+  scratch/cohorts/evaluation.json scratch/cohorts/audit.json
+agentlab benchmark miniwob scratch/cohorts/evaluation.json --assets "$MINIWOB_HTML" \
+  > scratch/cohorts/evaluation-run.json
+```
+
+The compiler produces up to 256 cases per suite. The overlap audit lists
+shared task families, shared seed values, and shared task-and-seed pairs.
+When a task appears several times at one seed, the audit counts a single
+task-and-seed pair and gives the corresponding case IDs with `--details`.
+`--require-disjoint-task-seeds` returns status 1 if either suite plans a
+task and seed combination also planned in the other suite. The audit
+checks the manifests, and comparison of run records verifies actual resets.
+
+The template gives each seed a reference success, a budget cutoff, and an
+incorrect text submission. [Cohort template](../examples/miniwob/cohort-template.json)
+
 ## Create a representative corpus
 
 Start with the official registry. Assign a manifest case to each supported
