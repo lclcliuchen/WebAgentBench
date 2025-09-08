@@ -1,0 +1,197 @@
+"""Find the first behavioral difference between verified MiniWoB episodes."""
+
+from collections import Counter
+from itertools import zip_longest
+
+from .miniwob import MiniWoBSuite
+from .miniwob_comparison import compare_miniwob_runs
+from .model import _label, fingerprint, json_text
+
+_FORMAT = "agentlab.miniwob-diagnostics.v1"
+_OUTCOME = ("reward", "raw_reward", "terminated")
+_END = ("reason", *_OUTCOME, "truncated")
+_RESET_EXCLUSIONS = {
+    "reset_mismatch",
+    "baseline_reset_unobserved",
+    "candidate_reset_unobserved",
+    "both_resets_unobserved",
+}
+
+
+def _fields_changed(before, after):
+    return [
+        field
+        for field in sorted(before.keys() | after.keys())
+        if field not in before
+        or field not in after
+        or json_text(before[field]) != json_text(after[field])
+    ]
+
+
+def _transition(step, previous):
+    if step is None:
+        return None
+    observed = step["after"]
+    return {
+        "action": step["action"],
+        "previous_observation_id": fingerprint(previous),
+        "observation_id": fingerprint(observed),
+        **{field: observed[field] for field in _OUTCOME},
+    }
+
+
+def _step_changes(left, right):
+    if left is None or right is None:
+        return ["transition"], "transition_presence_changed"
+    fields = []
+    if json_text(left["action"]) != json_text(right["action"]):
+        fields.append("action")
+    observed = _fields_changed(left["after"], right["after"])
+    fields.extend(f"after.{field}" for field in observed)
+    if "action" in fields:
+        return fields, "action_changed"
+    if any(field in _OUTCOME for field in observed):
+        return fields, "outcome_changed"
+    return fields, "observation_changed"
+
+
+def _first_difference(baseline, candidate):
+    before, after = baseline["initial"], candidate["initial"]
+    for position, (left, right) in enumerate(zip_longest(baseline["steps"], candidate["steps"])):
+        fields, reason = _step_changes(left, right)
+        if fields:
+            return position, {
+                "action_index": position,
+                "reason": reason,
+                "changed_fields": fields,
+                "baseline": _transition(left, before),
+                "candidate": _transition(right, after),
+            }
+        before, after = left["after"], right["after"]
+    count = len(baseline["steps"])
+    left = {field: baseline[field] for field in _END}
+    right = {field: candidate[field] for field in _END}
+    fields = _fields_changed(left, right)
+    if fields:
+        return count, {
+            "action_index": count,
+            "reason": "end_changed",
+            "changed_fields": fields,
+            "baseline": left,
+            "candidate": right,
+        }
+    return count, None
+
+
+def _reset_summary(episode):
+    initial = episode["initial"]
+    return {
+        "goal": episode["goal"],
+        "observation_id": fingerprint(initial) if initial is not None else None,
+    }
+
+
+def _reset_difference(before, after):
+    fields = ["goal"] if before["goal"] != after["goal"] else []
+    left, right = before["initial"], after["initial"]
+    if left is not None and right is not None:
+        fields.extend(f"initial.{field}" for field in _fields_changed(left, right))
+    elif (left is None) != (right is None):
+        fields.append("initial")
+    if fields:
+        return {
+            "action_index": None,
+            "reason": "reset_changed",
+            "changed_fields": fields,
+            "baseline": _reset_summary(before),
+            "candidate": _reset_summary(after),
+        }
+    return None
+
+
+def _diagnose(row, before, after):
+    left = before.get(row["baseline"]["case_id"]) if row["baseline"] is not None else None
+    right = after.get(row["candidate"]["case_id"]) if row["candidate"] is not None else None
+    prefix = difference = None
+    if row["exclusion"] is None:
+        prefix, difference = _first_difference(left, right)
+    elif row["exclusion"] in _RESET_EXCLUSIONS and left is not None and right is not None:
+        difference = _reset_difference(left, right)
+    return {**row, "common_prefix_steps": prefix, "first_difference": difference}
+
+
+def _selects_case(row, case_id):
+    if case_id is None or case_id in row.get("planned_case_ids", {}).values():
+        return True
+    return any(
+        arm is not None and arm["case_id"] == case_id for arm in (row["baseline"], row["candidate"])
+    )
+
+
+def diagnose_miniwob_runs(
+    baseline_suite: MiniWoBSuite,
+    baseline_trace: dict,
+    candidate_suite: MiniWoBSuite,
+    candidate_trace: dict,
+    *,
+    case_id: str | None = None,
+    allow_partial=False,
+) -> dict:
+    """Locate the first changed action, observation, or outcome on each matched reset.
+
+    Args:
+        baseline_suite: Original baseline case manifest.
+        baseline_trace: Recorded baseline observations and outcomes.
+        candidate_suite: Original candidate case manifest.
+        candidate_trace: Recorded candidate observations and outcomes.
+        case_id: Optional planned or recorded case from either arm.
+        allow_partial: Use the supplied suite plans when recorded episodes are pending.
+
+    Returns:
+        A reproducible diagnosis with exclusions and the shared sequence length per case.
+
+    Raises:
+        ValueError: A source, selection, or verified comparison is invalid.
+    """
+    if case_id is not None:
+        _label(case_id, "MiniWoB diagnostic case ID")
+    comparison = compare_miniwob_runs(
+        baseline_suite,
+        baseline_trace,
+        candidate_suite,
+        candidate_trace,
+        allow_partial=allow_partial,
+        details=True,
+    )
+    before = {episode["id"]: episode for episode in baseline_trace["episodes"]}
+    after = {episode["id"]: episode for episode in candidate_trace["episodes"]}
+    cases = [
+        _diagnose(row, before, after) for row in comparison["cases"] if _selects_case(row, case_id)
+    ]
+    if not cases:
+        raise ValueError(f"MiniWoB diagnostics have no planned or recorded case {case_id!r}")
+    excluded = Counter(row["exclusion"] for row in cases if row["exclusion"] is not None)
+    reasons = Counter(
+        row["first_difference"]["reason"]
+        for row in cases
+        if row["exclusion"] is None and row["first_difference"] is not None
+    )
+    matched = len(cases) - sum(excluded.values())
+    differing = sum(reasons.values())
+    report = {
+        "format": _FORMAT,
+        "comparison_id": comparison["comparison_id"],
+        "sources": comparison["sources"],
+        "selected_case_id": case_id,
+        "allow_partial": allow_partial,
+        "coverage": {
+            "selected_cases": len(cases),
+            "matched_cases": matched,
+            "same_behavior_cases": matched - differing,
+            "differing_cases": differing,
+            "exclusion_reasons": dict(sorted(excluded.items())),
+            "first_difference_reasons": dict(sorted(reasons.items())),
+        },
+        "cases": cases,
+    }
+    return {**report, "diagnostics_id": fingerprint(report)}

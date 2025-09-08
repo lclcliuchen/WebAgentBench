@@ -1,0 +1,83 @@
+import unittest
+
+from test_miniwob_comparison import _case, _run
+
+from agentlab import diagnose_miniwob_runs
+
+
+def _different_action(identifier, seed):
+    case, (goal, initial, steps, reason) = _case(identifier, seed, -1)
+    action = {"type": "click", "label": "B"}
+    case["policy"]["actions"] = [action]
+    steps[0]["action"] = action
+    return case, (goal, initial, steps, reason)
+
+
+class MiniWoBDiagnosticsTests(unittest.TestCase):
+    def test_locates_the_first_changed_action_and_preserves_both_outcomes(self):
+        before = _run("baseline", _case("left", 42), _case("unchanged", 73))
+        after = _run("candidate", _different_action("right", 42), _case("unchanged", 73))
+        observed = diagnose_miniwob_runs(*before, *after)
+        self.assertEqual(observed["coverage"]["same_behavior_cases"], 1)
+        self.assertEqual(observed["coverage"]["first_difference_reasons"], {"action_changed": 1})
+        row = diagnose_miniwob_runs(*before, *after, case_id="right")["cases"][0]
+        self.assertEqual(row["common_prefix_steps"], 0)
+        difference = row["first_difference"]
+        self.assertEqual(
+            difference["changed_fields"], ["action", "after.raw_reward", "after.reward"]
+        )
+        self.assertEqual(difference["baseline"]["action"]["label"], "A")
+        self.assertEqual(difference["candidate"]["action"]["label"], "B")
+        self.assertEqual(difference["candidate"]["raw_reward"], -1)
+
+    def test_distinguishes_outcome_changes_sequence_length_and_end_reason(self):
+        first = _run(
+            "baseline",
+            _case("reward", 1),
+            _case("presence", 2, 0, reason="actions_exhausted"),
+            _case("end", 3, 0, reason="actions_exhausted"),
+        )
+        second = _run(
+            "candidate",
+            _case("reward", 1, 0.5),
+            _case("presence", 2),
+            _case("end", 3, 0, reason="timeout"),
+        )
+        trace = diagnose_miniwob_runs(*first, *second)
+        self.assertEqual(
+            trace["coverage"]["first_difference_reasons"],
+            {"end_changed": 1, "outcome_changed": 1, "transition_presence_changed": 1},
+        )
+        changes = {row["baseline"]["case_id"]: row["first_difference"] for row in trace["cases"]}
+        self.assertEqual(changes["reward"]["changed_fields"], ["after.raw_reward"])
+        self.assertIsNone(changes["presence"]["baseline"])
+        self.assertEqual(changes["end"]["changed_fields"], ["reason"])
+
+    def test_retains_reset_changes_and_pending_cases_without_pairing_their_steps(self):
+        development = _case("observed", 1)
+        evaluation = _case("observed", 1, labels=("A", "Another control"))
+        waiting = _case("planned", 2)
+        before, _ = _run("baseline", development, waiting)
+        after, _ = _run("candidate", evaluation, waiting)
+        _, baseline_trace = _run("baseline", development)
+        _, candidate_trace = _run("candidate", evaluation)
+        result = diagnose_miniwob_runs(
+            before, baseline_trace, after, candidate_trace, allow_partial=True
+        )
+        self.assertEqual(
+            result["coverage"]["exclusion_reasons"], {"both_pending": 1, "reset_mismatch": 1}
+        )
+        reset, pending = result["cases"]
+        self.assertIsNone(reset["common_prefix_steps"])
+        self.assertEqual(reset["first_difference"]["changed_fields"], ["initial.labels"])
+        self.assertIsNone(reset["first_difference"]["action_index"])
+        self.assertIsNone(pending["first_difference"])
+        with self.assertRaisesRegex(ValueError, "no planned or recorded case"):
+            diagnose_miniwob_runs(
+                before,
+                baseline_trace,
+                after,
+                candidate_trace,
+                allow_partial=True,
+                case_id="unknown",
+            )
