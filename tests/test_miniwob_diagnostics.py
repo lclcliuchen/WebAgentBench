@@ -3,6 +3,7 @@ import unittest
 from test_miniwob_comparison import _case, _run
 
 from agentlab import diagnose_miniwob_runs
+from agentlab.model import fingerprint
 
 
 def _different_action(identifier, seed):
@@ -53,6 +54,20 @@ class MiniWoBDiagnosticsTests(unittest.TestCase):
         self.assertIsNone(changes["presence"]["baseline"])
         self.assertEqual(changes["end"]["changed_fields"], ["reason"])
 
+    def test_selected_frames_match_the_verified_step_and_reset_hashes(self):
+        before = _run("baseline", _case("left", 42))
+        after = _run("candidate", _different_action("right", 42))
+        with self.assertRaisesRegex(ValueError, "frames require an explicit case selection"):
+            diagnose_miniwob_runs(*before, *after, include_frames=True)
+        compact = diagnose_miniwob_runs(*before, *after, case_id="right")
+        selected = diagnose_miniwob_runs(*before, *after, case_id="right", include_frames=True)
+        plain = compact["cases"][0]["first_difference"]["candidate"]
+        expanded = selected["cases"][0]["first_difference"]["candidate"]
+        self.assertNotIn("observation", plain)
+        self.assertEqual(plain["observation_id"], fingerprint(expanded["observation"]))
+        self.assertEqual(expanded["previous_observation"], after[1]["episodes"][0]["initial"])
+        self.assertEqual(expanded["observation"], after[1]["episodes"][0]["steps"][0]["after"])
+
     def test_retains_reset_changes_and_pending_cases_without_pairing_their_steps(self):
         development = _case("observed", 1)
         evaluation = _case("observed", 1, labels=("A", "Another control"))
@@ -72,6 +87,18 @@ class MiniWoBDiagnosticsTests(unittest.TestCase):
         self.assertEqual(reset["first_difference"]["changed_fields"], ["initial.labels"])
         self.assertIsNone(reset["first_difference"]["action_index"])
         self.assertIsNone(pending["first_difference"])
+        expanded = diagnose_miniwob_runs(
+            before,
+            baseline_trace,
+            after,
+            candidate_trace,
+            allow_partial=True,
+            case_id="observed",
+            include_frames=True,
+        )
+        observed = expanded["cases"][0]["first_difference"]["candidate"]
+        self.assertEqual(observed["observation"], candidate_trace["episodes"][0]["initial"])
+        self.assertEqual(observed["observation_id"], fingerprint(observed["observation"]))
         with self.assertRaisesRegex(ValueError, "no planned or recorded case"):
             diagnose_miniwob_runs(
                 before,

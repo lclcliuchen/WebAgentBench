@@ -28,16 +28,19 @@ def _fields_changed(before, after):
     ]
 
 
-def _transition(step, previous):
+def _transition(step, previous, frames):
     if step is None:
         return None
     observed = step["after"]
-    return {
+    result = {
         "action": step["action"],
         "previous_observation_id": fingerprint(previous),
         "observation_id": fingerprint(observed),
         **{field: observed[field] for field in _OUTCOME},
     }
+    if frames:
+        result.update(previous_observation=previous, observation=observed)
+    return result
 
 
 def _step_changes(left, right):
@@ -55,7 +58,7 @@ def _step_changes(left, right):
     return fields, "observation_changed"
 
 
-def _first_difference(baseline, candidate):
+def _first_difference(baseline, candidate, frames):
     before, after = baseline["initial"], candidate["initial"]
     for position, (left, right) in enumerate(zip_longest(baseline["steps"], candidate["steps"])):
         fields, reason = _step_changes(left, right)
@@ -64,8 +67,8 @@ def _first_difference(baseline, candidate):
                 "action_index": position,
                 "reason": reason,
                 "changed_fields": fields,
-                "baseline": _transition(left, before),
-                "candidate": _transition(right, after),
+                "baseline": _transition(left, before, frames),
+                "candidate": _transition(right, after, frames),
             }
         before, after = left["after"], right["after"]
     count = len(baseline["steps"])
@@ -73,6 +76,8 @@ def _first_difference(baseline, candidate):
     right = {field: candidate[field] for field in _END}
     fields = _fields_changed(left, right)
     if fields:
+        if frames:
+            left["observation"], right["observation"] = before, after
         return count, {
             "action_index": count,
             "reason": "end_changed",
@@ -83,15 +88,18 @@ def _first_difference(baseline, candidate):
     return count, None
 
 
-def _reset_summary(episode):
+def _reset_summary(episode, frames):
     initial = episode["initial"]
-    return {
+    result = {
         "goal": episode["goal"],
         "observation_id": fingerprint(initial) if initial is not None else None,
     }
+    if frames:
+        result["observation"] = initial
+    return result
 
 
-def _reset_difference(before, after):
+def _reset_difference(before, after, frames):
     fields = ["goal"] if before["goal"] != after["goal"] else []
     left, right = before["initial"], after["initial"]
     if left is not None and right is not None:
@@ -103,20 +111,20 @@ def _reset_difference(before, after):
             "action_index": None,
             "reason": "reset_changed",
             "changed_fields": fields,
-            "baseline": _reset_summary(before),
-            "candidate": _reset_summary(after),
+            "baseline": _reset_summary(before, frames),
+            "candidate": _reset_summary(after, frames),
         }
     return None
 
 
-def _diagnose(row, before, after):
+def _diagnose(row, before, after, frames):
     left = before.get(row["baseline"]["case_id"]) if row["baseline"] is not None else None
     right = after.get(row["candidate"]["case_id"]) if row["candidate"] is not None else None
     prefix = difference = None
     if row["exclusion"] is None:
-        prefix, difference = _first_difference(left, right)
+        prefix, difference = _first_difference(left, right, frames)
     elif row["exclusion"] in _RESET_EXCLUSIONS and left is not None and right is not None:
-        difference = _reset_difference(left, right)
+        difference = _reset_difference(left, right, frames)
     return {**row, "common_prefix_steps": prefix, "first_difference": difference}
 
 
@@ -136,6 +144,7 @@ def diagnose_miniwob_runs(
     *,
     case_id: str | None = None,
     allow_partial=False,
+    include_frames=False,
 ) -> dict:
     """Locate the first changed action, observation, or outcome on each matched reset.
 
@@ -146,6 +155,7 @@ def diagnose_miniwob_runs(
         candidate_trace: Recorded candidate observations and outcomes.
         case_id: Optional planned or recorded case from either arm.
         allow_partial: Use the supplied suite plans when recorded episodes are pending.
+        include_frames: Include the full observations at a selected case's first difference.
 
     Returns:
         A reproducible diagnosis with exclusions and the shared sequence length per case.
@@ -155,6 +165,8 @@ def diagnose_miniwob_runs(
     """
     if case_id is not None:
         _label(case_id, "MiniWoB diagnostic case ID")
+    if type(include_frames) is not bool or (include_frames and case_id is None):
+        raise ValueError("MiniWoB diagnostic frames require an explicit case selection")
     comparison = compare_miniwob_runs(
         baseline_suite,
         baseline_trace,
@@ -166,7 +178,9 @@ def diagnose_miniwob_runs(
     before = {episode["id"]: episode for episode in baseline_trace["episodes"]}
     after = {episode["id"]: episode for episode in candidate_trace["episodes"]}
     cases = [
-        _diagnose(row, before, after) for row in comparison["cases"] if _selects_case(row, case_id)
+        _diagnose(row, before, after, include_frames)
+        for row in comparison["cases"]
+        if _selects_case(row, case_id)
     ]
     if not cases:
         raise ValueError(f"MiniWoB diagnostics have no planned or recorded case {case_id!r}")
@@ -194,4 +208,6 @@ def diagnose_miniwob_runs(
         },
         "cases": cases,
     }
+    if include_frames:
+        report["include_frames"] = True
     return {**report, "diagnostics_id": fingerprint(report)}
