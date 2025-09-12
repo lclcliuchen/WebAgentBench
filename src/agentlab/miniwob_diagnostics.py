@@ -1,8 +1,10 @@
 """Find the first behavioral difference between verified MiniWoB episodes."""
 
 from collections import Counter
+from copy import deepcopy
 from itertools import zip_longest
 
+from ._miniwob_tasks import TASKS
 from .miniwob import MiniWoBSuite
 from .miniwob_comparison import compare_miniwob_runs
 from .model import _label, fingerprint, json_text
@@ -33,13 +35,13 @@ def _transition(step, previous, frames):
         return None
     observed = step["after"]
     result = {
-        "action": step["action"],
+        "action": deepcopy(step["action"]),
         "previous_observation_id": fingerprint(previous),
         "observation_id": fingerprint(observed),
         **{field: observed[field] for field in _OUTCOME},
     }
     if frames:
-        result.update(previous_observation=previous, observation=observed)
+        result.update(previous_observation=deepcopy(previous), observation=deepcopy(observed))
     return result
 
 
@@ -77,7 +79,7 @@ def _first_difference(baseline, candidate, frames):
     fields = _fields_changed(left, right)
     if fields:
         if frames:
-            left["observation"], right["observation"] = before, after
+            left["observation"], right["observation"] = deepcopy(before), deepcopy(after)
         return count, {
             "action_index": count,
             "reason": "end_changed",
@@ -95,7 +97,7 @@ def _reset_summary(episode, frames):
         "observation_id": fingerprint(initial) if initial is not None else None,
     }
     if frames:
-        result["observation"] = initial
+        result["observation"] = deepcopy(initial)
     return result
 
 
@@ -143,6 +145,7 @@ def diagnose_miniwob_runs(
     candidate_trace: dict,
     *,
     case_id: str | None = None,
+    task: str | None = None,
     allow_partial=False,
     include_frames=False,
 ) -> dict:
@@ -154,6 +157,7 @@ def diagnose_miniwob_runs(
         candidate_suite: Original candidate case manifest.
         candidate_trace: Recorded candidate observations and outcomes.
         case_id: Optional planned or recorded case from either arm.
+        task: Optional official task family to include.
         allow_partial: Use the supplied suite plans when recorded episodes are pending.
         include_frames: Include the full observations at a selected case's first difference.
 
@@ -165,6 +169,8 @@ def diagnose_miniwob_runs(
     """
     if case_id is not None:
         _label(case_id, "MiniWoB diagnostic case ID")
+    if task is not None and (not isinstance(task, str) or task not in TASKS):
+        raise ValueError(f"Unknown MiniWoB diagnostic task {task!r}")
     if type(include_frames) is not bool or (include_frames and case_id is None):
         raise ValueError("MiniWoB diagnostic frames require an explicit case selection")
     comparison = compare_miniwob_runs(
@@ -180,9 +186,11 @@ def diagnose_miniwob_runs(
     cases = [
         _diagnose(row, before, after, include_frames)
         for row in comparison["cases"]
-        if _selects_case(row, case_id)
+        if (task is None or row["task"] == task) and _selects_case(row, case_id)
     ]
     if not cases:
+        if task is not None:
+            raise ValueError(f"MiniWoB diagnostics have no selected cases for task {task!r}")
         raise ValueError(f"MiniWoB diagnostics have no planned or recorded case {case_id!r}")
     excluded = Counter(row["exclusion"] for row in cases if row["exclusion"] is not None)
     reasons = Counter(
@@ -210,4 +218,50 @@ def diagnose_miniwob_runs(
     }
     if include_frames:
         report["include_frames"] = True
+    if task is not None:
+        report["selected_task"] = task
     return {**report, "diagnostics_id": fingerprint(report)}
+
+
+def verify_miniwob_diagnostics(
+    baseline_suite: MiniWoBSuite,
+    baseline_trace: dict,
+    candidate_suite: MiniWoBSuite,
+    candidate_trace: dict,
+    report: dict,
+) -> dict:
+    """Recompute a saved MiniWoB diagnostic report from both original records.
+
+    Args:
+        baseline_suite: Original baseline case manifest.
+        baseline_trace: Original baseline trace.
+        candidate_suite: Original candidate case manifest.
+        candidate_trace: Original candidate trace.
+        report: Saved diagnostic analysis including any case or task selection.
+
+    Returns:
+        The verified analysis identity and selected case coverage.
+
+    Raises:
+        ValueError: The report or either source differs from verified evidence.
+    """
+    if (
+        not isinstance(report, dict)
+        or report.get("format") != _FORMAT
+        or "selected_case_id" not in report
+        or type(report.get("allow_partial")) is not bool
+    ):
+        raise ValueError("Expected MiniWoB diagnostics with the original selection")
+    actual = diagnose_miniwob_runs(
+        baseline_suite,
+        baseline_trace,
+        candidate_suite,
+        candidate_trace,
+        case_id=report["selected_case_id"],
+        task=report.get("selected_task"),
+        allow_partial=report["allow_partial"],
+        include_frames=report.get("include_frames", False),
+    )
+    if json_text(report) != json_text(actual):
+        raise ValueError("MiniWoB diagnostics differ from the verified source trajectories")
+    return {field: actual[field] for field in ("diagnostics_id", "comparison_id", "coverage")}

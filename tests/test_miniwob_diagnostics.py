@@ -2,7 +2,7 @@ import unittest
 
 from test_miniwob_comparison import _case, _run
 
-from agentlab import diagnose_miniwob_runs
+from agentlab import diagnose_miniwob_runs, verify_miniwob_diagnostics
 from agentlab.model import fingerprint
 
 
@@ -108,3 +108,20 @@ class MiniWoBDiagnosticsTests(unittest.TestCase):
                 allow_partial=True,
                 case_id="unknown",
             )
+
+    def test_verifies_the_requested_task_and_rejects_modified_observations(self):
+        before = _run("baseline", _case("link", 42, task="click-link"), _case("button", 73))
+        after = _run("candidate", _case("link", 42, -1, task="click-link"), _case("button", 73))
+        report = diagnose_miniwob_runs(
+            *before, *after, task="click-link", case_id="link", include_frames=True
+        )
+        self.assertEqual(report["selected_task"], "click-link")
+        self.assertEqual(report["coverage"]["selected_cases"], 1)
+        verified = verify_miniwob_diagnostics(*before, *after, report)
+        self.assertEqual(verified["diagnostics_id"], report["diagnostics_id"])
+        report["cases"][0]["first_difference"]["candidate"]["observation"]["labels"] = ["modified"]
+        self.assertEqual(after[1]["episodes"][1]["steps"][0]["after"]["labels"], ["A", "B"])
+        report.pop("diagnostics_id")
+        report["diagnostics_id"] = fingerprint(report)
+        with self.assertRaisesRegex(ValueError, "differ from the verified source trajectories"):
+            verify_miniwob_diagnostics(*before, *after, report)
