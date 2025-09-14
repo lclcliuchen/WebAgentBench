@@ -196,6 +196,7 @@ from .miniwob_cohort import (
     verify_miniwob_cohort_audit,
 )
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
+from .miniwob_diagnostics import diagnose_miniwob_runs, verify_miniwob_diagnostics
 from .miniwob_execution_comparison import (
     compare_miniwob_execution,
     verify_miniwob_execution_comparison,
@@ -767,6 +768,13 @@ def _parser():
     miniwob_compare_verify = benchmark_commands.add_parser(
         "miniwob-compare-verify", help="recompute a saved MiniWoB comparison"
     )
+    miniwob_diagnose = benchmark_commands.add_parser(
+        "miniwob-diagnose",
+        help="find the first changed observation or action in verified MiniWoB runs",
+    )
+    miniwob_verify_diagnostics = benchmark_commands.add_parser(
+        "miniwob-verify-diagnostics", help="recompute a saved MiniWoB diagnostic report"
+    )
     miniwob_assess = benchmark_commands.add_parser(
         "miniwob-assess-quality",
         help="assess matched official outcomes against explicit requirements",
@@ -779,6 +787,8 @@ def _parser():
     for comparison in (
         miniwob_compare,
         miniwob_compare_verify,
+        miniwob_diagnose,
+        miniwob_verify_diagnostics,
         miniwob_assess,
         miniwob_verify_quality,
     ):
@@ -794,6 +804,19 @@ def _parser():
         help="report recorded results and pending planned cases",
     )
     miniwob_compare_verify.add_argument("report", type=Path)
+    miniwob_diagnose.add_argument("--case", dest="case_id", help="case ID in either source suite")
+    miniwob_diagnose.add_argument("--task", help="official task family")
+    miniwob_diagnose.add_argument(
+        "--frames",
+        action="store_true",
+        help="include first-difference observations for the selected case",
+    )
+    miniwob_diagnose.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="count cases pending in one or both planned suites",
+    )
+    miniwob_verify_diagnostics.add_argument("report", type=Path)
     miniwob_assess.add_argument(
         "--allow-partial", action="store_true", help="count pending planned cases as exclusions"
     )
@@ -2220,6 +2243,8 @@ def _benchmark(args):
     if command in (
         "miniwob-compare",
         "miniwob-compare-verify",
+        "miniwob-diagnose",
+        "miniwob-verify-diagnostics",
         "miniwob-assess-quality",
         "miniwob-verify-quality",
     ):
@@ -2231,6 +2256,16 @@ def _benchmark(args):
         )
         if command == "miniwob-compare-verify":
             return verify_miniwob_comparison(*evidence, load_browser_study_analysis(args.report))
+        if command == "miniwob-verify-diagnostics":
+            return verify_miniwob_diagnostics(*evidence, _read_json(args.report, _RUN_BYTES))
+        if command == "miniwob-diagnose":
+            return diagnose_miniwob_runs(
+                *evidence,
+                case_id=args.case_id,
+                task=args.task,
+                allow_partial=args.allow_partial,
+                include_frames=args.frames,
+            )
         if command == "miniwob-verify-quality":
             criteria = MiniWoBQualityCriteria.load(args.criteria)
             return verify_miniwob_quality(criteria, *evidence, _read_json(args.report, _RUN_BYTES))

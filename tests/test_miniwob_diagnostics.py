@@ -1,8 +1,14 @@
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
 
 from test_miniwob_comparison import _case, _run
 
 from agentlab import diagnose_miniwob_runs, verify_miniwob_diagnostics
+from agentlab.cli import main
 from agentlab.model import fingerprint
 
 
@@ -125,3 +131,26 @@ class MiniWoBDiagnosticsTests(unittest.TestCase):
         report["diagnostics_id"] = fingerprint(report)
         with self.assertRaisesRegex(ValueError, "differ from the verified source trajectories"):
             verify_miniwob_diagnostics(*before, *after, report)
+
+    def test_cli_round_trip_preserves_the_selected_case_frames(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        original = _run("baseline", _case("left", 42))
+        updated = _run("candidate", _different_action("right", 42))
+        arguments = []
+        for role, (suite, trace) in (("baseline", original), ("candidate", updated)):
+            suite_path, trace_path = root / f"{role}-suite.json", root / f"{role}-trace.json"
+            suite_path.write_text(json.dumps(suite.to_dict()))
+            trace_path.write_text(json.dumps(trace))
+            arguments.extend((str(suite_path), str(trace_path)))
+        with redirect_stdout(StringIO()) as stdout:
+            main(["benchmark", "miniwob-diagnose", *arguments, "--case", "left", "--frames"])
+        saved = root / "diagnostics.json"
+        saved.write_text(stdout.getvalue())
+        report = json.loads(stdout.getvalue())
+        self.assertTrue(report["include_frames"])
+        self.assertEqual(
+            report["cases"][0]["first_difference"]["candidate"]["observation"]["raw_reward"], -1
+        )
+        with redirect_stdout(StringIO()) as stdout:
+            main(["benchmark", "miniwob-verify-diagnostics", *arguments, str(saved)])
+        self.assertEqual(json.loads(stdout.getvalue())["diagnostics_id"], report["diagnostics_id"])
