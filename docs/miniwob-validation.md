@@ -618,6 +618,29 @@ arm. With `--details`, each row gives the planned case IDs alongside recorded
 outcomes. `miniwob-compare-verify` reads the saved partial selection from the
 report and recomputes it against the same four source files.
 
+## Find the first changed step
+
+The diagnostic compares action and observation sequences after pairing
+the cases on their observed resets. It reports the shared step prefix,
+the first changed field, and the reward at that step. It also describes
+a changed reset separately when the case cannot be paired.
+
+```sh
+agentlab benchmark miniwob-diagnose \
+  examples/miniwob/suite.json scratch/miniwob-run.json \
+  scratch/sealed-suite.json scratch/resumed-run.json \
+  --task enter-text > scratch/miniwob-diagnostics.json
+agentlab benchmark miniwob-verify-diagnostics \
+  examples/miniwob/suite.json scratch/miniwob-run.json \
+  scratch/sealed-suite.json scratch/resumed-run.json scratch/miniwob-diagnostics.json
+```
+
+Supply `--case` with a case ID from either run. With a selected case,
+`--frames` includes the recorded observations around its first difference.
+Action indices start at zero. A changed reset has no action index.
+For unfinished runs, pass the original plans and add `--allow-partial`
+to include pending cases. Verification reuses the recorded selection.
+
 ## Check a candidate against declared quality requirements
 
 Record the comparison requirements before evaluating the candidate.
