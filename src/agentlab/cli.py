@@ -197,6 +197,10 @@ from .miniwob_cohort import (
 )
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
 from .miniwob_diagnostics import diagnose_miniwob_runs, verify_miniwob_diagnostics
+from .miniwob_diagnostics_html import (
+    DEFAULT_MINIWOB_DIAGNOSTICS_HTML_BYTES,
+    write_miniwob_diagnostics_html,
+)
 from .miniwob_execution_comparison import (
     compare_miniwob_execution,
     verify_miniwob_execution_comparison,
@@ -775,6 +779,9 @@ def _parser():
     miniwob_verify_diagnostics = benchmark_commands.add_parser(
         "miniwob-verify-diagnostics", help="recompute a saved MiniWoB diagnostic report"
     )
+    miniwob_diagnostics_html = benchmark_commands.add_parser(
+        "miniwob-diagnostics-html", help="write an offline review of MiniWoB trajectory changes"
+    )
     miniwob_assess = benchmark_commands.add_parser(
         "miniwob-assess-quality",
         help="assess matched official outcomes against explicit requirements",
@@ -789,6 +796,7 @@ def _parser():
         miniwob_compare_verify,
         miniwob_diagnose,
         miniwob_verify_diagnostics,
+        miniwob_diagnostics_html,
         miniwob_assess,
         miniwob_verify_quality,
     ):
@@ -804,19 +812,24 @@ def _parser():
         help="report recorded results and pending planned cases",
     )
     miniwob_compare_verify.add_argument("report", type=Path)
-    miniwob_diagnose.add_argument("--case", dest="case_id", help="case ID in either source suite")
-    miniwob_diagnose.add_argument("--task", help="official task family")
+    for diagnostic in (miniwob_diagnose, miniwob_diagnostics_html):
+        diagnostic.add_argument("--case", dest="case_id", help="case ID in either source suite")
+        diagnostic.add_argument("--task", help="official task family")
+        diagnostic.add_argument(
+            "--allow-partial",
+            action="store_true",
+            help="count cases pending in one or both planned suites",
+        )
     miniwob_diagnose.add_argument(
         "--frames",
         action="store_true",
         help="include first-difference observations for the selected case",
     )
-    miniwob_diagnose.add_argument(
-        "--allow-partial",
-        action="store_true",
-        help="count cases pending in one or both planned suites",
-    )
     miniwob_verify_diagnostics.add_argument("report", type=Path)
+    miniwob_diagnostics_html.add_argument("output", type=Path)
+    miniwob_diagnostics_html.add_argument(
+        "--max-bytes", type=_nonnegative, default=DEFAULT_MINIWOB_DIAGNOSTICS_HTML_BYTES
+    )
     miniwob_assess.add_argument(
         "--allow-partial", action="store_true", help="count pending planned cases as exclusions"
     )
@@ -2245,6 +2258,7 @@ def _benchmark(args):
         "miniwob-compare-verify",
         "miniwob-diagnose",
         "miniwob-verify-diagnostics",
+        "miniwob-diagnostics-html",
         "miniwob-assess-quality",
         "miniwob-verify-quality",
     ):
@@ -2258,6 +2272,28 @@ def _benchmark(args):
             return verify_miniwob_comparison(*evidence, load_browser_study_analysis(args.report))
         if command == "miniwob-verify-diagnostics":
             return verify_miniwob_diagnostics(*evidence, _read_json(args.report, _RUN_BYTES))
+        if command == "miniwob-diagnostics-html":
+            _require_visual_output(
+                args.output,
+                (
+                    args.baseline_suite,
+                    args.baseline_trace,
+                    args.candidate_suite,
+                    args.candidate_trace,
+                ),
+                label="MiniWoB diagnostic review",
+            )
+            return _publish_html(
+                args.output,
+                lambda stream: write_miniwob_diagnostics_html(
+                    *evidence,
+                    stream,
+                    case_id=args.case_id,
+                    task=args.task,
+                    allow_partial=args.allow_partial,
+                    max_bytes=args.max_bytes,
+                ),
+            )
         if command == "miniwob-diagnose":
             return diagnose_miniwob_runs(
                 *evidence,

@@ -1,5 +1,6 @@
 """Render official MiniWoB trajectory differences for offline review."""
 
+from hashlib import sha256
 from html import escape
 from json import dumps
 from typing import TextIO
@@ -159,4 +160,8 @@ def write_miniwob_diagnostics_html(
     _review_metrics(output, report["coverage"])
     output.write("<h2>Cases</h2>")
     frames = sum(_review_case(output, row) for row in report["cases"])
-    return _finish_review(output, destination, report, case_id, frames)
+    receipt = _finish_review(output, destination, report, case_id, frames)
+    checksum = sha256()
+    for part in output.parts:
+        checksum.update(part.encode("utf-8"))
+    return {**receipt, "html_sha256": checksum.hexdigest()}
