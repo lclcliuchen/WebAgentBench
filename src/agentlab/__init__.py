@@ -160,6 +160,7 @@ from .miniwob_cohort import (
     verify_miniwob_cohort_audit,
 )
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
+from .miniwob_decisions import explain_miniwob_decision
 from .miniwob_diagnostics import diagnose_miniwob_runs, verify_miniwob_diagnostics
 from .miniwob_diagnostics_html import write_miniwob_diagnostics_html
 from .miniwob_execution_comparison import (
@@ -261,6 +262,7 @@ __all__ = [
     "compare_miniwob_execution",
     "compare_miniwob_runs",
     "diagnose_miniwob_runs",
+    "explain_miniwob_decision",
     "compile_miniwob_cohort",
     "decode_viewport_png",
     "diagnose_browsergym_model_runs",

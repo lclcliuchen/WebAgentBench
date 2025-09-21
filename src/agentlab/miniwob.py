@@ -1475,9 +1475,16 @@ def _act(page, instance, spec, action, frame, deadline, timeout_error):
             operation(timeout=_remaining(deadline))
 
 
+def _first_matching_rule(rules, frame, step):
+    return next(
+        ((index, rule) for index, rule in enumerate(rules) if rule.matches(frame, step)), None
+    )
+
+
 def _choose_action(case, goal, frame, steps, initial=None):
     if case.rules is not None:
-        return next((rule.action for rule in case.rules if rule.matches(frame, len(steps))), None)
+        selected = _first_matching_rule(case.rules, frame, len(steps))
+        return selected[1].action if selected is not None else None
     if case.actions is not None:
         return case.actions[len(steps)] if len(steps) < len(case.actions) else None
     mode = TASKS[case.task].context_mode
