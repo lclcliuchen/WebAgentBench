@@ -8,7 +8,7 @@ from .miniwob import (
     _Frame,
     replay_miniwob,
 )
-from .model import _label, fingerprint
+from .model import _label, fingerprint, json_text
 
 _FORMAT = "agentlab.miniwob-decision.v1"
 
@@ -97,3 +97,32 @@ def explain_miniwob_decision(
         "allow_partial": allow_partial,
     }
     return {**output, "decision_id": fingerprint(output)}
+
+
+def verify_miniwob_decision(suite: MiniWoBSuite, trace: dict, report: dict) -> dict:
+    """Recompute a recorded decision explanation from its original run.
+
+    Args:
+        suite: Original planned suite.
+        trace: Recorded source run.
+        report: Saved decision explanation including the selected case and step.
+
+    Returns:
+        The verified decision, run, case, and step identifiers.
+
+    Raises:
+        ValueError: The explanation differs from the verified action and observations.
+    """
+    if (
+        not isinstance(report, dict)
+        or report.get("format") != _FORMAT
+        or not {"case_id", "step"} <= report.keys()
+        or type(report.get("allow_partial")) is not bool
+    ):
+        raise ValueError("Expected a MiniWoB decision explanation with the original selection")
+    expected = explain_miniwob_decision(
+        suite, trace, report["case_id"], report["step"], allow_partial=report["allow_partial"]
+    )
+    if json_text(report) != json_text(expected):
+        raise ValueError("MiniWoB decision explanation differs from verified execution")
+    return {field: expected[field] for field in ("decision_id", "run_id", "case_id", "step")}

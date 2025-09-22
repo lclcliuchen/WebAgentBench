@@ -1,8 +1,14 @@
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
 
 from test_miniwob_comparison import _case, _run
 
-from agentlab import explain_miniwob_decision
+from agentlab import explain_miniwob_decision, verify_miniwob_decision
+from agentlab.cli import main
 from agentlab.model import fingerprint
 
 
@@ -75,3 +81,31 @@ class MiniWoBDecisionTests(unittest.TestCase):
                 explain_miniwob_decision(planned, initial, "executed", invalid, allow_partial=True)
         with self.assertRaisesRegex(ValueError, "has no case 'pending'"):
             explain_miniwob_decision(planned, initial, "pending", 0, allow_partial=True)
+
+    def test_reverification_does_not_trust_a_changed_rule_explanation(self):
+        suite, run = _run("rules", _rules_case())
+        report = explain_miniwob_decision(suite, run, "button", 0)
+        receipt = verify_miniwob_decision(suite, run, report)
+        self.assertEqual(receipt["decision_id"], report["decision_id"])
+        report["selection"]["evaluated_rules"][0]["matched"] = True
+        report.pop("decision_id")
+        report["decision_id"] = fingerprint(report)
+        with self.assertRaisesRegex(ValueError, "differs from verified execution"):
+            verify_miniwob_decision(suite, run, report)
+
+    def test_cli_emits_a_verifiable_explanation_for_the_exact_recorded_action(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        suite, trace = _run("rules", _rules_case())
+        manifest, run = directory / "suite.json", directory / "run.json"
+        manifest.write_text(json.dumps(suite.to_dict()))
+        run.write_text(json.dumps(trace))
+        sources = [str(manifest), str(run)]
+        with redirect_stdout(StringIO()) as stdout:
+            main(["benchmark", "miniwob-explain-decision", *sources, "button", "0"])
+        explanation = directory / "decision.json"
+        explanation.write_text(stdout.getvalue())
+        selected = json.loads(stdout.getvalue())
+        self.assertEqual(selected["selection"]["rule_index"], 1)
+        with redirect_stdout(StringIO()) as stdout:
+            main(["benchmark", "miniwob-verify-decision", *sources, str(explanation)])
+        self.assertEqual(json.loads(stdout.getvalue())["decision_id"], selected["decision_id"])

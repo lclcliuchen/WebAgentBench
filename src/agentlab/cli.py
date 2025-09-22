@@ -196,6 +196,7 @@ from .miniwob_cohort import (
     verify_miniwob_cohort_audit,
 )
 from .miniwob_comparison import compare_miniwob_runs, verify_miniwob_comparison
+from .miniwob_decisions import explain_miniwob_decision, verify_miniwob_decision
 from .miniwob_diagnostics import diagnose_miniwob_runs, verify_miniwob_diagnostics
 from .miniwob_diagnostics_html import (
     DEFAULT_MINIWOB_DIAGNOSTICS_HTML_BYTES,
@@ -733,6 +734,19 @@ def _parser():
     miniwob_replay.add_argument(
         "--rerun", action="store_true", help="repeat the recorded cases in Chromium"
     )
+    miniwob_explain_decision = benchmark_commands.add_parser(
+        "miniwob-explain-decision", help="show how a recorded MiniWoB policy selected an action"
+    )
+    miniwob_verify_decision = benchmark_commands.add_parser(
+        "miniwob-verify-decision", help="recompute a saved MiniWoB action explanation"
+    )
+    for decision in (miniwob_explain_decision, miniwob_verify_decision):
+        decision.add_argument("suite", type=Path)
+        decision.add_argument("trace", type=Path)
+    miniwob_explain_decision.add_argument("case_id")
+    miniwob_explain_decision.add_argument("step", type=_nonnegative, help="zero-based action index")
+    miniwob_explain_decision.add_argument("--allow-partial", action="store_true")
+    miniwob_verify_decision.add_argument("report", type=Path)
     miniwob_audit = benchmark_commands.add_parser(
         "miniwob-audit", help="verify pinned task registrations and local fixture files"
     )
@@ -2252,6 +2266,14 @@ def _benchmark(args):
             rerun=args.rerun,
             case_id=args.case_id,
             allow_partial=args.allow_partial,
+        )
+    if command in ("miniwob-explain-decision", "miniwob-verify-decision"):
+        suite = MiniWoBSuite.load(args.suite)
+        trace = load_miniwob_trace(args.trace)
+        if command == "miniwob-verify-decision":
+            return verify_miniwob_decision(suite, trace, _read_json(args.report, _RUN_BYTES))
+        return explain_miniwob_decision(
+            suite, trace, args.case_id, args.step, allow_partial=args.allow_partial
         )
     if command in (
         "miniwob-compare",
