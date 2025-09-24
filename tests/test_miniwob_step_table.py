@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from test_miniwob_comparison import _case, _run
 
-from agentlab import verify_miniwob_steps, write_miniwob_steps
+from agentlab import explain_miniwob_decision, verify_miniwob_steps, write_miniwob_steps
 from agentlab.cli import main
 from agentlab.model import fingerprint, json_text
 
@@ -71,6 +71,26 @@ class MiniWoBStepTableTests(unittest.TestCase):
         self.assertIsNone(first["reason"])
         self.assertEqual(second["reason"], "terminated")
         self.assertNotIn("initial", second)
+        self.assertNotIn("decision", second)
+
+    def test_decision_rows_match_standalone_explanations_and_reject_modified_selections(self):
+        suite, trace = _sample()
+        with tempfile.TemporaryDirectory() as scratch:
+            output = Path(scratch) / "decisions.jsonl"
+            options = {"allow_partial": True, "include_decisions": True}
+            receipt = write_miniwob_steps(suite, trace, output, **options)
+            rows = [json.loads(line) for line in output.read_bytes().splitlines()]
+            self.assertTrue(receipt["include_decisions"])
+            self.assertEqual(verify_miniwob_steps(suite, trace, output, **options), receipt)
+            for row in rows:
+                explained = explain_miniwob_decision(
+                    suite, trace, row["case_id"], row["step"], allow_partial=True
+                )
+                self.assertEqual(row["decision"], explained["selection"])
+            rows[0]["decision"]["script_index"] = 1
+            output.write_text("".join(json_text(row) + "\n" for row in rows))
+            with self.assertRaisesRegex(ValueError, "differs from recomputed evidence"):
+                verify_miniwob_steps(suite, trace, output, **options)
 
     def test_selected_pending_case_and_recorded_cutoff_have_distinct_receipts(self):
         suite, trace = _sample()
