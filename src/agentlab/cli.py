@@ -1018,6 +1018,11 @@ def _parser():
         table_command.add_argument("--allow-partial", action="store_true")
     for step_command in (miniwob_steps, miniwob_verify_steps):
         step_command.add_argument("--case", dest="case_id", help="limit the table to this case")
+        step_command.add_argument(
+            "--decisions",
+            action="store_true",
+            help="include the verified policy selection for each action",
+        )
     return parser
 
 
@@ -2413,7 +2418,11 @@ def _benchmark(args):
     if command in ("miniwob-steps", "miniwob-verify-steps"):
         suite = MiniWoBSuite.load(args.suite)
         trace = load_miniwob_trace(args.trace)
-        options = {"case_id": args.case_id, "allow_partial": args.allow_partial}
+        options = {
+            "case_id": args.case_id,
+            "allow_partial": args.allow_partial,
+            "include_decisions": args.decisions,
+        }
         if command == "miniwob-steps":
             _require_visual_output(args.table, (args.suite, args.trace), label="MiniWoB step table")
             return write_miniwob_steps(suite, trace, args.table, **options)

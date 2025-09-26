@@ -138,14 +138,19 @@ class MiniWoBStepTableTests(unittest.TestCase):
             manifest.write_text(json_text(suite.to_dict()), encoding="ascii")
             source.write_text(json_text(trace), encoding="ascii")
             args = [str(manifest), str(source), str(table), "--allow-partial"]
+            selection = ["--case", "enter", "--decisions"]
             with redirect_stdout(StringIO()) as exported:
-                main(["benchmark", "miniwob-steps", *args, "--case", "enter"])
+                main(["benchmark", "miniwob-steps", *args, *selection])
             with redirect_stdout(StringIO()) as verified:
-                main(["benchmark", "miniwob-verify-steps", *args, "--case", "enter"])
+                main(["benchmark", "miniwob-verify-steps", *args, *selection])
             self.assertEqual(json.loads(exported.getvalue()), json.loads(verified.getvalue()))
             first = json.loads(table.read_bytes().splitlines()[0])
             self.assertEqual(first["selected_case_id"], "enter")
+            self.assertEqual(first["decision"]["script_index"], 0)
             with redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit) as exited:
-                main(["benchmark", "miniwob-verify-steps", *args])
+                main(["benchmark", "miniwob-verify-steps", *args, "--decisions"])
             self.assertEqual(exited.exception.code, 2)
             self.assertIn("differs from recomputed evidence", error.getvalue())
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as missing:
+                main(["benchmark", "miniwob-verify-steps", *args, "--case", "enter"])
+            self.assertEqual(missing.exception.code, 2)
