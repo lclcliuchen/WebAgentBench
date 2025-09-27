@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "name": "official-miniwob-policy-decisions",
+  "cases": [
+    {
+      "id": "reference-button",
+      "task": "click-button",
+      "seed": 42,
+      "max_actions": 1,
+      "timeout_ms": 6500,
+      "policy": {"type": "reference"}
+    },
+    {
+      "id": "script-button",
+      "task": "click-button",
+      "seed": 42,
+      "max_actions": 1,
+      "timeout_ms": 6500,
+      "policy": {"type": "script", "actions": [{"type": "click", "label": "Submit"}]}
+    },
+    {
+      "id": "rule-enter",
+      "task": "enter-text",
+      "seed": 42,
+      "max_actions": 2,
+      "timeout_ms": 6500,
+      "policy": {
+        "type": "rules",
+        "rules": [
+          {
+            "when": [{"type": "value", "text": "Ashlea"}],
+            "action": {"type": "submit"}
+          },
+          {
+            "when": [{"type": "step", "index": 0}],
+            "action": {"type": "fill", "text": "Ashlea"}
+          }
+        ]
+      }
+    }
+  ]
+}

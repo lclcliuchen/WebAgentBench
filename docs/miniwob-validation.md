@@ -570,6 +570,33 @@ receipt. Pending cases are visible in the per-case table. Verification
 streams the expected rows in order and checks their exact bytes. In Python,
 use `write_miniwob_steps` and `verify_miniwob_steps` with the same options.
 
+## Explain a recorded policy decision
+
+The example uses a built-in reference policy, a fixed script, and typed
+observation rules. Its rule-based case fills the requested text while the
+field is empty and submits when the field matches. [Decision suite](../examples/miniwob/decision-suite.json)
+
+```sh
+mkdir -p scratch/decisions
+suite=examples/miniwob/decision-suite.json
+agentlab benchmark miniwob "$suite" --assets "$MINIWOB_HTML" > scratch/decisions/run.json
+agentlab benchmark miniwob-explain-decision "$suite" scratch/decisions/run.json \
+  rule-enter 1 > scratch/decisions/submit.json
+agentlab benchmark miniwob-verify-decision "$suite" scratch/decisions/run.json \
+  scratch/decisions/submit.json
+agentlab benchmark miniwob-steps "$suite" scratch/decisions/run.json \
+  scratch/decisions/steps.jsonl --decisions
+agentlab benchmark miniwob-verify-steps "$suite" scratch/decisions/run.json \
+  scratch/decisions/steps.jsonl --decisions
+```
+
+Each explanation records the policy identity, the selected action, and
+the observation hashes around the action. For rules it lists the evaluated
+conditions in order and the first matching rule. Step and rule indices
+start at zero. Add `--allow-partial` to review completed actions in
+a checkpoint. Explanation, verification, and table export use existing
+records and run with the Python standard library.
+
 ## Compare matched runs
 
 Compare two saved run records with their original suite manifests. The
@@ -640,6 +667,18 @@ Supply `--case` with a case ID from either run. With a selected case,
 Action indices start at zero. A changed reset has no action index.
 For unfinished runs, pass the original plans and add `--allow-partial`
 to include pending cases. Verification reuses the recorded selection.
+
+For an offline view with the two outcomes side by side, save an HTML
+review. Selecting a case includes its observations around the first
+change or the differing reset. The receipt gives the report ID and the
+HTML file checksum.
+
+```sh
+agentlab benchmark miniwob-diagnostics-html \
+  examples/miniwob/suite.json scratch/miniwob-run.json \
+  scratch/sealed-suite.json scratch/resumed-run.json scratch/trajectory-review.html \
+  --case text-failure
+```
 
 ## Check a candidate against declared quality requirements
 
