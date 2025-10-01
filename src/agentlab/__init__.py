@@ -173,7 +173,7 @@ from .miniwob_quality import (
     verify_miniwob_quality,
 )
 from .miniwob_registry import audit_miniwob_registry
-from .miniwob_repeats import audit_miniwob_repeats
+from .miniwob_repeats import audit_miniwob_repeats, verify_miniwob_repeat_audit
 from .miniwob_shards import merge_miniwob_traces, partition_miniwob_suite
 from .miniwob_step_table import verify_miniwob_steps, write_miniwob_steps
 from .miniwob_store import MiniWoBRunStore
@@ -321,6 +321,7 @@ __all__ = [
     "verify_miniwob_decision",
     "verify_miniwob_execution_comparison",
     "verify_miniwob_quality",
+    "verify_miniwob_repeat_audit",
     "verify_miniwob_steps",
     "write_browser_report",
     "write_browsergym_review_ui",

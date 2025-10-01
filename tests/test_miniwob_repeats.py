@@ -1,8 +1,15 @@
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
 
 from test_miniwob_comparison import RUNTIME, _case, _run
 
-from agentlab import audit_miniwob_repeats
+from agentlab import audit_miniwob_repeats, verify_miniwob_repeat_audit
+from agentlab.cli import main
+from agentlab.model import fingerprint
 
 
 class MiniWoBRepeatAuditTests(unittest.TestCase):
@@ -63,3 +70,53 @@ class MiniWoBRepeatAuditTests(unittest.TestCase):
             audit_miniwob_repeats(suite, [trace])
         with self.assertRaisesRegex(ValueError, "accepts at most 32 input archives"):
             audit_miniwob_repeats(suite, [trace] * 33)
+
+    def test_verification_rechecks_input_occurrences_and_rejects_rehashed_totals(self):
+        suite, old = _run("repeats", _case("a", 42))
+        _, changed = _run("repeats", _case("a", 42, -1))
+        report = audit_miniwob_repeats(suite, [old, old, changed], details=True)
+        receipt = verify_miniwob_repeat_audit(suite, [changed, old, old], report)
+        self.assertEqual(receipt["audit_id"], report["audit_id"])
+        with self.assertRaisesRegex(ValueError, "differs from its verified input archives"):
+            verify_miniwob_repeat_audit(suite, [old, changed], report)
+        report["overall"]["cases_with_outcome_variation_at_same_reset"] = 0
+        report.pop("audit_id")
+        report["audit_id"] = fingerprint(report)
+        with self.assertRaisesRegex(ValueError, "differs from its verified input archives"):
+            verify_miniwob_repeat_audit(suite, [old, old, changed], report)
+
+    def test_cli_round_trip_reads_distinct_archive_files_in_any_order(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        suite, one = _run("repeats", _case("a", 42))
+        _, two = _run("repeats", _case("a", 42, -1))
+        plan, first, second = (root / name for name in ("suite.json", "first.json", "second.json"))
+        for path, content in ((plan, suite.to_dict()), (first, one), (second, two)):
+            path.write_text(json.dumps(content))
+        with redirect_stdout(StringIO()) as stdout:
+            main(
+                [
+                    "benchmark",
+                    "miniwob-audit-repeats",
+                    str(plan),
+                    str(first),
+                    str(second),
+                    "--details",
+                ]
+            )
+        report = root / "audit.json"
+        report.write_text(stdout.getvalue())
+        audit = json.loads(stdout.getvalue())
+        with redirect_stdout(StringIO()) as stdout:
+            main(
+                [
+                    "benchmark",
+                    "miniwob-verify-repeat-audit",
+                    str(plan),
+                    str(report),
+                    str(second),
+                    str(first),
+                ]
+            )
+        receipt = json.loads(stdout.getvalue())
+        self.assertEqual(receipt["audit_id"], audit["audit_id"])
+        self.assertEqual(receipt["overall"]["cases_with_outcome_variation_at_same_reset"], 1)

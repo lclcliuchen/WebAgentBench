@@ -212,6 +212,7 @@ from .miniwob_quality import (
     verify_miniwob_quality,
 )
 from .miniwob_registry import audit_miniwob_registry
+from .miniwob_repeats import audit_miniwob_repeats, verify_miniwob_repeat_audit
 from .miniwob_shards import merge_miniwob_traces, partition_miniwob_suite
 from .miniwob_step_table import verify_miniwob_steps, write_miniwob_steps
 from .miniwob_store import (
@@ -751,6 +752,20 @@ def _parser():
         "miniwob-audit", help="verify pinned task registrations and local fixture files"
     )
     miniwob_audit.add_argument("--assets", type=Path, help="validate a local MiniWoB HTML root")
+    miniwob_audit_repeats = benchmark_commands.add_parser(
+        "miniwob-audit-repeats",
+        help="audit reset and outcome variation across official MiniWoB runs",
+    )
+    miniwob_verify_repeat_audit = benchmark_commands.add_parser(
+        "miniwob-verify-repeat-audit", help="recompute a saved MiniWoB repeatability audit"
+    )
+    for repeat in (miniwob_audit_repeats, miniwob_verify_repeat_audit):
+        repeat.add_argument("suite", type=Path)
+    miniwob_verify_repeat_audit.add_argument("report", type=Path)
+    for repeat in (miniwob_audit_repeats, miniwob_verify_repeat_audit):
+        repeat.add_argument("traces", type=Path, nargs="+")
+    miniwob_audit_repeats.add_argument("--details", action="store_true")
+    miniwob_audit_repeats.add_argument("--allow-partial", action="store_true")
     miniwob_compile_cohort = benchmark_commands.add_parser(
         "miniwob-compile-cohort", help="expand a case template across selected official seeds"
     )
@@ -2248,6 +2263,14 @@ def _benchmark(args):
         return run_miniwob(MiniWoBSuite.load(args.suite), args.assets)
     if command == "miniwob-audit":
         return audit_miniwob_registry(args.assets)
+    if command in ("miniwob-audit-repeats", "miniwob-verify-repeat-audit"):
+        suite = MiniWoBSuite.load(args.suite)
+        traces = (load_miniwob_trace(path) for path in args.traces)
+        if command == "miniwob-verify-repeat-audit":
+            return verify_miniwob_repeat_audit(suite, traces, _read_json(args.report, _RUN_BYTES))
+        return audit_miniwob_repeats(
+            suite, traces, allow_partial=args.allow_partial, details=args.details
+        )
     if command in ("miniwob-compile-cohort", "miniwob-verify-cohort"):
         template = MiniWoBSuite.load(args.template)
         if command == "miniwob-compile-cohort":

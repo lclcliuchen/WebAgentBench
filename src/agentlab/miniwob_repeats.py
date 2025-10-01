@@ -168,3 +168,35 @@ def audit_miniwob_repeats(
     if details:
         report["cases"] = rows
     return {**report, "audit_id": fingerprint(report)}
+
+
+def verify_miniwob_repeat_audit(suite: MiniWoBSuite, traces: Iterable[dict], report: dict) -> dict:
+    """Recompute a saved repeat audit from every original archive.
+
+    Args:
+        suite: Original suite shared by all runs.
+        traces: Original verified traces, including repeated occurrences.
+        report: Saved repeatability audit with its original options.
+
+    Returns:
+        The verified audit identity and input and episode coverage.
+
+    Raises:
+        ValueError: The report or source evidence differs from the recomputed audit.
+    """
+    if (
+        not isinstance(report, dict)
+        or report.get("format") != _FORMAT
+        or type(report.get("allow_partial")) is not bool
+        or type(report.get("details")) is not bool
+    ):
+        raise ValueError("Expected a MiniWoB repeat audit with the original options")
+    expected = audit_miniwob_repeats(
+        suite, traces, allow_partial=report["allow_partial"], details=report["details"]
+    )
+    if json_text(report) != json_text(expected):
+        raise ValueError("MiniWoB repeat audit differs from its verified input archives")
+    return {
+        field: expected[field]
+        for field in ("audit_id", "suite_id", "archive_occurrences", "distinct_run_ids", "overall")
+    }
