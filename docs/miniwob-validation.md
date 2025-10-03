@@ -645,6 +645,27 @@ arm. With `--details`, each row gives the planned case IDs alongside recorded
 outcomes. `miniwob-compare-verify` reads the saved partial selection from the
 report and recomputes it against the same four source files.
 
+## Audit repeated runs
+
+Run the same suite again with the same pinned runtime. The audit compares
+the verified observations and outcomes at each seed. It reports changes to
+the reset separately from outcome and trajectory changes at a shared reset.
+
+```sh
+agentlab benchmark miniwob "$suite" --assets "$MINIWOB_HTML" > scratch/decisions/repeat.json
+agentlab benchmark miniwob-audit-repeats "$suite" scratch/decisions/run.json \
+  scratch/decisions/repeat.json --details > scratch/decisions/repeat-audit.json
+agentlab benchmark miniwob-verify-repeat-audit "$suite" scratch/decisions/repeat-audit.json \
+  scratch/decisions/repeat.json scratch/decisions/run.json
+```
+
+This walkthrough uses the policy decision suite and directory created in
+the earlier decision example. The audit can read between two and 32 run
+records in any order. It counts input occurrences and distinct trace IDs
+separately, so two identical records have one trace ID. With
+`--allow-partial`, each planned case includes an explicit count of missing
+episodes. `--details` includes reset and outcome counts for every case.
+
 ## Find the first changed step
 
 The diagnostic compares action and observation sequences after pairing
