@@ -4,11 +4,12 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 
 from ._miniwob_tasks import MINIWOB_REVISION
+from .browser_repeats import _MAX_ARCHIVES, _case_summary, _coverage
 from .miniwob import MiniWoBSuite, _episode_outcome, replay_miniwob
 from .model import fingerprint, json_text
 
 _FORMAT = "agentlab.miniwob-repeat-audit.v1"
-_MAX_ARCHIVES = 32
+_OUTCOME_FIELDS = ("status", "raw_reward", "reason")
 
 
 def _receipts(suite, traces, allow_partial):
@@ -31,9 +32,7 @@ def _receipts(suite, traces, allow_partial):
                 (
                     outcome["reset_id"],
                     fingerprint(episode),
-                    outcome["status"],
-                    outcome["raw_reward"],
-                    outcome["reason"],
+                    tuple(outcome[field] for field in _OUTCOME_FIELDS),
                 )
             )
     if sum(archives.values()) < 2:
@@ -43,83 +42,6 @@ def _receipts(suite, traces, allow_partial):
         for run_id in sorted(archives)
     ]
     return runtime, sources, observations
-
-
-def _reset_groups(observations):
-    groups = defaultdict(list)
-    for reset_id, identity, state, reward, reason in observations:
-        groups[reset_id].append((identity, state, reward, reason))
-    result = []
-    for reset, entries in sorted(groups.items(), key=lambda item: item[0] or ""):
-        trajectories = Counter(identity for identity, *_ in entries)
-        outcomes = Counter((state, reward, reason) for _, state, reward, reason in entries)
-        result.append(
-            {
-                "reset_id": reset,
-                "episodes": len(entries),
-                "trajectories": [
-                    {"episode_id": identity, "occurrences": count}
-                    for identity, count in sorted(trajectories.items())
-                ],
-                "outcomes": [
-                    {"status": state, "raw_reward": reward, "reason": reason, "occurrences": count}
-                    for (state, reward, reason), count in sorted(
-                        outcomes.items(), key=lambda item: json_text(item[0])
-                    )
-                ],
-            }
-        )
-    return result
-
-
-def _case_summary(case, observations, total, details):
-    recorded = len(observations)
-    groups = _reset_groups(observations)
-    observed = [group for group in groups if group["reset_id"] is not None]
-    repeated = any(group["episodes"] > 1 for group in observed)
-    result = {
-        "case_id": case.identifier,
-        "task": case.task,
-        "seed": case.seed,
-        "recorded_episodes": recorded,
-        "missing_episodes": total - recorded,
-        "unobserved_resets": sum(
-            group["episodes"] for group in groups if group["reset_id"] is None
-        ),
-        "observed_reset_variants": len(observed),
-        "repeated_observed_reset": repeated,
-        "trajectory_variation_at_same_reset": any(
-            len(group["trajectories"]) > 1 for group in observed
-        ),
-        "outcome_variation_at_same_reset": any(len(group["outcomes"]) > 1 for group in observed),
-        "identical_recorded_episodes": (
-            recorded == total
-            and repeated
-            and len(groups) == 1
-            and len(groups[0]["trajectories"]) == 1
-        ),
-    }
-    if details:
-        result["resets"] = groups
-    return result
-
-
-def _coverage(rows):
-    return {
-        "planned_cases": len(rows),
-        "recorded_episodes": sum(row["recorded_episodes"] for row in rows),
-        "missing_episodes": sum(row["missing_episodes"] for row in rows),
-        "cases_with_unobserved_resets": sum(row["unobserved_resets"] > 0 for row in rows),
-        "cases_with_repeated_resets": sum(row["repeated_observed_reset"] for row in rows),
-        "cases_with_reset_variation": sum(row["observed_reset_variants"] > 1 for row in rows),
-        "cases_with_trajectory_variation_at_same_reset": sum(
-            row["trajectory_variation_at_same_reset"] for row in rows
-        ),
-        "cases_with_outcome_variation_at_same_reset": sum(
-            row["outcome_variation_at_same_reset"] for row in rows
-        ),
-        "cases_with_identical_episodes": sum(row["identical_recorded_episodes"] for row in rows),
-    }
 
 
 def audit_miniwob_repeats(
@@ -147,7 +69,14 @@ def audit_miniwob_repeats(
     runtime, sources, observations = _receipts(suite, traces, allow_partial)
     total = sum(source["occurrences"] for source in sources)
     rows = [
-        _case_summary(case, observations[case.identifier], total, details) for case in suite.cases
+        _case_summary(
+            {"case_id": case.identifier, "task": case.task, "seed": case.seed},
+            observations[case.identifier],
+            total,
+            details,
+            _OUTCOME_FIELDS,
+        )
+        for case in suite.cases
     ]
     tasks = defaultdict(list)
     for row in rows:
