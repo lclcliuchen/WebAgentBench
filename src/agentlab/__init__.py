@@ -135,7 +135,7 @@ from .browsergym_quality import (
     assess_browsergym_quality,
     verify_browsergym_quality,
 )
-from .browsergym_repeats import audit_browsergym_repeats
+from .browsergym_repeats import audit_browsergym_repeats, verify_browsergym_repeat_audit
 from .browsergym_review_ui import write_browsergym_review_ui
 from .browsergym_step_table import verify_browsergym_steps, write_browsergym_steps
 from .browsergym_store import BrowserGymRunStore
@@ -309,6 +309,7 @@ __all__ = [
     "verify_browsergym_protocol_audit",
     "verify_browsergym_protocol_inference",
     "verify_browsergym_quality",
+    "verify_browsergym_repeat_audit",
     "verify_browsergym_steps",
     "verify_browsergym_study",
     "verify_browsergym_study_arm",

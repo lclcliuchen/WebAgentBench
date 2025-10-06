@@ -8,7 +8,7 @@ from .browsergym import BrowserGymTrace, _validated_evidence
 from .browsergym_comparison import _ENVIRONMENT_FIELDS, _outcome
 from .browsergym_merge import _require_suite_subset
 from .browsergym_suite import BrowserGymSuite
-from .model import fingerprint
+from .model import fingerprint, json_text
 
 _FORMAT = "agentlab.browsergym-repeat-audit.v1"
 _OUTCOME_FIELDS = ("status", "reward", "terminated", "truncated", "dataset_grade", "end")
@@ -120,3 +120,45 @@ def audit_browsergym_repeats(
     if details:
         report["cases"] = rows
     return {**report, "audit_id": fingerprint(report)}
+
+
+def verify_browsergym_repeat_audit(
+    traces: Iterable[BrowserGymTrace],
+    report: dict,
+    *,
+    planned_suite: BrowserGymSuite | None = None,
+) -> dict:
+    """Recompute a saved BrowserGym repeat audit against its source archives.
+
+    Args:
+        traces: All original archives including repeated input occurrences.
+        report: Recorded repeatability audit and original selection.
+        planned_suite: Original case plan if used to include pending cases.
+
+    Returns:
+        The verified audit, suite, and episode coverage.
+
+    Raises:
+        ValueError: The report differs from the original planned suite and verified archives.
+    """
+    if (
+        not isinstance(report, dict)
+        or report.get("format") != _FORMAT
+        or type(report.get("details")) is not bool
+    ):
+        raise ValueError("Expected a BrowserGym repeat audit with its original options")
+    actual = audit_browsergym_repeats(
+        traces, planned_suite=planned_suite, details=report["details"]
+    )
+    if json_text(report) != json_text(actual):
+        raise ValueError("BrowserGym repeat audit differs from its verified input archives")
+    return {
+        field: actual[field]
+        for field in (
+            "audit_id",
+            "suite_id",
+            "archive_occurrences",
+            "distinct_trace_ids",
+            "overall",
+        )
+    }

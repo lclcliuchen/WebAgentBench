@@ -156,6 +156,7 @@ from .browsergym_quality import (
     assess_browsergym_quality,
     verify_browsergym_quality,
 )
+from .browsergym_repeats import audit_browsergym_repeats, verify_browsergym_repeat_audit
 from .browsergym_review_ui import (
     DEFAULT_BROWSERGYM_REVIEW_UI_BYTES,
     write_browsergym_review_ui,
@@ -580,6 +581,20 @@ def _parser():
     browsergym_verify_quality = benchmark_commands.add_parser(
         "browsergym-verify-quality", help="recompute a saved BrowserGym quality assessment"
     )
+    browsergym_audit_repeats = benchmark_commands.add_parser(
+        "browsergym-audit-repeats",
+        help="audit BrowserGym resets trajectories and grades across runs",
+    )
+    browsergym_verify_repeat_audit = benchmark_commands.add_parser(
+        "browsergym-verify-repeat-audit", help="recompute a saved BrowserGym repeatability audit"
+    )
+    browsergym_verify_repeat_audit.add_argument("report", type=Path)
+    for repeat in (browsergym_audit_repeats, browsergym_verify_repeat_audit):
+        repeat.add_argument("traces", type=Path, nargs="+")
+        repeat.add_argument(
+            "--suite", type=Path, help="original suite for partial archive coverage"
+        )
+    browsergym_audit_repeats.add_argument("--details", action="store_true")
     for quality in (browsergym_assess, browsergym_verify_quality):
         quality.add_argument("criteria", type=Path)
         quality.add_argument(
@@ -2221,6 +2236,14 @@ def _benchmark(args):
         return compare_browsergym_traces(
             baseline, candidate, confidence=args.confidence, details=args.details
         )
+    if command in ("browsergym-audit-repeats", "browsergym-verify-repeat-audit"):
+        traces = (BrowserGymTrace.load(path) for path in args.traces)
+        planned = BrowserGymSuite.load(args.suite) if args.suite is not None else None
+        if command == "browsergym-verify-repeat-audit":
+            return verify_browsergym_repeat_audit(
+                traces, _read_json(args.report, _RUN_BYTES), planned_suite=planned
+            )
+        return audit_browsergym_repeats(traces, planned_suite=planned, details=args.details)
     if command in ("browsergym-assess-quality", "browsergym-verify-quality"):
         criteria = BrowserGymQualityCriteria.load(args.criteria)
         baseline = BrowserGymTrace.load(args.baseline)

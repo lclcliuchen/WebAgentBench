@@ -1,12 +1,22 @@
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from dataclasses import replace
+from io import StringIO
+from pathlib import Path
 
 from test_browsergym import _cutoff_trace
 from test_browsergym_comparison import _reframe, _terminal_trace
 
-from agentlab import BrowserGymSuite, audit_browsergym_repeats
+from agentlab import (
+    BrowserGymSuite,
+    audit_browsergym_repeats,
+    verify_browsergym_repeat_audit,
+)
 from agentlab.browsergym import _identity
-from agentlab.model import json_text
+from agentlab.cli import main
+from agentlab.model import fingerprint, json_text
 
 
 class BrowserGymRepeatAuditTests(unittest.TestCase):
@@ -59,3 +69,35 @@ class BrowserGymRepeatAuditTests(unittest.TestCase):
         other_runtime = replace(accepted, _report=json_text(changed))
         with self.assertRaisesRegex(ValueError, "matching dataset, plan, viewport, and runtime"):
             audit_browsergym_repeats([accepted, other_runtime])
+
+    def test_reverification_rejects_changed_coverage_and_rehashed_episode_claims(self):
+        trace = _cutoff_trace()
+        report = audit_browsergym_repeats([trace, trace], details=True)
+        receipt = verify_browsergym_repeat_audit([trace, trace], report)
+        self.assertEqual(receipt["audit_id"], report["audit_id"])
+        report["overall"]["cases_with_identical_episodes"] = 0
+        report.pop("audit_id")
+        report["audit_id"] = fingerprint(report)
+        with self.assertRaisesRegex(ValueError, "differs from its verified input archives"):
+            verify_browsergym_repeat_audit([trace, trace], report)
+
+    def test_cli_reverifies_repeat_archives_with_explicit_planned_cases(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        trace = _cutoff_trace()
+        case = trace.suite.cases[0]
+        planned = BrowserGymSuite(trace.plan.id, (case, replace(case, case_id="pending")))
+        first, second, suite = (root / name for name in ("first.json", "second.json", "suite.json"))
+        trace.save(first)
+        trace.save(second)
+        suite.write_text(json.dumps(planned.to_dict()))
+        inputs = [str(first), str(second), "--suite", str(suite)]
+        with redirect_stdout(StringIO()) as stdout:
+            main(["benchmark", "browsergym-audit-repeats", *inputs, "--details"])
+        report = root / "repeat-audit.json"
+        report.write_text(stdout.getvalue())
+        verified = json.loads(stdout.getvalue())
+        with redirect_stdout(StringIO()) as stdout:
+            main(["benchmark", "browsergym-verify-repeat-audit", str(report), *inputs])
+        receipt = json.loads(stdout.getvalue())
+        self.assertEqual(receipt["audit_id"], verified["audit_id"])
+        self.assertEqual(receipt["overall"]["missing_episodes"], 2)
