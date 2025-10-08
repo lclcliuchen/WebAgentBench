@@ -82,6 +82,29 @@ content checksum and verification independently recomputes the saved report
 with its original options. Use `browsergym-replay --rerun` when you need to
 repeat Chromium execution against the sealed fixture bytes.
 
+## Audit repeated executions
+
+Repeat the original suite with its unchanged policies to check whether
+the same seeds reproduce the same starting screenshots, actions, and
+outcomes. The audit counts native outcomes and benchmark dataset grades
+using the sealed dataset in each verified trace.
+
+```sh
+agentlab benchmark browsergym "$fixtures/dataset.json" "$fixtures/plan.json" \
+  "$fixtures/suite.json" "$work/repeated-baseline.json" > /dev/null
+agentlab benchmark browsergym-audit-repeats "$work/baseline.json" "$work/repeated-baseline.json" \
+  --details > "$work/repeatability.json"
+agentlab benchmark browsergym-verify-repeat-audit "$work/repeatability.json" \
+  "$work/repeated-baseline.json" "$work/baseline.json"
+```
+
+Give `--suite` with the complete original suite when auditing partial
+archives. Cases pending in any archive count toward missing episodes.
+Reapplying the audit to the same archives in a different order preserves
+the audit ID. Identical trace IDs and input occurrences have separate
+counts, and the report identifies reset variation separately from
+different outcomes or trajectories at one observed reset.
+
 ## Apply declared quality requirements
 
 The example criteria require all five cases and three seeds in the shared
