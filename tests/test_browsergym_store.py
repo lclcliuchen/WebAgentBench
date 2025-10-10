@@ -468,12 +468,71 @@ class BrowserGymStoreTests(unittest.TestCase):
                     "--shard",
                     "1/2",
                     "--details",
+                    "--cases",
                 ]
             )
         report = json.loads(stdout.getvalue())
-        self.assertEqual(report, self.store.execution_report(shard=(1, 2), details=True))
+        self.assertEqual(
+            report, self.store.execution_report(shard=(1, 2), details=True, include_cases=True)
+        )
         self.assertEqual([row["case_id"] for row in report["attempts"]], ["second-cutoff"])
+        self.assertEqual([row["case_id"] for row in report["cases"]], ["second-cutoff"])
         self.assertEqual(self.path.read_bytes(), prior)
+
+    def test_case_execution_evidence_covers_import_retry_cancellation_and_pending(self):
+        first, second = self.suite.cases
+        self.suite = replace(
+            self.suite,
+            cases=(
+                *self.suite.cases,
+                replace(first, case_id="cancelled"),
+                replace(first, case_id="pending"),
+            ),
+        )
+        self.initialize()
+        self.store.import_trace(self.trace)
+        self.store.cancel(self.store.jobs()["jobs"][2]["job_id"])
+        with patch(
+            "agentlab.browsergym_store.monotonic_ns", side_effect=[0, 33_000, 33_000, 121_000]
+        ):
+            with patch.object(
+                self, "execute", side_effect=_BrowserGymCaseError("deadline", "timeout")
+            ):
+                self.assertEqual(self.store.run(limit=1)["failed"], 1)
+            self.assertEqual(self.store.run(limit=1, retry_failed=True)["completed"], 1)
+        with BrowserGymRunStore(self.path, readonly=True) as reader:
+            report = reader.execution_report(include_cases=True)
+            default = reader.execution_report()
+            self.assertEqual(
+                reader.execution_report(shard=(1, 2), include_cases=True)["cases"],
+                report["cases"][1::2],
+            )
+            with self.assertRaisesRegex(ValueError, "case selection must be boolean"):
+                reader.execution_report(include_cases=1)
+        imported, measured, cancelled, pending = report["cases"]
+        self.assertEqual([row["position"] for row in report["cases"]], [0, 1, 2, 3])
+        self.assertEqual(
+            [row["state"] for row in report["cases"]],
+            ["completed", "completed", "cancelled", "pending"],
+        )
+        self.assertEqual(
+            (imported["case_id"], measured["case_id"]), (first.case_id, second.case_id)
+        )
+        self.assertEqual(imported["outcome"]["end"], "time_limit")
+        self.assertTrue(imported["outcome"]["truncated"])
+        self.assertIsNone(imported["outcome"]["dataset_grade"])
+        self.assertEqual(imported["outcome"], measured["outcome"])
+        self.assertEqual(imported["episode_fingerprint"], fingerprint(self.report["cases"][0]))
+        self.assertIsNone(imported["completion_timing"])
+        self.assertEqual(measured["completion_timing"]["elapsed_us"], 88)
+        self.assertEqual(measured["worker_failures"]["total_us"], 33)
+        self.assertEqual(measured["last_worker_failure"]["kind"], "deadline")
+        self.assertEqual(cancelled["last_control"]["transition"], "cancelled")
+        self.assertIsNone(cancelled["outcome"])
+        self.assertIsNone(pending["last_control"])
+        self.assertNotIn("cases", default)
+        self.assertNotIn("attempts", report)
+        self.assertEqual(default["totals"], report["totals"])
 
     def test_worker_command_can_prioritize_an_untried_case_over_a_retry(self):
         self.initialize()

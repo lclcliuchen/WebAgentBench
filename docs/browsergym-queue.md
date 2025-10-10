@@ -131,7 +131,7 @@ Database work and process cleanup can finish after the browser deadline.
 
 ```sh
 agentlab benchmark browsergym-execution-report workload.db
-agentlab benchmark browsergym-execution-report workload.db --shard 0/2 --details > timings.json
+agentlab benchmark browsergym-execution-report workload.db --shard 0/2 --details --cases > timings.json
 ```
 
 The report reads verified queue records without launching Chromium. It groups
@@ -141,6 +141,10 @@ older outcomes without local measurements. The summaries show totals, the
 range, and nearest-rank p50 and p95 in microseconds for measured attempts.
 `--details` includes timed attempts in case order, with their seeds, attempt
 numbers, outcome checksums, and failure categories when applicable.
+`--cases` includes every planned case in the shard, with the recorded outcome
+and separate timing coverage for completion and failed attempts. It also shows
+pending and cancelled cases. Imported outcomes keep their native reward and
+dataset grade and leave the completion timing empty.
 
 Each duration measures case execution through its returned outcome or error.
 It includes IPC for supervised workers. Browser startup, outcome verification,
@@ -149,7 +153,7 @@ add across attempts, including overlapping attempts from separate workers.
 Completion means a verified native case result was saved. The portable trace
 still carries the native grade and step-limit outcome.
 
-The Python entry point is `BrowserGymRunStore.execution_report()`. The
+Use `BrowserGymRunStore.execution_report(include_cases=True)` in Python. The
 [execution timing example](../examples/browsergym/execution-timing.py) runs a
 queue in two batches and restores its exact trace into a second queue, where
 imported results are reported with no local duration.

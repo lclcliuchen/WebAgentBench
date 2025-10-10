@@ -1342,6 +1342,7 @@ def _add_browsergym_store_commands(commands):
             command.add_argument("--shard", type=_shard, default=(0, 1), metavar="INDEX/COUNT")
         if name == "browsergym-execution-report":
             command.add_argument("--details", action="store_true", help="include timed attempts")
+            command.add_argument("--cases", action="store_true", help="include every selected case")
         if name == "browsergym-partitions":
             command.add_argument("--count", type=int, required=True)
         if name in ("browsergym-pack", "browsergym-checkpoint"):
@@ -1642,7 +1643,9 @@ def _browsergym_store(args):
         if command == "browsergym-jobs":
             return store.jobs()
         if command == "browsergym-execution-report":
-            return store.execution_report(shard=args.shard, details=args.details)
+            return store.execution_report(
+                shard=args.shard, details=args.details, include_cases=args.cases
+            )
         if command == "browsergym-partitions":
             return store.partitions(args.count)
         if command == "browsergym-pack":

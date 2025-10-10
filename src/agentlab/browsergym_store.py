@@ -1026,19 +1026,41 @@ class BrowserGymRunStore(_LeasedStore):
         """Verify the detached database and its recorded SHA-256 and inventory."""
         return _verify_store_checkpoint(self, self._path, receipt)
 
-    def execution_report(self, *, shard=(0, 1), details=False):
-        """Summarize verified attempt durations and timing coverage for a sealed workload."""
+    def execution_report(self, *, shard=(0, 1), details=False, include_cases=False) -> dict:
+        """Summarize verified attempt durations and timing coverage for a sealed workload.
+
+        Args:
+            shard: Zero-based shard index and count in the sealed case order.
+            details: Include records for measured attempts.
+            include_cases: Include outcomes and timing coverage for every selected case.
+
+        Returns:
+            A content-addressed report of the recorded execution.
+
+        Raises:
+            ValueError: The report options or stored evidence are invalid.
+        """
         if type(details) is not bool:
             raise ValueError("BrowserGym execution report details selection must be boolean")
+        if type(include_cases) is not bool:
+            raise ValueError("BrowserGym execution report case selection must be boolean")
         shard = _validate_shard(shard)
         with self._transaction():
             snapshot = self._load_snapshot()
             failures = self._failures(snapshot)
-            self._controls(snapshot)
+            controls = self._controls(snapshot)
             trace = self._verified_trace(snapshot)
-            completed = {case.case_id for case in trace.suite.cases} if trace is not None else set()
             timings = self._timings()
-        return _execution_report(snapshot, shard, completed, failures, timings, details)
+        return _execution_report(
+            snapshot,
+            shard,
+            trace,
+            failures,
+            controls,
+            timings,
+            details=details,
+            include_cases=include_cases,
+        )
 
     def export(self, *, allow_partial=False, shard=(0, 1)) -> BrowserGymTrace:
         """Reconstruct the portable trace of recorded cases in a selected shard."""

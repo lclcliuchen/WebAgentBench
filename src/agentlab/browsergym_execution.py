@@ -2,6 +2,8 @@
 
 from collections import defaultdict
 
+from .browsergym import _reset_id
+from .browsergym_comparison import _outcome
 from .model import fingerprint
 
 _TIMING_SCHEMA = """CREATE TABLE case_timings (
@@ -97,10 +99,37 @@ def _summarize_cases(positions, cases, completed, failures, by_position):
     }
 
 
-def _execution_report(snapshot, shard, completed, failures, timings, details):
+def _case_execution(position, case, episode, expected, failure, control, timings):
+    completed = episode is not None
+    cancelled = control is not None and control["transition"] == "cancelled"
+    outcome = _outcome(episode, expected)
+    if completed:
+        outcome["semantic_reset_id"] = _reset_id(episode["reset"])
+    return {
+        "position": position,
+        "case_id": case.case_id,
+        "task_id": case.task_id,
+        "seed": case.seed,
+        "state": "completed" if completed else "cancelled" if cancelled else "pending",
+        "outcome": outcome,
+        "episode_fingerprint": fingerprint(episode) if completed else None,
+        "completion_timing": next((row for row in timings if row["failure_kind"] is None), None),
+        "worker_failures": _elapsed_summary(
+            failure["attempt"] if failure else 0,
+            [row["elapsed_us"] for row in timings if row["failure_kind"] is not None],
+        ),
+        "last_worker_failure": failure,
+        "last_control": control,
+    }
+
+
+def _execution_report(
+    snapshot, shard, trace, failures, controls, timings, *, details, include_cases
+):
     index, count = shard
     cases = snapshot.suite.cases
     positions = range(index, len(cases), count)
+    completed = {case.case_id for case in trace.suite.cases} if trace is not None else set()
     by_position = defaultdict(list)
     for row in timings:
         by_position[row["position"]].append(row)
@@ -124,5 +153,20 @@ def _execution_report(snapshot, shard, completed, failures, timings, details):
             {"case_id": cases[position].case_id, "seed": cases[position].seed, **row}
             for position in positions
             for row in by_position[position]
+        ]
+    if include_cases:
+        recorded = {row["id"]: row for row in trace.to_dict()["cases"]} if trace else {}
+        expected = {case.id: case for case in snapshot.dataset.cases}
+        report["cases"] = [
+            _case_execution(
+                position,
+                cases[position],
+                recorded.get(cases[position].case_id),
+                expected[cases[position].task_id],
+                failures.get(position),
+                controls.get(position),
+                by_position[position],
+            )
+            for position in positions
         ]
     return {**report, "report_id": fingerprint(report)}
