@@ -290,6 +290,11 @@ def _parser():
     query.add_argument("--state", choices=STATES)
     query.add_argument("--sample")
     query.add_argument("--limit", type=_nonnegative)
+    query.add_argument(
+        "--after-position",
+        type=_nonnegative,
+        help="resume after the last trial position returned by a previous query",
+    )
     report = commands.add_parser(
         "report", help="summarize the whole experiment and each configuration"
     )
@@ -2640,7 +2645,10 @@ def main(argv=None):
                     output = store.schedule()
                 elif args.command == "query":
                     for row in store.query(
-                        state=args.state, sample_id=args.sample, limit=args.limit
+                        state=args.state,
+                        sample_id=args.sample,
+                        limit=args.limit,
+                        after_position=args.after_position,
                     ):
                         print(json_text(row))
                     return 0

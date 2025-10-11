@@ -40,6 +40,22 @@ The numeric evaluator defaults to `sum` with unit scale and zero absolute tolera
 
 `query` emits JSON Lines. `report` gives totals and per-configuration counts. `verify` checks SQLite integrity, the saved plan, trial identities, and outcome checksums. The `--recompute` option also runs each completed or failed evaluation again against its stored sample.
 
+## Resume a query
+
+Use the last JSON record's `position` to continue a large export. For the
+completed numeric example, these commands return positions 0 and 2, then 4 and 6.
+
+```sh
+agentlab query experiment.sqlite --sample pair --limit 2
+agentlab query experiment.sqlite --sample pair --limit 2 --after-position 2
+```
+
+Python callers can pass `after_position=page[-1]["position"]` to `store.query`
+after each nonempty page. Keep the filters and database the same. Each page
+reads the current database. If workers are still running, an earlier trial can
+change state after you have passed its position. For a complete export by state,
+query after the run finishes.
+
 ## Compare configurations
 
 Compare two configurations from one store or from separate stores with the same evaluator and sample definitions. A configuration selector is a JSON object. Specify a value for each axis with more than one choice. Sample order can differ between stores.

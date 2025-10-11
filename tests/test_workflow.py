@@ -52,6 +52,31 @@ class StoreTests(unittest.TestCase):
         self.path = Path(temporary) / "my study.sqlite"
         self.plan = Plan.load(NUMERIC)
 
+    def test_resume_filtered_query_in_plan_order(self):
+        with ExperimentStore(self.path, create=True) as store:
+            store.initialize(self.plan)
+            store.run(limit=7)
+            filters = {"state": "completed", "sample_id": "pair"}
+            first = list(store.query(**filters, limit=1))
+            self.assertEqual(first[0]["position"], 0)
+            rest = list(store.query(**filters, after_position=first[-1]["position"]))
+            self.assertEqual([row["position"] for row in rest], [2, 4, 6])
+            self.assertEqual(first + rest, list(store.query(**filters)))
+            self.assertEqual(list(store.query(state="completed", after_position=6)), [])
+            self.assertEqual(list(store.query(after_position=0, limit=0)), [])
+            self.assertEqual(list(store.query(after_position=2**63 - 1)), [])
+
+    def test_invalid_query_bounds_are_rejected_before_sqlite_binding(self):
+        with ExperimentStore(self.path, create=True) as store:
+            store.initialize(self.plan)
+            for name in ("after_position", "limit"):
+                for value in (-1, True, 0.5, 2**63):
+                    with (
+                        self.subTest(name=name, value=value),
+                        self.assertRaisesRegex(ValueError, name),
+                    ):
+                        list(store.query(**{name: value}))
+
     def test_interrupted_trial_is_pending_and_can_resume(self):
         with ExperimentStore(self.path, create=True) as store:
             self.assertTrue(store.initialize(self.plan))
@@ -123,6 +148,8 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(json.loads(cli("run", self.path))["processed"], 5)
         lines = cli("query", self.path, "--sample", "pair", "--state", "completed", "--limit", "2")
         self.assertEqual([json.loads(line)["position"] for line in lines.splitlines()], [0, 2])
+        page = cli("query", self.path, "--sample", "pair", "--after-position", "2", "--limit", "2")
+        self.assertEqual([json.loads(line)["position"] for line in page.splitlines()], [4, 6])
         report = json.loads(cli("report", self.path))
         self.assertEqual((report["total"], report["completed"], report["passed"]), (8, 8, 3))
         self.assertTrue(json.loads(cli("verify", self.path, "--recompute"))["recomputed"])
