@@ -71,6 +71,20 @@ The JSON report includes each plan's checksum, the shared dataset checksum, and 
 
 For programmatic use, call `agentlab.compare_experiments` with the two store paths and optional `baseline_config` and `candidate_config` dictionaries.
 
+### Check for regressions in CI
+
+Add `--max-regressions 0` to the comparison above to require every previously
+correct sample to stay correct. The numeric example has two regressions, so
+the command prints the report and exits with status 1. Use
+`--max-regressions 2` to allow those two changes. Improvements on other
+samples never cancel regressions.
+
+With a limit set, either a pending or a failed trial on either side also
+causes exit 1. Use `--details` to find the sample IDs and both states in
+`unpaired_samples`. A complete comparison within the limit exits 0. Invalid
+input exits 2. In Python, pass `max_regressions=0` and read
+`report["regression_check"]["passed"]`.
+
 ## Score recorded predictions
 
 Evaluate predictions that a system has already recorded locally. The benchmark reads two JSON files and evaluates their contents without calling the recorded system.

@@ -310,7 +310,13 @@ def _parser():
     compare.add_argument("--baseline-config", type=_configuration, metavar="JSON")
     compare.add_argument("--candidate-config", type=_configuration, metavar="JSON")
     compare.add_argument(
-        "--details", action="store_true", help="include sample-level pass/fail changes"
+        "--details", action="store_true", help="include changes and unpaired sample states"
+    )
+    compare.add_argument(
+        "--max-regressions",
+        type=_nonnegative,
+        metavar="N",
+        help="exit 1 for incomplete pairs or more than N newly incorrect samples",
     )
     compare.add_argument(
         "--recompute", action="store_true", help="independently reevaluate saved outcomes"
@@ -2630,6 +2636,7 @@ def main(argv=None):
                 candidate_config=args.candidate_config,
                 details=args.details,
                 recompute=args.recompute,
+                max_regressions=args.max_regressions,
             )
         elif args.command == "benchmark":
             output = _benchmark(args)
@@ -2659,6 +2666,8 @@ def main(argv=None):
         print(json_text(output))
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.exit(2, f"{parser.prog}: {error}\n")
+    if args.command == "compare" and args.max_regressions is not None:
+        return int(not output["regression_check"]["passed"])
     if args.command == "benchmark" and args.benchmark_command in (
         "browsergym-assess-quality",
         "miniwob-assess-quality",

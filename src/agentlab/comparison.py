@@ -29,6 +29,7 @@ def compare_experiments(
     candidate_config=None,
     details=False,
     recompute=False,
+    max_regressions=None,
 ):
     """Compare two configurations after validating their plans and selected trials.
 
@@ -40,15 +41,18 @@ def compare_experiments(
         candidate: Path to the candidate experiment database.
         baseline_config: Configuration selector for the baseline store.
         candidate_config: Configuration selector for the candidate store.
-        details: Include individual samples whose pass status changes.
+        details: Include changed results and the states of unpaired samples.
         recompute: Recompute completed results when checking the saved trials.
+        max_regressions: Require complete pairs and cap newly incorrect samples.
 
     Returns:
         Dataset identity, cohort summaries, and paired pass-rate results.
 
     Raises:
-        ValueError: The evaluators or sample definitions differ between plans.
+        ValueError: The plans differ or the regression limit is invalid.
     """
+    if max_regressions is not None and (type(max_regressions) is not int or max_regressions < 0):
+        raise ValueError("max_regressions must be a nonnegative integer")
     baseline, candidate = Path(baseline), Path(candidate)
     with ExperimentStore(baseline, readonly=True) as before_store, before_store._transaction():
         before_plan = before_store.load_plan()
@@ -87,10 +91,19 @@ def compare_experiments(
 
     counts = dict.fromkeys(("improved", "regressed", "both_passed", "both_incorrect"), 0)
     changes = []
+    unpaired = []
     for sample_id in sorted(before_samples):
         before_state, before_result = before[sample_id]
         after_state, after_result = after[sample_id]
         if before_state != "completed" or after_state != "completed":
+            if details:
+                unpaired.append(
+                    {
+                        "sample_id": sample_id,
+                        "baseline_state": before_state,
+                        "candidate_state": after_state,
+                    }
+                )
             continue
         before_passed, after_passed = before_result["passed"], after_result["passed"]
         if before_passed == after_passed:
@@ -136,4 +149,10 @@ def compare_experiments(
     }
     if details:
         report["changes"] = changes
+        report["unpaired_samples"] = unpaired
+    if max_regressions is not None:
+        report["regression_check"] = {
+            "max_regressions": max_regressions,
+            "passed": paired["unpaired"] == 0 and counts["regressed"] <= max_regressions,
+        }
     return report

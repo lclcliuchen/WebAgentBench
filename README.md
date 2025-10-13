@@ -15,7 +15,8 @@ agentlab verify experiment.sqlite --recompute
 ```
 
 The [local experiment guide](docs/local-experiments.md) also covers manifest
-fields, shared workers, configuration comparisons, and recorded predictions.
+fields, shared workers, [regression checks in CI](docs/local-experiments.md#check-for-regressions-in-ci),
+and recorded predictions.
 
 ## Run local browser benchmarks
 
