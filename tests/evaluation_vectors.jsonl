@@ -1,0 +1,1 @@
+{"id":"sum-with-one-observation","evaluator":"numeric","options":{"method":"sum","scale":1,"tolerance":0},"values":[4],"target":4,"observed":4.0,"passed":true}
