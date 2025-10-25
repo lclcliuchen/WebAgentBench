@@ -4,3 +4,4 @@
 {"id":"sum-with-negative-singleton","evaluator":"numeric","options":{"method":"sum","scale":-2,"tolerance":0},"values":[-5],"target":10,"observed":10.0,"passed":true}
 {"id":"mean-with-negative-singleton","evaluator":"numeric","options":{"method":"mean","scale":-2,"tolerance":0},"values":[-5],"target":10,"observed":10.0,"passed":true}
 {"id":"median-with-negative-singleton","evaluator":"numeric","options":{"method":"median","scale":-2,"tolerance":0},"values":[-5],"target":10,"observed":10.0,"passed":true}
+{"id":"sum-with-zero-weight","evaluator":"numeric","options":{"method":"sum","scale":0,"tolerance":0},"values":[1,-2,3],"target":0,"observed":0.0,"passed":true}
