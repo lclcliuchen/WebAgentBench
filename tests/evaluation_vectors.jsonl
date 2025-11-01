@@ -8,3 +8,4 @@
 {"id":"mean-with-zero-weight","evaluator":"numeric","options":{"method":"mean","scale":0,"tolerance":0},"values":[1,-2,3],"target":0,"observed":0.0,"passed":true}
 {"id":"median-with-zero-weight","evaluator":"numeric","options":{"method":"median","scale":0,"tolerance":0},"values":[1,-2,3],"target":0,"observed":0.0,"passed":true}
 {"id":"sum-with-zero-reference","evaluator":"numeric","options":{"method":"sum","scale":1,"tolerance":0.25},"values":[0,0,0],"target":0.25,"observed":0.0,"passed":true}
+{"id":"mean-with-zero-reference","evaluator":"numeric","options":{"method":"mean","scale":1,"tolerance":0.25},"values":[0,0,0],"target":0.25,"observed":0.0,"passed":true}
