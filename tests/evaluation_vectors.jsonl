@@ -14,3 +14,4 @@
 {"id":"mean-with-odd-order-statistic","evaluator":"numeric","options":{"method":"mean","scale":1,"tolerance":0},"values":[9,2,3],"target":3,"observed":4.666666666666667,"passed":false}
 {"id":"median-with-odd-order-statistic","evaluator":"numeric","options":{"method":"median","scale":1,"tolerance":0},"values":[9,2,3],"target":3,"observed":3.0,"passed":true}
 {"id":"sum-with-even-middle-pair","evaluator":"numeric","options":{"method":"sum","scale":1,"tolerance":0},"values":[7,2,8,1],"target":4.5,"observed":18.0,"passed":false}
+{"id":"mean-with-even-middle-pair","evaluator":"numeric","options":{"method":"mean","scale":1,"tolerance":0},"values":[7,2,8,1],"target":4.5,"observed":4.5,"passed":true}
