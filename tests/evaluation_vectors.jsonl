@@ -23,3 +23,4 @@
 {"id":"mean-with-negative-outlier","evaluator":"numeric","options":{"method":"mean","scale":1,"tolerance":0},"values":[-500,6,7,8,6],"target":6,"observed":-94.6,"passed":false}
 {"id":"median-with-negative-outlier","evaluator":"numeric","options":{"method":"median","scale":1,"tolerance":0},"values":[-500,6,7,8,6],"target":6,"observed":6.0,"passed":true}
 {"id":"sum-with-balanced-signs","evaluator":"numeric","options":{"method":"sum","scale":2,"tolerance":0},"values":[4,-4,9,-9],"target":0,"observed":0.0,"passed":true}
+{"id":"mean-with-balanced-signs","evaluator":"numeric","options":{"method":"mean","scale":2,"tolerance":0},"values":[4,-4,9,-9],"target":0,"observed":0.0,"passed":true}
