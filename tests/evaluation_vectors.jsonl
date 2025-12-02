@@ -26,3 +26,4 @@
 {"id":"mean-with-balanced-signs","evaluator":"numeric","options":{"method":"mean","scale":2,"tolerance":0},"values":[4,-4,9,-9],"target":0,"observed":0.0,"passed":true}
 {"id":"median-with-balanced-signs","evaluator":"numeric","options":{"method":"median","scale":2,"tolerance":0},"values":[4,-4,9,-9],"target":0,"observed":0.0,"passed":true}
 {"id":"sum-with-fractional-offset","evaluator":"numeric","options":{"method":"sum","scale":1,"tolerance":0.03125},"values":[0.125,0.25,0.5,0.75],"target":0.375,"observed":1.625,"passed":false}
+{"id":"mean-with-fractional-offset","evaluator":"numeric","options":{"method":"mean","scale":1,"tolerance":0.03125},"values":[0.125,0.25,0.5,0.75],"target":0.375,"observed":0.40625,"passed":true}
