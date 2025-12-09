@@ -30,3 +30,4 @@
 {"id":"median-with-fractional-offset","evaluator":"numeric","options":{"method":"median","scale":1,"tolerance":0.03125},"values":[0.125,0.25,0.5,0.75],"target":0.375,"observed":0.375,"passed":true}
 {"id":"sum-with-inverted-scale","evaluator":"numeric","options":{"method":"sum","scale":-1,"tolerance":0.5},"values":[2,6,8],"target":-6,"observed":-16.0,"passed":false}
 {"id":"mean-with-inverted-scale","evaluator":"numeric","options":{"method":"mean","scale":-1,"tolerance":0.5},"values":[2,6,8],"target":-6,"observed":-5.333333333333333,"passed":false}
+{"id":"median-with-inverted-scale","evaluator":"numeric","options":{"method":"median","scale":-1,"tolerance":0.5},"values":[2,6,8],"target":-6,"observed":-6.0,"passed":true}
