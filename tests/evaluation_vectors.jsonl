@@ -32,3 +32,4 @@
 {"id":"mean-with-inverted-scale","evaluator":"numeric","options":{"method":"mean","scale":-1,"tolerance":0.5},"values":[2,6,8],"target":-6,"observed":-5.333333333333333,"passed":false}
 {"id":"median-with-inverted-scale","evaluator":"numeric","options":{"method":"median","scale":-1,"tolerance":0.5},"values":[2,6,8],"target":-6,"observed":-6.0,"passed":true}
 {"id":"sum-with-half-scale","evaluator":"numeric","options":{"method":"sum","scale":0.5,"tolerance":0},"values":[-4,7,8,1],"target":1.5,"observed":6.0,"passed":false}
+{"id":"mean-with-half-scale","evaluator":"numeric","options":{"method":"mean","scale":0.5,"tolerance":0},"values":[-4,7,8,1],"target":1.5,"observed":1.5,"passed":true}
