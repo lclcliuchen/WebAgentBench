@@ -34,3 +34,4 @@
 {"id":"sum-with-half-scale","evaluator":"numeric","options":{"method":"sum","scale":0.5,"tolerance":0},"values":[-4,7,8,1],"target":1.5,"observed":6.0,"passed":false}
 {"id":"mean-with-half-scale","evaluator":"numeric","options":{"method":"mean","scale":0.5,"tolerance":0},"values":[-4,7,8,1],"target":1.5,"observed":1.5,"passed":true}
 {"id":"median-with-half-scale","evaluator":"numeric","options":{"method":"median","scale":0.5,"tolerance":0},"values":[-4,7,8,1],"target":1.5,"observed":2.0,"passed":false}
+{"id":"sum-with-negative-half-scale","evaluator":"numeric","options":{"method":"sum","scale":-0.5,"tolerance":0.5},"values":[-2,2,10,2],"target":-1,"observed":-6.0,"passed":false}
