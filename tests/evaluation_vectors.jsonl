@@ -39,3 +39,4 @@
 {"id":"median-with-negative-half-scale","evaluator":"numeric","options":{"method":"median","scale":-0.5,"tolerance":0.5},"values":[-2,2,10,2],"target":-1,"observed":-1.0,"passed":true}
 {"id":"sum-with-large-multiplier","evaluator":"numeric","options":{"method":"sum","scale":1048576,"tolerance":0},"values":[1,3,4,0],"target":2097152,"observed":8388608.0,"passed":false}
 {"id":"mean-with-large-multiplier","evaluator":"numeric","options":{"method":"mean","scale":1048576,"tolerance":0},"values":[1,3,4,0],"target":2097152,"observed":2097152.0,"passed":true}
+{"id":"median-with-large-multiplier","evaluator":"numeric","options":{"method":"median","scale":1048576,"tolerance":0},"values":[1,3,4,0],"target":2097152,"observed":2097152.0,"passed":true}
