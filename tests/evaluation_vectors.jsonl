@@ -45,3 +45,4 @@
 {"id":"median-with-small-multiplier","evaluator":"numeric","options":{"method":"median","scale":9.5367431640625e-07,"tolerance":0},"values":[3,5,6,2],"target":3.814697265625e-06,"observed":3.814697265625e-06,"passed":true}
 {"id":"sum-with-exact-upper-bound","evaluator":"numeric","options":{"method":"sum","scale":1,"tolerance":0.25},"values":[2,2],"target":1.75,"observed":4.0,"passed":false}
 {"id":"mean-with-exact-upper-bound","evaluator":"numeric","options":{"method":"mean","scale":1,"tolerance":0.25},"values":[2,2],"target":1.75,"observed":2.0,"passed":true}
+{"id":"median-with-exact-upper-bound","evaluator":"numeric","options":{"method":"median","scale":1,"tolerance":0.25},"values":[2,2],"target":1.75,"observed":2.0,"passed":true}
