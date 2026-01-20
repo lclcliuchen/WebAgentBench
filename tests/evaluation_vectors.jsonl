@@ -54,3 +54,4 @@
 {"id":"median-with-outside-upper-bound","evaluator":"numeric","options":{"method":"median","scale":1,"tolerance":0.25},"values":[1,3],"target":1.749,"observed":2.0,"passed":false}
 {"id":"sum-with-outside-lower-bound","evaluator":"numeric","options":{"method":"sum","scale":1,"tolerance":0.25},"values":[-1,-3],"target":-1.749,"observed":-4.0,"passed":false}
 {"id":"mean-with-outside-lower-bound","evaluator":"numeric","options":{"method":"mean","scale":1,"tolerance":0.25},"values":[-1,-3],"target":-1.749,"observed":-2.0,"passed":false}
+{"id":"median-with-outside-lower-bound","evaluator":"numeric","options":{"method":"median","scale":1,"tolerance":0.25},"values":[-1,-3],"target":-1.749,"observed":-2.0,"passed":false}
