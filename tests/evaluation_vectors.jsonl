@@ -58,3 +58,4 @@
 {"id":"sum-with-constant-plateau","evaluator":"numeric","options":{"method":"sum","scale":2,"tolerance":0},"values":[3,3,3,3,3,3],"target":6,"observed":36.0,"passed":false}
 {"id":"mean-with-constant-plateau","evaluator":"numeric","options":{"method":"mean","scale":2,"tolerance":0},"values":[3,3,3,3,3,3],"target":6,"observed":6.0,"passed":true}
 {"id":"median-with-constant-plateau","evaluator":"numeric","options":{"method":"median","scale":2,"tolerance":0},"values":[3,3,3,3,3,3],"target":6,"observed":6.0,"passed":true}
+{"id":"sum-with-catastrophic-cancellation","evaluator":"numeric","options":{"method":"sum","scale":1,"tolerance":0},"values":[18014398509481984,1,-18014398509481984],"target":1,"observed":1.0,"passed":true}
