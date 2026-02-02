@@ -62,3 +62,4 @@
 {"id":"mean-with-catastrophic-cancellation","evaluator":"numeric","options":{"method":"mean","scale":1,"tolerance":0},"values":[18014398509481984,1,-18014398509481984],"target":1,"observed":0.3333333333333333,"passed":false}
 {"id":"median-with-catastrophic-cancellation","evaluator":"numeric","options":{"method":"median","scale":1,"tolerance":0},"values":[18014398509481984,1,-18014398509481984],"target":1,"observed":1.0,"passed":true}
 {"id":"sum-with-residual-after-cancellation","evaluator":"numeric","options":{"method":"sum","scale":8,"tolerance":0},"values":[70368744177664,-0.125,0.25,-70368744177664],"target":1,"observed":1.0,"passed":true}
+{"id":"mean-with-residual-after-cancellation","evaluator":"numeric","options":{"method":"mean","scale":8,"tolerance":0},"values":[70368744177664,-0.125,0.25,-70368744177664],"target":1,"observed":0.25,"passed":false}
