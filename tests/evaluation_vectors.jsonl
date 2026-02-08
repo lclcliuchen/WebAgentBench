@@ -65,3 +65,4 @@
 {"id":"mean-with-residual-after-cancellation","evaluator":"numeric","options":{"method":"mean","scale":8,"tolerance":0},"values":[70368744177664,-0.125,0.25,-70368744177664],"target":1,"observed":0.25,"passed":false}
 {"id":"median-with-residual-after-cancellation","evaluator":"numeric","options":{"method":"median","scale":8,"tolerance":0},"values":[70368744177664,-0.125,0.25,-70368744177664],"target":1,"observed":0.5,"passed":false}
 {"id":"sum-with-nonterminating-mean","evaluator":"numeric","options":{"method":"sum","scale":1,"tolerance":0.001},"values":[1,2,7],"target":3.333,"observed":10.0,"passed":false}
+{"id":"mean-with-nonterminating-mean","evaluator":"numeric","options":{"method":"mean","scale":1,"tolerance":0.001},"values":[1,2,7],"target":3.333,"observed":3.3333333333333335,"passed":true}
