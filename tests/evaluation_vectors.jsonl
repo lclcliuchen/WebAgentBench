@@ -69,3 +69,4 @@
 {"id":"median-with-nonterminating-mean","evaluator":"numeric","options":{"method":"median","scale":1,"tolerance":0.001},"values":[1,2,7],"target":3.333,"observed":2.0,"passed":false}
 {"id":"sum-with-all-negative","evaluator":"numeric","options":{"method":"sum","scale":1,"tolerance":0},"values":[-6,-8,-4,-2],"target":-5,"observed":-20.0,"passed":false}
 {"id":"mean-with-all-negative","evaluator":"numeric","options":{"method":"mean","scale":1,"tolerance":0},"values":[-6,-8,-4,-2],"target":-5,"observed":-5.0,"passed":true}
+{"id":"median-with-all-negative","evaluator":"numeric","options":{"method":"median","scale":1,"tolerance":0},"values":[-6,-8,-4,-2],"target":-5,"observed":-5.0,"passed":true}
