@@ -79,3 +79,4 @@
 {"id":"sum-with-descending-input","evaluator":"numeric","options":{"method":"sum","scale":1,"tolerance":1},"values":[16,8,4,2,1],"target":4,"observed":31.0,"passed":false}
 {"id":"mean-with-descending-input","evaluator":"numeric","options":{"method":"mean","scale":1,"tolerance":1},"values":[16,8,4,2,1],"target":4,"observed":6.2,"passed":false}
 {"id":"median-with-descending-input","evaluator":"numeric","options":{"method":"median","scale":1,"tolerance":1},"values":[16,8,4,2,1],"target":4,"observed":4.0,"passed":true}
+{"id":"sum-with-even-repeated-center","evaluator":"numeric","options":{"method":"sum","scale":1,"tolerance":0},"values":[2,1,0,0,1,-2],"target":0.5,"observed":2.0,"passed":false}
