@@ -83,3 +83,4 @@
 {"id":"mean-with-even-repeated-center","evaluator":"numeric","options":{"method":"mean","scale":1,"tolerance":0},"values":[2,1,0,0,1,-2],"target":0.5,"observed":0.3333333333333333,"passed":false}
 {"id":"median-with-even-repeated-center","evaluator":"numeric","options":{"method":"median","scale":1,"tolerance":0},"values":[2,1,0,0,1,-2],"target":0.5,"observed":0.5,"passed":true}
 {"id":"sum-with-asymmetric-tail","evaluator":"numeric","options":{"method":"sum","scale":1,"tolerance":2.5},"values":[25,25,30,35,40,45,130,200],"target":37.5,"observed":530.0,"passed":false}
+{"id":"mean-with-asymmetric-tail","evaluator":"numeric","options":{"method":"mean","scale":1,"tolerance":2.5},"values":[25,25,30,35,40,45,130,200],"target":37.5,"observed":66.25,"passed":false}
