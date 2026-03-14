@@ -85,3 +85,4 @@
 {"id":"sum-with-asymmetric-tail","evaluator":"numeric","options":{"method":"sum","scale":1,"tolerance":2.5},"values":[25,25,30,35,40,45,130,200],"target":37.5,"observed":530.0,"passed":false}
 {"id":"mean-with-asymmetric-tail","evaluator":"numeric","options":{"method":"mean","scale":1,"tolerance":2.5},"values":[25,25,30,35,40,45,130,200],"target":37.5,"observed":66.25,"passed":false}
 {"id":"median-with-asymmetric-tail","evaluator":"numeric","options":{"method":"median","scale":1,"tolerance":2.5},"values":[25,25,30,35,40,45,130,200],"target":37.5,"observed":37.5,"passed":true}
+{"id":"literal-first-for-late-majority","evaluator":"label","options":{"method":"first","casefold":false},"values":["A","B","B"],"target":"B","observed":"A","passed":false}
