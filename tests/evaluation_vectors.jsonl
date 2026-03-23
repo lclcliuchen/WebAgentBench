@@ -90,3 +90,4 @@
 {"id":"folded-first-for-late-majority","evaluator":"label","options":{"method":"first","casefold":true},"values":["A","B","B"],"target":"B","observed":"a","passed":false}
 {"id":"folded-majority-for-late-majority","evaluator":"label","options":{"method":"majority","casefold":true},"values":["A","B","B"],"target":"B","observed":"b","passed":true}
 {"id":"literal-first-for-two-way-tie","evaluator":"label","options":{"method":"first","casefold":false},"values":["Yes","No","No","Yes"],"target":"Yes","observed":"Yes","passed":true}
+{"id":"literal-majority-for-two-way-tie","evaluator":"label","options":{"method":"majority","casefold":false},"values":["Yes","No","No","Yes"],"target":"Yes","observed":"Yes","passed":true}
