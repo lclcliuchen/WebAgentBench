@@ -97,3 +97,4 @@
 {"id":"literal-majority-for-single-choice","evaluator":"label","options":{"method":"majority","casefold":false},"values":["Accepted"],"target":"accepted","observed":"Accepted","passed":false}
 {"id":"folded-first-for-single-choice","evaluator":"label","options":{"method":"first","casefold":true},"values":["Accepted"],"target":"accepted","observed":"accepted","passed":true}
 {"id":"folded-majority-for-single-choice","evaluator":"label","options":{"method":"majority","casefold":true},"values":["Accepted"],"target":"accepted","observed":"accepted","passed":true}
+{"id":"literal-first-for-earliest-winner","evaluator":"label","options":{"method":"first","casefold":false},"values":["Left","Right","Right","Left","Other"],"target":"Right","observed":"Left","passed":false}
