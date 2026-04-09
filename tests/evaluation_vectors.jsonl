@@ -100,3 +100,4 @@
 {"id":"literal-first-for-earliest-winner","evaluator":"label","options":{"method":"first","casefold":false},"values":["Left","Right","Right","Left","Other"],"target":"Right","observed":"Left","passed":false}
 {"id":"literal-majority-for-earliest-winner","evaluator":"label","options":{"method":"majority","casefold":false},"values":["Left","Right","Right","Left","Other"],"target":"Right","observed":"Left","passed":false}
 {"id":"folded-first-for-earliest-winner","evaluator":"label","options":{"method":"first","casefold":true},"values":["Left","Right","Right","Left","Other"],"target":"Right","observed":"left","passed":false}
+{"id":"folded-majority-for-earliest-winner","evaluator":"label","options":{"method":"majority","casefold":true},"values":["Left","Right","Right","Left","Other"],"target":"Right","observed":"left","passed":false}
