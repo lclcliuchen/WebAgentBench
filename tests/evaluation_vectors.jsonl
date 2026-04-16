@@ -104,3 +104,4 @@
 {"id":"literal-first-for-split-votes","evaluator":"label","options":{"method":"first","casefold":false},"values":["Skip","Good","GOOD","good"],"target":"GOOD","observed":"Skip","passed":false}
 {"id":"literal-majority-for-split-votes","evaluator":"label","options":{"method":"majority","casefold":false},"values":["Skip","Good","GOOD","good"],"target":"GOOD","observed":"Skip","passed":false}
 {"id":"folded-first-for-split-votes","evaluator":"label","options":{"method":"first","casefold":true},"values":["Skip","Good","GOOD","good"],"target":"GOOD","observed":"skip","passed":false}
+{"id":"folded-majority-for-split-votes","evaluator":"label","options":{"method":"majority","casefold":true},"values":["Skip","Good","GOOD","good"],"target":"GOOD","observed":"good","passed":true}
