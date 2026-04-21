@@ -107,3 +107,4 @@
 {"id":"folded-majority-for-split-votes","evaluator":"label","options":{"method":"majority","casefold":true},"values":["Skip","Good","GOOD","good"],"target":"GOOD","observed":"good","passed":true}
 {"id":"literal-first-for-unanimous-miss","evaluator":"label","options":{"method":"first","casefold":false},"values":["deny","deny","deny"],"target":"allow","observed":"deny","passed":false}
 {"id":"literal-majority-for-unanimous-miss","evaluator":"label","options":{"method":"majority","casefold":false},"values":["deny","deny","deny"],"target":"allow","observed":"deny","passed":false}
+{"id":"folded-first-for-unanimous-miss","evaluator":"label","options":{"method":"first","casefold":true},"values":["deny","deny","deny"],"target":"allow","observed":"deny","passed":false}
