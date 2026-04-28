@@ -111,3 +111,4 @@
 {"id":"folded-majority-for-unanimous-miss","evaluator":"label","options":{"method":"majority","casefold":true},"values":["deny","deny","deny"],"target":"allow","observed":"deny","passed":false}
 {"id":"literal-first-for-no-repeats","evaluator":"label","options":{"method":"first","casefold":false},"values":["D","C","B","A"],"target":"d","observed":"D","passed":false}
 {"id":"literal-majority-for-no-repeats","evaluator":"label","options":{"method":"majority","casefold":false},"values":["D","C","B","A"],"target":"d","observed":"D","passed":false}
+{"id":"folded-first-for-no-repeats","evaluator":"label","options":{"method":"first","casefold":true},"values":["D","C","B","A"],"target":"d","observed":"d","passed":true}
