@@ -113,3 +113,4 @@
 {"id":"literal-majority-for-no-repeats","evaluator":"label","options":{"method":"majority","casefold":false},"values":["D","C","B","A"],"target":"d","observed":"D","passed":false}
 {"id":"folded-first-for-no-repeats","evaluator":"label","options":{"method":"first","casefold":true},"values":["D","C","B","A"],"target":"d","observed":"d","passed":true}
 {"id":"folded-majority-for-no-repeats","evaluator":"label","options":{"method":"majority","casefold":true},"values":["D","C","B","A"],"target":"d","observed":"d","passed":true}
+{"id":"literal-first-for-three-way-tie","evaluator":"label","options":{"method":"first","casefold":false},"values":["Z","y","X","X","y","Z"],"target":"z","observed":"Z","passed":false}
