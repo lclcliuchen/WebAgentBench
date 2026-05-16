@@ -121,3 +121,4 @@
 {"id":"literal-majority-for-case-breaks-tie","evaluator":"label","options":{"method":"majority","casefold":false},"values":["Skip","Go","go","Skip","Go"],"target":"go","observed":"Skip","passed":false}
 {"id":"folded-first-for-case-breaks-tie","evaluator":"label","options":{"method":"first","casefold":true},"values":["Skip","Go","go","Skip","Go"],"target":"go","observed":"skip","passed":false}
 {"id":"folded-majority-for-case-breaks-tie","evaluator":"label","options":{"method":"majority","casefold":true},"values":["Skip","Go","go","Skip","Go"],"target":"go","observed":"go","passed":true}
+{"id":"literal-first-for-absent-answer","evaluator":"label","options":{"method":"first","casefold":false},"values":["A","B","B"],"target":"C","observed":"A","passed":false}
