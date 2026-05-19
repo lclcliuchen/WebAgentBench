@@ -123,3 +123,4 @@
 {"id":"folded-majority-for-case-breaks-tie","evaluator":"label","options":{"method":"majority","casefold":true},"values":["Skip","Go","go","Skip","Go"],"target":"go","observed":"go","passed":true}
 {"id":"literal-first-for-absent-answer","evaluator":"label","options":{"method":"first","casefold":false},"values":["A","B","B"],"target":"C","observed":"A","passed":false}
 {"id":"literal-majority-for-absent-answer","evaluator":"label","options":{"method":"majority","casefold":false},"values":["A","B","B"],"target":"C","observed":"B","passed":false}
+{"id":"folded-first-for-absent-answer","evaluator":"label","options":{"method":"first","casefold":true},"values":["A","B","B"],"target":"C","observed":"a","passed":false}
