@@ -126,3 +126,4 @@
 {"id":"folded-first-for-absent-answer","evaluator":"label","options":{"method":"first","casefold":true},"values":["A","B","B"],"target":"C","observed":"a","passed":false}
 {"id":"folded-majority-for-absent-answer","evaluator":"label","options":{"method":"majority","casefold":true},"values":["A","B","B"],"target":"C","observed":"b","passed":false}
 {"id":"literal-first-for-sharp-s","evaluator":"label","options":{"method":"first","casefold":false},"values":["Straße","STRASSE","strasse"],"target":"STRASSE","observed":"Straße","passed":false}
+{"id":"literal-majority-for-sharp-s","evaluator":"label","options":{"method":"majority","casefold":false},"values":["Straße","STRASSE","strasse"],"target":"STRASSE","observed":"Straße","passed":false}
