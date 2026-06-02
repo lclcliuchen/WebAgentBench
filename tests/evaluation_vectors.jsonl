@@ -131,3 +131,4 @@
 {"id":"folded-majority-for-sharp-s","evaluator":"label","options":{"method":"majority","casefold":true},"values":["Straße","STRASSE","strasse"],"target":"STRASSE","observed":"strasse","passed":true}
 {"id":"literal-first-for-greek-final-sigma","evaluator":"label","options":{"method":"first","casefold":false},"values":["ΟΣ","ος","οσ"],"target":"οσ","observed":"ΟΣ","passed":false}
 {"id":"literal-majority-for-greek-final-sigma","evaluator":"label","options":{"method":"majority","casefold":false},"values":["ΟΣ","ος","οσ"],"target":"οσ","observed":"ΟΣ","passed":false}
+{"id":"folded-first-for-greek-final-sigma","evaluator":"label","options":{"method":"first","casefold":true},"values":["ΟΣ","ος","οσ"],"target":"οσ","observed":"οσ","passed":true}
