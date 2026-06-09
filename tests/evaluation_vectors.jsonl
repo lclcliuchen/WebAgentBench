@@ -135,3 +135,4 @@
 {"id":"folded-majority-for-greek-final-sigma","evaluator":"label","options":{"method":"majority","casefold":true},"values":["ΟΣ","ος","οσ"],"target":"οσ","observed":"οσ","passed":true}
 {"id":"literal-first-for-dotted-i","evaluator":"label","options":{"method":"first","casefold":false},"values":["İ","i","i"],"target":"i̇","observed":"İ","passed":false}
 {"id":"literal-majority-for-dotted-i","evaluator":"label","options":{"method":"majority","casefold":false},"values":["İ","i","i"],"target":"i̇","observed":"i","passed":false}
+{"id":"folded-first-for-dotted-i","evaluator":"label","options":{"method":"first","casefold":true},"values":["İ","i","i"],"target":"i̇","observed":"i̇","passed":true}
