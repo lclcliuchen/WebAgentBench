@@ -137,3 +137,4 @@
 {"id":"literal-majority-for-dotted-i","evaluator":"label","options":{"method":"majority","casefold":false},"values":["İ","i","i"],"target":"i̇","observed":"i","passed":false}
 {"id":"folded-first-for-dotted-i","evaluator":"label","options":{"method":"first","casefold":true},"values":["İ","i","i"],"target":"i̇","observed":"i̇","passed":true}
 {"id":"folded-majority-for-dotted-i","evaluator":"label","options":{"method":"majority","casefold":true},"values":["İ","i","i"],"target":"i̇","observed":"i","passed":false}
+{"id":"literal-first-for-dotless-i","evaluator":"label","options":{"method":"first","casefold":false},"values":["ı","I","i"],"target":"ı","observed":"ı","passed":true}
