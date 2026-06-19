@@ -141,3 +141,4 @@
 {"id":"literal-majority-for-dotless-i","evaluator":"label","options":{"method":"majority","casefold":false},"values":["ı","I","i"],"target":"ı","observed":"ı","passed":true}
 {"id":"folded-first-for-dotless-i","evaluator":"label","options":{"method":"first","casefold":true},"values":["ı","I","i"],"target":"ı","observed":"ı","passed":true}
 {"id":"folded-majority-for-dotless-i","evaluator":"label","options":{"method":"majority","casefold":true},"values":["ı","I","i"],"target":"ı","observed":"i","passed":false}
+{"id":"literal-first-for-kelvin-sign","evaluator":"label","options":{"method":"first","casefold":false},"values":["K","K","k"],"target":"k","observed":"K","passed":false}
