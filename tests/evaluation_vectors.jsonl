@@ -146,3 +146,4 @@
 {"id":"folded-first-for-kelvin-sign","evaluator":"label","options":{"method":"first","casefold":true},"values":["K","K","k"],"target":"k","observed":"k","passed":true}
 {"id":"folded-majority-for-kelvin-sign","evaluator":"label","options":{"method":"majority","casefold":true},"values":["K","K","k"],"target":"k","observed":"k","passed":true}
 {"id":"literal-first-for-long-s","evaluator":"label","options":{"method":"first","casefold":false},"values":["ſ","S","s"],"target":"s","observed":"ſ","passed":false}
+{"id":"literal-majority-for-long-s","evaluator":"label","options":{"method":"majority","casefold":false},"values":["ſ","S","s"],"target":"s","observed":"ſ","passed":false}
