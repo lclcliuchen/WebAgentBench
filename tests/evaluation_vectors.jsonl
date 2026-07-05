@@ -150,3 +150,4 @@
 {"id":"folded-first-for-long-s","evaluator":"label","options":{"method":"first","casefold":true},"values":["ſ","S","s"],"target":"s","observed":"s","passed":true}
 {"id":"folded-majority-for-long-s","evaluator":"label","options":{"method":"majority","casefold":true},"values":["ſ","S","s"],"target":"s","observed":"s","passed":true}
 {"id":"literal-first-for-ffi-ligature","evaluator":"label","options":{"method":"first","casefold":false},"values":["oﬃce","OFFICE","office"],"target":"Office","observed":"oﬃce","passed":false}
+{"id":"literal-majority-for-ffi-ligature","evaluator":"label","options":{"method":"majority","casefold":false},"values":["oﬃce","OFFICE","office"],"target":"Office","observed":"oﬃce","passed":false}
