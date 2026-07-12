@@ -154,3 +154,4 @@
 {"id":"folded-first-for-ffi-ligature","evaluator":"label","options":{"method":"first","casefold":true},"values":["oﬃce","OFFICE","office"],"target":"Office","observed":"office","passed":true}
 {"id":"folded-majority-for-ffi-ligature","evaluator":"label","options":{"method":"majority","casefold":true},"values":["oﬃce","OFFICE","office"],"target":"Office","observed":"office","passed":true}
 {"id":"literal-first-for-decomposed-accent","evaluator":"label","options":{"method":"first","casefold":false},"values":["é","É","é"],"target":"é","observed":"é","passed":false}
+{"id":"literal-majority-for-decomposed-accent","evaluator":"label","options":{"method":"majority","casefold":false},"values":["é","É","é"],"target":"é","observed":"é","passed":false}
