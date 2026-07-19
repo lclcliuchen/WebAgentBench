@@ -158,3 +158,4 @@
 {"id":"folded-first-for-decomposed-accent","evaluator":"label","options":{"method":"first","casefold":true},"values":["é","É","é"],"target":"é","observed":"é","passed":false}
 {"id":"folded-majority-for-decomposed-accent","evaluator":"label","options":{"method":"majority","casefold":true},"values":["é","É","é"],"target":"é","observed":"é","passed":true}
 {"id":"literal-first-for-accented-case","evaluator":"label","options":{"method":"first","casefold":false},"values":["Å","å","Å"],"target":"å","observed":"Å","passed":false}
+{"id":"literal-majority-for-accented-case","evaluator":"label","options":{"method":"majority","casefold":false},"values":["Å","å","Å"],"target":"å","observed":"Å","passed":false}
