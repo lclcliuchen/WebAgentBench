@@ -163,3 +163,4 @@
 {"id":"folded-majority-for-accented-case","evaluator":"label","options":{"method":"majority","casefold":true},"values":["Å","å","Å"],"target":"å","observed":"å","passed":true}
 {"id":"literal-first-for-cyrillic","evaluator":"label","options":{"method":"first","casefold":false},"values":["Да","нет","НЕТ"],"target":"Нет","observed":"Да","passed":false}
 {"id":"literal-majority-for-cyrillic","evaluator":"label","options":{"method":"majority","casefold":false},"values":["Да","нет","НЕТ"],"target":"Нет","observed":"Да","passed":false}
+{"id":"folded-first-for-cyrillic","evaluator":"label","options":{"method":"first","casefold":true},"values":["Да","нет","НЕТ"],"target":"Нет","observed":"да","passed":false}
