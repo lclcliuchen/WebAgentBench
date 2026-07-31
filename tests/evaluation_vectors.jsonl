@@ -165,3 +165,4 @@
 {"id":"literal-majority-for-cyrillic","evaluator":"label","options":{"method":"majority","casefold":false},"values":["Да","нет","НЕТ"],"target":"Нет","observed":"Да","passed":false}
 {"id":"folded-first-for-cyrillic","evaluator":"label","options":{"method":"first","casefold":true},"values":["Да","нет","НЕТ"],"target":"Нет","observed":"да","passed":false}
 {"id":"folded-majority-for-cyrillic","evaluator":"label","options":{"method":"majority","casefold":true},"values":["Да","нет","НЕТ"],"target":"Нет","observed":"нет","passed":true}
+{"id":"literal-first-for-han-labels","evaluator":"label","options":{"method":"first","casefold":false},"values":["同意","不同意","不同意"],"target":"不同意","observed":"同意","passed":false}
