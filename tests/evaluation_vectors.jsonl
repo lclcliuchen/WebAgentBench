@@ -168,3 +168,4 @@
 {"id":"literal-first-for-han-labels","evaluator":"label","options":{"method":"first","casefold":false},"values":["同意","不同意","不同意"],"target":"不同意","observed":"同意","passed":false}
 {"id":"literal-majority-for-han-labels","evaluator":"label","options":{"method":"majority","casefold":false},"values":["同意","不同意","不同意"],"target":"不同意","observed":"不同意","passed":true}
 {"id":"folded-first-for-han-labels","evaluator":"label","options":{"method":"first","casefold":true},"values":["同意","不同意","不同意"],"target":"不同意","observed":"同意","passed":false}
+{"id":"folded-majority-for-han-labels","evaluator":"label","options":{"method":"majority","casefold":true},"values":["同意","不同意","不同意"],"target":"不同意","observed":"不同意","passed":true}
