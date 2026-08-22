@@ -178,3 +178,4 @@
 {"id":"folded-first-for-full-width","evaluator":"label","options":{"method":"first","casefold":true},"values":["Ａ","A","ａ"],"target":"a","observed":"ａ","passed":false}
 {"id":"folded-majority-for-full-width","evaluator":"label","options":{"method":"majority","casefold":true},"values":["Ａ","A","ａ"],"target":"a","observed":"ａ","passed":false}
 {"id":"literal-first-for-leading-space","evaluator":"label","options":{"method":"first","casefold":false},"values":[" Yes","Yes","yes"],"target":"yes","observed":" Yes","passed":false}
+{"id":"literal-majority-for-leading-space","evaluator":"label","options":{"method":"majority","casefold":false},"values":[" Yes","Yes","yes"],"target":"yes","observed":" Yes","passed":false}
