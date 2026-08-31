@@ -183,3 +183,4 @@
 {"id":"folded-majority-for-leading-space","evaluator":"label","options":{"method":"majority","casefold":true},"values":[" Yes","Yes","yes"],"target":"yes","observed":"yes","passed":true}
 {"id":"literal-first-for-trailing-space","evaluator":"label","options":{"method":"first","casefold":false},"values":["Yes ","YES ","Yes"],"target":"yes ","observed":"Yes ","passed":false}
 {"id":"literal-majority-for-trailing-space","evaluator":"label","options":{"method":"majority","casefold":false},"values":["Yes ","YES ","Yes"],"target":"yes ","observed":"Yes ","passed":false}
+{"id":"folded-first-for-trailing-space","evaluator":"label","options":{"method":"first","casefold":true},"values":["Yes ","YES ","Yes"],"target":"yes ","observed":"yes ","passed":true}
