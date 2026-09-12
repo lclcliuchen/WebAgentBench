@@ -190,3 +190,4 @@
 {"id":"folded-first-for-embedded-tab","evaluator":"label","options":{"method":"first","casefold":true},"values":["X\tY","X Y","x y"],"target":"x y","observed":"x\ty","passed":false}
 {"id":"folded-majority-for-embedded-tab","evaluator":"label","options":{"method":"majority","casefold":true},"values":["X\tY","X Y","x y"],"target":"x y","observed":"x y","passed":true}
 {"id":"literal-first-for-multiline-label","evaluator":"label","options":{"method":"first","casefold":false},"values":["Ready\nNow","ready now","Ready\nNow"],"target":"ready\nnow","observed":"Ready\nNow","passed":false}
+{"id":"literal-majority-for-multiline-label","evaluator":"label","options":{"method":"majority","casefold":false},"values":["Ready\nNow","ready now","Ready\nNow"],"target":"ready\nnow","observed":"Ready\nNow","passed":false}
