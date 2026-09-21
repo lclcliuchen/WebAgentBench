@@ -195,3 +195,4 @@
 {"id":"folded-majority-for-multiline-label","evaluator":"label","options":{"method":"majority","casefold":true},"values":["Ready\nNow","ready now","Ready\nNow"],"target":"ready\nnow","observed":"ready\nnow","passed":true}
 {"id":"literal-first-for-emoji-modifier","evaluator":"label","options":{"method":"first","casefold":false},"values":["👍🏽","👍","👍"],"target":"👍","observed":"👍🏽","passed":false}
 {"id":"literal-majority-for-emoji-modifier","evaluator":"label","options":{"method":"majority","casefold":false},"values":["👍🏽","👍","👍"],"target":"👍","observed":"👍","passed":true}
+{"id":"folded-first-for-emoji-modifier","evaluator":"label","options":{"method":"first","casefold":true},"values":["👍🏽","👍","👍"],"target":"👍","observed":"👍🏽","passed":false}
