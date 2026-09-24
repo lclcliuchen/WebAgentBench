@@ -197,3 +197,4 @@
 {"id":"literal-majority-for-emoji-modifier","evaluator":"label","options":{"method":"majority","casefold":false},"values":["👍🏽","👍","👍"],"target":"👍","observed":"👍","passed":true}
 {"id":"folded-first-for-emoji-modifier","evaluator":"label","options":{"method":"first","casefold":true},"values":["👍🏽","👍","👍"],"target":"👍","observed":"👍🏽","passed":false}
 {"id":"folded-majority-for-emoji-modifier","evaluator":"label","options":{"method":"majority","casefold":true},"values":["👍🏽","👍","👍"],"target":"👍","observed":"👍","passed":true}
+{"id":"literal-first-for-numeric-text","evaluator":"label","options":{"method":"first","casefold":false},"values":["01","1","1"],"target":"01","observed":"01","passed":true}
