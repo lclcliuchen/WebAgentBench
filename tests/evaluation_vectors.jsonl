@@ -200,3 +200,4 @@
 {"id":"literal-first-for-numeric-text","evaluator":"label","options":{"method":"first","casefold":false},"values":["01","1","1"],"target":"01","observed":"01","passed":true}
 {"id":"literal-majority-for-numeric-text","evaluator":"label","options":{"method":"majority","casefold":false},"values":["01","1","1"],"target":"01","observed":"1","passed":false}
 {"id":"folded-first-for-numeric-text","evaluator":"label","options":{"method":"first","casefold":true},"values":["01","1","1"],"target":"01","observed":"01","passed":true}
+{"id":"folded-majority-for-numeric-text","evaluator":"label","options":{"method":"majority","casefold":true},"values":["01","1","1"],"target":"01","observed":"1","passed":false}
