@@ -101,3 +101,22 @@ A prediction artifact declares `schema_version: 1`, the dataset's `dataset_id`, 
 The report includes overall and per-group results. Coverage is the fraction of cases with a non-null answer. Overall accuracy divides passing answers by all cases. Answered accuracy uses only cases with a non-null answer, including wrong-type answers, and is `null` when nothing was answered. `--details` includes per-case statuses and answers. `--require-complete` rejects a run with missing cases or abstentions.
 
 In Python, load the files with `BenchmarkDataset.load` and `RecordedPredictions.load`, then pass the resulting objects to `evaluate_predictions`.
+
+## Check evaluation semantics
+
+Run `PYTHONPATH=src:tests python -m unittest test_evaluation_vectors` from
+the checkout. Each line of `tests/evaluation_vectors.jsonl` contains the
+sample values, requested options, target, observed answer and pass flag.
+The test resolves the method through a partial selector and compares direct
+position lookup with iteration before checking both outputs. A failing
+subtest names the row by its unique ID.
+
+Numeric rows cover sums, means and medians. The stored answers use exact
+rational arithmetic rounded to a float, with a separate absolute tolerance
+for the verdict. Boundary cases include cancellation, negative scale and
+ties at the tolerance limit.
+
+Label rows exercise first choice and majority vote with and without case
+folding. Ties go to the earliest winning label. Case folding can merge
+votes. It preserves whitespace and keeps canonically distinct spellings
+such as a single accented character and a letter plus a combining accent.
