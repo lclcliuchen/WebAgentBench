@@ -3,3 +3,4 @@ recursive-include examples *.json
 recursive-include examples/browser *.html *.js
 recursive-include examples/browsergym *.html *.js *.css
 recursive-include src/agentlab/_browsergym_review *.css *.js
+include tests/evaluation_vectors.jsonl
