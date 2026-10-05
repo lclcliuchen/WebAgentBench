@@ -118,5 +118,6 @@ ties at the tolerance limit.
 
 Label rows exercise first choice and majority vote with and without case
 folding. Ties go to the earliest winning label. Case folding can merge
-votes. It preserves whitespace and keeps canonically distinct spellings
-such as a single accented character and a letter plus a combining accent.
+votes. It preserves whitespace and does not normalize Unicode. For example,
+a single accented character and a letter plus a combining accent can still
+compare unequal.
