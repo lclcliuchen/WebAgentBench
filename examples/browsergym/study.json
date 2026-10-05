@@ -9,7 +9,7 @@
       {
         "id": "stock-even",
         "task_id": "stock",
-        "registration": "browsergym/agentlab-stock-v0",
+        "registration": "browsergym/webagentbench-stock-v0",
         "seed": 42,
         "max_steps": 4,
         "timeout_ms": 15000,
@@ -39,7 +39,7 @@
       {
         "id": "stock-odd",
         "task_id": "stock",
-        "registration": "browsergym/agentlab-stock-v0",
+        "registration": "browsergym/webagentbench-stock-v0",
         "seed": 43,
         "max_steps": 4,
         "timeout_ms": 15000,
@@ -69,7 +69,7 @@
       {
         "id": "routing-even",
         "task_id": "routing",
-        "registration": "browsergym/agentlab-routing-v0",
+        "registration": "browsergym/webagentbench-routing-v0",
         "seed": 90,
         "max_steps": 4,
         "timeout_ms": 15000,
@@ -115,7 +115,7 @@
       {
         "id": "routing-odd",
         "task_id": "routing",
-        "registration": "browsergym/agentlab-routing-v0",
+        "registration": "browsergym/webagentbench-routing-v0",
         "seed": 91,
         "max_steps": 4,
         "timeout_ms": 15000,

@@ -8,8 +8,8 @@ from pathlib import Path
 
 from test_miniwob_comparison import _case, _run
 
-from agentlab import diagnose_miniwob_runs, write_miniwob_diagnostics_html
-from agentlab.cli import main
+from webagentbench import diagnose_miniwob_runs, write_miniwob_diagnostics_html
+from webagentbench.cli import main
 
 
 class MiniWoBDiagnosticsHtmlTests(unittest.TestCase):

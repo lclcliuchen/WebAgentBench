@@ -6,15 +6,15 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 
-from agentlab import (
+from webagentbench import (
     MiniWoBSuite,
     merge_miniwob_traces,
     partition_miniwob_suite,
     replay_miniwob,
 )
-from agentlab.cli import main
-from agentlab.miniwob import _FIXED_DEPENDENCIES, _episode_summary, _report
-from agentlab.model import json_text
+from webagentbench.cli import main
+from webagentbench.miniwob import _FIXED_DEPENDENCIES, _episode_summary, _report
+from webagentbench.model import json_text
 
 RUNTIME = {**_FIXED_DEPENDENCIES, "numpy": "2.5.5", "chromium": "160.0.8195.19"}
 

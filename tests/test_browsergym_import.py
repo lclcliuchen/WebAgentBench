@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 from test_browsergym_merge import _changed, _fragments
 
-from agentlab import BrowserGymRunStore, merge_browsergym_traces
-from agentlab.browsergym import _Images
+from webagentbench import BrowserGymRunStore, merge_browsergym_traces
+from webagentbench.browsergym import _Images
 
 
 class BrowserGymImportTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class BrowserGymImportTests(unittest.TestCase):
         self.reference, self.parts = _fragments()
         report = self.reference.to_dict()
         with patch(
-            "agentlab.browsergym_store._check_dependencies",
+            "webagentbench.browsergym_store._check_dependencies",
             return_value=report["runtime"]["packages"],
         ):
             self.store.initialize(self.reference.dataset, self.reference.plan, self.reference.suite)
@@ -71,7 +71,7 @@ class BrowserGymImportTests(unittest.TestCase):
         path = self.database.with_name("restored.db")
         with (
             patch(
-                "agentlab.browsergym_store._check_dependencies",
+                "webagentbench.browsergym_store._check_dependencies",
                 side_effect=AssertionError(
                     "restoring evidence should not inspect the local browser"
                 ),

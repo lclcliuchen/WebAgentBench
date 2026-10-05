@@ -7,15 +7,15 @@ from pathlib import Path
 
 from test_browsergym import _cutoff_trace
 
-from agentlab import (
+from webagentbench import (
     BrowserGymProtocol,
     BrowserGymStudy,
     BrowserPlan,
     audit_browsergym_protocol,
     verify_browsergym_protocol_audit,
 )
-from agentlab.browsergym import _case_evidence, _identity, _Images, _verify_trace
-from agentlab.cli import main
+from webagentbench.browsergym import _case_evidence, _identity, _Images, _verify_trace
+from webagentbench.cli import main
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "examples" / "browsergym"
 
@@ -185,7 +185,7 @@ class BrowserGymProtocolTests(unittest.TestCase):
     def test_audit_distinguishes_unseen_tasks_from_new_resets_on_shared_tasks(self):
         protocol, development, evaluation = _task_holdout_inputs()
         report = audit_browsergym_protocol(protocol, development, evaluation, details=True)
-        self.assertEqual(report["format"], "agentlab.browsergym-protocol-audit.v3")
+        self.assertEqual(report["format"], "webagentbench.browsergym-protocol-audit.v3")
         self.assertEqual(report["task_split"]["evaluation_only"], ["routing"])
         overlap = report["overlap"]
         self.assertEqual(overlap["evaluation_cases_with_development_match"], 1)

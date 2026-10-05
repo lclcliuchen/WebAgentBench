@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from test_browsergym import _cutoff_trace
 
-from agentlab import BrowserGymRunStore, BrowserGymWorkload
+from webagentbench import BrowserGymRunStore, BrowserGymWorkload
 
 
 class BrowserGymWorkloadTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class BrowserGymWorkloadTests(unittest.TestCase):
             root = Path(directory)
             with (
                 BrowserGymRunStore(root / "dispatch.db", create=True) as source,
-                patch("agentlab.browsergym_store._check_dependencies", return_value=expected),
+                patch("webagentbench.browsergym_store._check_dependencies", return_value=expected),
             ):
                 source.initialize(native.dataset, native.plan, native.suite)
                 workload = source.workload()
@@ -45,7 +45,7 @@ class BrowserGymWorkloadTests(unittest.TestCase):
             with (
                 BrowserGymRunStore(root / "worker.db", create=True) as worker,
                 patch(
-                    "agentlab.browsergym_store._check_dependencies",
+                    "webagentbench.browsergym_store._check_dependencies",
                     side_effect=AssertionError("dispatch must not require the runtime"),
                 ),
             ):

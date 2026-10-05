@@ -8,11 +8,11 @@ from pathlib import Path
 from time import monotonic
 from unittest.mock import Mock
 
-from agentlab.browser import _TaskError
-from agentlab.browser_policy import BrowserPolicyRequest
-from agentlab.browser_policy_usage import _TokenUsage
-from agentlab.browsergym_model_checkpoint import _DecisionCheckpoint
-from agentlab.cli import main
+from webagentbench.browser import _TaskError
+from webagentbench.browser_policy import BrowserPolicyRequest
+from webagentbench.browser_policy_usage import _TokenUsage
+from webagentbench.browsergym_model_checkpoint import _DecisionCheckpoint
+from webagentbench.cli import main
 
 
 class BrowserGymModelCheckpointTests(unittest.TestCase):

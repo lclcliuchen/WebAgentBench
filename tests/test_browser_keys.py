@@ -1,8 +1,8 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from agentlab.browser import _act
-from agentlab.browser_types import _Action
+from webagentbench.browser import _act
+from webagentbench.browser_types import _Action
 
 
 class BrowserKeyActionTests(unittest.TestCase):
@@ -11,7 +11,7 @@ class BrowserKeyActionTests(unittest.TestCase):
         action = _Action.from_dict(record)
         self.assertEqual(action.to_dict(), record)
         page = Mock()
-        with patch("agentlab.browser._remaining", return_value=750):
+        with patch("webagentbench.browser._remaining", return_value=750):
             _act(page, action, 3)
         page.get_by_test_id.assert_called_once_with("reference")
         page.get_by_test_id.return_value.press.assert_called_once_with("Enter", timeout=750)

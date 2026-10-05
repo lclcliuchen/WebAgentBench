@@ -17,7 +17,7 @@ from test_browser_policy_http import (
     _server,
 )
 
-from agentlab import (
+from webagentbench import (
     BrowserPolicyEvidence,
     BrowserPolicyHTTPError,
     BrowserPolicyPrices,
@@ -27,9 +27,9 @@ from agentlab import (
     summarize_browser_policy_usage,
     verify_browser_policy_usage_comparison,
 )
-from agentlab.browser_policy_usage import _TokenUsage, _totals, _UsageRecord
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench.browser_policy_usage import _TokenUsage, _totals, _UsageRecord
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 _RATES = BrowserPolicyPrices("USD", "2.5000", "8", "0.500000")
 
@@ -103,7 +103,7 @@ class BrowserPolicyUsageTests(unittest.TestCase):
                 self.assertEqual(len(calls), 2)
 
 
-@unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSER") == "1", "requires local Chromium")
+@unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSER") == "1", "requires local Chromium")
 class BrowserPolicyUsageChromiumTests(unittest.TestCase):
     def _capture(
         self, output, rates, *, omit_second=False, abstain=False, model_id="fixture-policy"

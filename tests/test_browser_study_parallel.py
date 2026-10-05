@@ -9,10 +9,10 @@ from threading import Barrier, Event, Lock, local
 from time import monotonic_ns
 from unittest.mock import patch
 
-from agentlab import BrowserOutcome, BrowserRunStore
-from agentlab.browser import _open_chromium
-from agentlab.browser_study import MAX_STUDY_WORKERS, BrowserStudy, BrowserStudyStore
-from agentlab.browser_study_graph import BrowserStudyDependency
+from webagentbench import BrowserOutcome, BrowserRunStore
+from webagentbench.browser import _open_chromium
+from webagentbench.browser_study import MAX_STUDY_WORKERS, BrowserStudy, BrowserStudyStore
+from webagentbench.browser_study_graph import BrowserStudyDependency
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "browser"
 _VALUES = {
@@ -61,7 +61,7 @@ class BrowserStudyParallelTests(unittest.TestCase):
         self.initialize()
         with BrowserStudyStore(self.directory) as store:
             with patch(
-                "agentlab.browser_store._open_chromium", side_effect=AssertionError("launch")
+                "webagentbench.browser_store._open_chromium", side_effect=AssertionError("launch")
             ):
                 self.assertEqual(store.run(limit=0, workers=2)["claimed"], 0)
                 for workers in (False, 0, -1, 1.5, MAX_STUDY_WORKERS + 1):
@@ -71,7 +71,7 @@ class BrowserStudyParallelTests(unittest.TestCase):
                     ):
                         store.run(workers=workers)
         self.assertFalse((self.directory / "study-worker.sqlite").exists())
-        with patch("agentlab.browser_store._open_chromium", _fake_browser):
+        with patch("webagentbench.browser_store._open_chromium", _fake_browser):
             with BrowserStudyStore(self.directory) as store:
                 self.assertEqual(store.run(limit=7, workers=2)["claimed"], 7)
                 report = store.report()
@@ -86,7 +86,7 @@ class BrowserStudyParallelTests(unittest.TestCase):
         study = BrowserStudy.load(_EXAMPLE / "study.json")
         self.initialize(study=study)
         with (
-            patch("agentlab.browser_store._open_chromium", _fake_browser),
+            patch("webagentbench.browser_store._open_chromium", _fake_browser),
             BrowserStudyStore(self.directory) as store,
         ):
             self.assertEqual(store.run(limit=3, workers=2)["claimed"], 3)
@@ -125,7 +125,7 @@ class BrowserStudyParallelTests(unittest.TestCase):
 
         with (
             patch.object(BrowserStudyStore, "_run_member", _record_member),
-            patch("agentlab.browser_store._open_chromium", browser),
+            patch("webagentbench.browser_store._open_chromium", browser),
             BrowserStudyStore(self.directory) as store,
         ):
             self.assertEqual(store.run(workers=2)["claimed"], 20)
@@ -155,7 +155,7 @@ class BrowserStudyParallelTests(unittest.TestCase):
 
         with (
             patch.object(BrowserStudyStore, "_run_member", _record_member),
-            patch("agentlab.browser_store._open_chromium", browser),
+            patch("webagentbench.browser_store._open_chromium", browser),
             BrowserStudyStore(self.directory) as store,
         ):
             with self.assertRaises(KeyboardInterrupt):
@@ -172,7 +172,7 @@ class BrowserStudyParallelTests(unittest.TestCase):
             )
         fresh_dir = self.root / "fresh"
         self.initialize(directory=fresh_dir)
-        with patch("agentlab.browser_store._open_chromium", _fake_browser):
+        with patch("webagentbench.browser_store._open_chromium", _fake_browser):
             with BrowserStudyStore(self.directory) as store:
                 self.assertEqual(store.run(workers=2)["claimed"], 11)
                 resumed = store.report(details=True)
@@ -191,7 +191,7 @@ class BrowserStudyParallelTests(unittest.TestCase):
 
         with (
             patch.object(BrowserStudyStore, "_run_member", _record_member),
-            patch("agentlab.browser_store._open_chromium", browser),
+            patch("webagentbench.browser_store._open_chromium", browser),
             BrowserStudyStore(self.directory) as store,
         ):
             with self.assertRaisesRegex(ValueError, "Store requires Chromium test-chromium"):
@@ -203,7 +203,7 @@ class BrowserStudyParallelTests(unittest.TestCase):
 
     def test_expired_lease_is_reclaimed_before_the_join_is_allowed(self):
         self.initialize()
-        with patch("agentlab.browser_store._open_chromium", _fake_browser):
+        with patch("webagentbench.browser_store._open_chromium", _fake_browser):
             with BrowserStudyStore(self.directory) as store:
                 self.assertEqual(store.run(limit=6, workers=2)["claimed"], 6)
                 report = store.report()
@@ -211,26 +211,26 @@ class BrowserStudyParallelTests(unittest.TestCase):
             # Emulate a worker disappearing after its SQLite claim committed.
             with (
                 BrowserRunStore(right_path) as run,
-                patch("agentlab.browser_store._now_ms", return_value=1000),
+                patch("webagentbench.browser_store._now_ms", return_value=1000),
             ):
                 with run._transaction():
                     snapshot = run._load_snapshot()
                 self.assertIsNotNone(run._claim_next(snapshot, 0, 1, 1))
             with (
                 BrowserStudyStore(self.directory) as store,
-                patch("agentlab.browser_store._now_ms", return_value=1500),
+                patch("webagentbench.browser_store._now_ms", return_value=1500),
             ):
                 self.assertEqual(store.run(workers=2)["claimed"], 5)
                 self.assertEqual(_rows(store.report())["join"]["attempted"], 0)
                 self.assertEqual(_rows(store.report())["right"]["attempted"], 3)
             with (
                 BrowserStudyStore(self.directory) as store,
-                patch("agentlab.browser_store._now_ms", return_value=2001),
+                patch("webagentbench.browser_store._now_ms", return_value=2001),
             ):
                 self.assertEqual(store.run(workers=2)["claimed"], 5)
                 self.assertEqual(store.report()["totals"]["attempted"], 16)
 
-    @unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSER") == "1", "requires local Chromium")
+    @unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSER") == "1", "requires local Chromium")
     def test_real_chromium_fork_overlaps_and_keeps_identical_serial_evidence(self):
         self.initialize()
         meeting = Barrier(2)
@@ -270,7 +270,7 @@ class BrowserStudyParallelTests(unittest.TestCase):
 
         with (
             patch.object(BrowserStudyStore, "_run_member", dispatch),
-            patch("agentlab.browser_store._open_chromium", browser),
+            patch("webagentbench.browser_store._open_chromium", browser),
             BrowserStudyStore(self.directory) as store,
         ):
             self.assertEqual(store.run(workers=2)["claimed"], 16)

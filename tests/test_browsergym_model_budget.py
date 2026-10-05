@@ -7,7 +7,7 @@ from pathlib import Path
 from test_browser_policy_http import _answer, _choice, _json, _reply, _server
 from test_browsergym_model import _inputs, _model
 
-from agentlab import (
+from webagentbench import (
     BrowserGymModelRun,
     BrowserGymTokenBudget,
     BrowserPolicyHTTPError,
@@ -15,9 +15,9 @@ from agentlab import (
     replay_browsergym_model,
     run_browsergym_model,
 )
-from agentlab.browser_policy_usage import _TokenUsage
-from agentlab.browsergym_model_budget import _TokenMeter
-from agentlab.model import fingerprint
+from webagentbench.browser_policy_usage import _TokenUsage
+from webagentbench.browsergym_model_budget import _TokenMeter
+from webagentbench.model import fingerprint
 
 
 class BrowserGymTokenBudgetTests(unittest.TestCase):
@@ -54,7 +54,7 @@ class BrowserGymTokenBudgetTests(unittest.TestCase):
                 BrowserGymTokenBudget(*args)
 
 
-@unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1", "requires BrowserGym")
+@unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSERGYM") == "1", "requires BrowserGym")
 class BrowserGymTokenBudgetChromiumTests(unittest.TestCase):
     def test_reports_a_crossed_threshold_and_replays_without_a_provider(self):
         dataset, plan, suite = _inputs()

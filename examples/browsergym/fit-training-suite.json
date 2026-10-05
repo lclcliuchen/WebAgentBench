@@ -5,7 +5,7 @@
     {
       "id": "training-routing-119",
       "task_id": "routing",
-      "registration": "browsergym/agentlab-routing-v0",
+      "registration": "browsergym/webagentbench-routing-v0",
       "seed": 119,
       "max_steps": 4,
       "timeout_ms": 15000,

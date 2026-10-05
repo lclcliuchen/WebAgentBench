@@ -7,9 +7,9 @@ from pathlib import Path
 
 from test_miniwob_comparison import RUNTIME, _case, _run
 
-from agentlab import audit_miniwob_repeats, verify_miniwob_repeat_audit
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench import audit_miniwob_repeats, verify_miniwob_repeat_audit
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 
 class MiniWoBRepeatAuditTests(unittest.TestCase):

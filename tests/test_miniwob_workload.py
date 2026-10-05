@@ -10,13 +10,13 @@ from unittest.mock import PropertyMock, patch
 
 from test_miniwob_store import BODY, FIXTURE, PACKAGES, _case, _suite
 
-from agentlab import (
+from webagentbench import (
     MiniWoBRunStore,
     MiniWoBSuite,
     MiniWoBWorkload,
     partition_miniwob_suite,
 )
-from agentlab.cli import main
+from webagentbench.cli import main
 
 
 class MiniWoBWorkloadTests(unittest.TestCase):
@@ -73,7 +73,7 @@ class MiniWoBWorkloadTests(unittest.TestCase):
         first, second = self.root / "first.sqlite", self.root / "second.sqlite"
         path = self.root / "dispatch.json"
         with (
-            patch("agentlab.miniwob_store._runtime_versions", return_value=PACKAGES),
+            patch("webagentbench.miniwob_store._runtime_versions", return_value=PACKAGES),
             MiniWoBRunStore(first, create=True) as store,
         ):
             self.assertTrue(store.initialize(self.suite, self.assets))
@@ -84,7 +84,7 @@ class MiniWoBWorkloadTests(unittest.TestCase):
         self.assets.rename(self.root / "moved")
         with (
             patch(
-                "agentlab.miniwob_store._runtime_versions",
+                "webagentbench.miniwob_store._runtime_versions",
                 side_effect=AssertionError("restoring a portable workload is offline"),
             ),
             MiniWoBRunStore(second, create=True) as store,

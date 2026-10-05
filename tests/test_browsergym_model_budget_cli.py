@@ -6,8 +6,8 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from agentlab import BrowserGymCostBudget, BrowserGymTokenBudget, BrowserPolicyPrices
-from agentlab.cli import main
+from webagentbench import BrowserGymCostBudget, BrowserGymTokenBudget, BrowserPolicyPrices
+from webagentbench.cli import main
 
 
 class BrowserGymTokenBudgetCLITests(unittest.TestCase):
@@ -28,7 +28,7 @@ class BrowserGymTokenBudgetCLITests(unittest.TestCase):
         ]
 
     def test_run_and_case_thresholds_forward_as_one_verified_budget(self):
-        with patch("agentlab.cli.run_browsergym_model") as run, redirect_stdout(StringIO()):
+        with patch("webagentbench.cli.run_browsergym_model") as run, redirect_stdout(StringIO()):
             run.return_value.summary.return_value = {"model_calls": 0}
             self.assertEqual(
                 main(
@@ -47,7 +47,7 @@ class BrowserGymTokenBudgetCLITests(unittest.TestCase):
 
     def test_invalid_threshold_does_not_run_the_browser(self):
         with (
-            patch("agentlab.cli.run_browsergym_model") as run,
+            patch("webagentbench.cli.run_browsergym_model") as run,
             redirect_stderr(StringIO()) as error,
             self.assertRaises(SystemExit),
         ):
@@ -60,7 +60,7 @@ class BrowserGymTokenBudgetCLITests(unittest.TestCase):
         rates = self.output.with_name("rates.json")
         prices = BrowserPolicyPrices("USD", "1", "3")
         rates.write_text(json.dumps(prices.to_dict()))
-        with patch("agentlab.cli.run_browsergym_model") as run, redirect_stdout(StringIO()):
+        with patch("webagentbench.cli.run_browsergym_model") as run, redirect_stdout(StringIO()):
             run.return_value.summary.return_value = {"model_calls": 0}
             self.assertEqual(
                 main(
@@ -82,7 +82,7 @@ class BrowserGymTokenBudgetCLITests(unittest.TestCase):
 
     def test_missing_rate_card_stops_before_a_cost_limited_run(self):
         with (
-            patch("agentlab.cli.run_browsergym_model") as run,
+            patch("webagentbench.cli.run_browsergym_model") as run,
             redirect_stderr(StringIO()) as error,
             self.assertRaises(SystemExit),
         ):

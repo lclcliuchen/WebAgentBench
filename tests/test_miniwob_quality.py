@@ -7,13 +7,13 @@ from pathlib import Path
 
 from test_miniwob_comparison import _case, _run
 
-from agentlab import (
+from webagentbench import (
     MiniWoBQualityCriteria,
     assess_miniwob_quality,
     verify_miniwob_quality,
 )
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 
 def _criteria(overall=None, tasks=None):

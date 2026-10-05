@@ -10,17 +10,17 @@ from pathlib import Path
 
 from test_browsergym import _FIXTURE, _cutoff_trace, _inputs
 
-from agentlab import (
+from webagentbench import (
     BrowserGymFeedback,
     BrowserGymSuite,
     run_browsergym_feedback,
     run_browsergym_suite,
     write_browsergym_review_ui,
 )
-from agentlab.browsergym import _archive_document, _restore_bundle
-from agentlab.browsergym_review_ui import _script_data, _sha256_csp
-from agentlab.cli import main
-from agentlab.model import fingerprint, json_text
+from webagentbench.browsergym import _archive_document, _restore_bundle
+from webagentbench.browsergym_review_ui import _script_data, _sha256_csp
+from webagentbench.cli import main
+from webagentbench.model import fingerprint, json_text
 
 _PAYLOAD = re.compile(r'(<script id="review-data" type="application/json">)([^<]+)(</script>)')
 _SCRIPT = re.compile(r"<script>(.*?)</script>", re.DOTALL)
@@ -107,7 +107,7 @@ class BrowserGymReviewUITests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1", "BrowserGym Core fixture test"
+    os.environ.get("WEBAGENTBENCH_TEST_BROWSERGYM") == "1", "BrowserGym Core fixture test"
 )
 class BrowserGymReviewUIChromiumTests(unittest.TestCase):
     @classmethod

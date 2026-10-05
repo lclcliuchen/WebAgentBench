@@ -18,7 +18,7 @@ from test_miniwob_store import (
     _suite,
 )
 
-from agentlab import (
+from webagentbench import (
     MiniWoBRunStore,
     MiniWoBSuite,
     MiniWoBWorkload,
@@ -26,9 +26,9 @@ from agentlab import (
     partition_miniwob_suite,
     verify_miniwob_execution_comparison,
 )
-from agentlab.cli import main
-from agentlab.miniwob import _episode_summary, _report
-from agentlab.model import fingerprint
+from webagentbench.cli import main
+from webagentbench.miniwob import _episode_summary, _report
+from webagentbench.model import fingerprint
 
 
 class MiniWoBExecutionComparisonTests(unittest.TestCase):
@@ -46,8 +46,8 @@ class MiniWoBExecutionComparisonTests(unittest.TestCase):
                 return_value={FIXTURE: sha256(BODY).hexdigest()},
             )
         )
-        self.enterContext(patch("agentlab.miniwob_store._runtime_versions", return_value=PACKAGES))
-        self.enterContext(patch("agentlab.miniwob_store._open_miniwob", side_effect=_session))
+        self.enterContext(patch("webagentbench.miniwob_store._runtime_versions", return_value=PACKAGES))
+        self.enterContext(patch("webagentbench.miniwob_store._open_miniwob", side_effect=_session))
         script = {"type": "script", "actions": [{"type": "click", "label": "A"}]}
         self.suite = _suite(
             [
@@ -68,7 +68,7 @@ class MiniWoBExecutionComparisonTests(unittest.TestCase):
     @staticmethod
     def _run(store, durations):
         clocks = [clock for elapsed in durations for clock in (1_000, 1_000 + elapsed * 1_000)]
-        with patch("agentlab.miniwob_store.monotonic_ns", side_effect=clocks):
+        with patch("webagentbench.miniwob_store.monotonic_ns", side_effect=clocks):
             return store.run(limit=len(durations))
 
     def test_reports_paired_durations_with_reward_and_retry_evidence(self):

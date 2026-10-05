@@ -8,16 +8,16 @@ from pathlib import Path
 
 from test_browsergym import _FIXTURE, _cutoff_trace, _inputs
 
-from agentlab import (
+from webagentbench import (
     BrowserGymPolicy,
     BrowserGymSuite,
     BrowserGymTrace,
     replay_browsergym_trace,
     run_browsergym_suite,
 )
-from agentlab.browsergym import _binding, _identity, _Images, _verify_trace
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench.browsergym import _binding, _identity, _Images, _verify_trace
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 
 def _rules(*rules):
@@ -203,7 +203,7 @@ class BrowserGymPolicyTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1", "BrowserGym Core fixture test"
+    os.environ.get("WEBAGENTBENCH_TEST_BROWSERGYM") == "1", "BrowserGym Core fixture test"
 )
 class BrowserGymPolicyChromiumTests(unittest.TestCase):
     def test_heldout_stock_and_route_policies_beat_same_seed_scripts(self):

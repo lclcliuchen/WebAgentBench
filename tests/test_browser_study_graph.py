@@ -10,10 +10,10 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from agentlab import BrowserOutcome, BrowserPlan, BrowserRunStore
-from agentlab.browser import _open_chromium
-from agentlab.browser_study import BrowserStudy, BrowserStudyStore
-from agentlab.browser_study_graph import BrowserStudyDependency
+from webagentbench import BrowserOutcome, BrowserPlan, BrowserRunStore
+from webagentbench.browser import _open_chromium
+from webagentbench.browser_study import BrowserStudy, BrowserStudyStore
+from webagentbench.browser_study_graph import BrowserStudyDependency
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "browser"
 _OLD_STUDY_ID = "4f359e46a158649d10a857a5d5acb5fef27cd7184529cce15c9f0fd39be0ad40"
@@ -88,7 +88,7 @@ class BrowserStudyGraphTests(unittest.TestCase):
         self.assertEqual(original.id, _OLD_STUDY_ID)
         self.assertTrue(all("depends_on" not in item for item in original.to_dict()["runs"]))
         self.initialize(original)
-        with patch("agentlab.browser_store._open_chromium", _fake_browser):
+        with patch("webagentbench.browser_store._open_chromium", _fake_browser):
             with BrowserStudyStore(self.directory) as store:
                 self.assertEqual(store.run(limit=1)["claimed"], 1)
                 self.assertNotIn("graph", store.report())
@@ -135,7 +135,7 @@ class BrowserStudyGraphTests(unittest.TestCase):
 
     def test_ready_only_after_verified_predecessors_and_bounded_resume(self):
         self.initialize()
-        with patch("agentlab.browser_store._open_chromium", _fake_browser):
+        with patch("webagentbench.browser_store._open_chromium", _fake_browser):
             with BrowserStudyStore(self.directory) as store:
                 self.assertEqual(store.run(limit=2)["claimed"], 2)
                 rows = _by_variant(store.report())
@@ -166,7 +166,7 @@ class BrowserStudyGraphTests(unittest.TestCase):
 
     def test_required_pass_blocks_descendants_but_completion_allows_drain(self):
         self.initialize(self._failure(descendant=True))
-        with patch("agentlab.browser_store._open_chromium", _fake_browser):
+        with patch("webagentbench.browser_store._open_chromium", _fake_browser):
             with BrowserStudyStore(self.directory) as store:
                 self.assertEqual(store.run()["claimed"], 12)
                 rows = _by_variant(store.report())
@@ -208,7 +208,7 @@ class BrowserStudyGraphTests(unittest.TestCase):
 
                 yield version, timeout
 
-        with patch("agentlab.browser_store._open_chromium", browser):
+        with patch("webagentbench.browser_store._open_chromium", browser):
             with BrowserStudyStore(self.directory) as store:
                 self.assertEqual(store.run()["claimed"], 8)
                 rows = _by_variant(store.report())
@@ -220,7 +220,7 @@ class BrowserStudyGraphTests(unittest.TestCase):
 
     def test_rewritten_predecessor_cannot_validate_a_saved_dependent_gate(self):
         self.initialize()
-        with patch("agentlab.browser_store._open_chromium", _fake_browser):
+        with patch("webagentbench.browser_store._open_chromium", _fake_browser):
             with BrowserStudyStore(self.directory) as store:
                 self.assertEqual(store.run()["claimed"], 16)
         member = self._member("setup")
@@ -230,7 +230,7 @@ class BrowserStudyGraphTests(unittest.TestCase):
         def changed(plan):
             return _fake_browser(plan, different=True)
 
-        with patch("agentlab.browser_store._open_chromium", changed):
+        with patch("webagentbench.browser_store._open_chromium", changed):
             with BrowserRunStore(path, create=True) as store:
                 store.initialize(member.dataset, member.plan)
                 self.assertEqual(store.run()["claimed"], 4)
@@ -243,14 +243,14 @@ class BrowserStudyGraphTests(unittest.TestCase):
         self.initialize()
         member = self._member("left")
         path = self.directory / "runs" / f"{member.id}.sqlite"
-        with patch("agentlab.browser_store._open_chromium", _fake_browser):
+        with patch("webagentbench.browser_store._open_chromium", _fake_browser):
             with BrowserRunStore(path) as store:
                 self.assertEqual(store.run(limit=1)["claimed"], 1)
         with BrowserStudyStore(self.directory, readonly=True) as store:
             with self.assertRaisesRegex(ValueError, "outcomes without a dependency gate"):
                 store.report()
 
-    @unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSER") == "1", "requires local Chromium")
+    @unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSER") == "1", "requires local Chromium")
     def test_controlled_chromium_interrupt_then_resume_fork_join(self):
         self.initialize()
         calls = []
@@ -277,7 +277,7 @@ class BrowserStudyGraphTests(unittest.TestCase):
 
         with (
             patch.object(BrowserStudyStore, "_run_member", record),
-            patch("agentlab.browser_store._open_chromium", browser),
+            patch("webagentbench.browser_store._open_chromium", browser),
             BrowserStudyStore(self.directory) as store,
         ):
             with self.assertRaises(KeyboardInterrupt):

@@ -12,12 +12,12 @@ from unittest.mock import patch
 from test_browsergym import _FIXTURE, _cutoff_trace, _inputs
 from test_browsergym_protocol import _audit_inputs, _blocked_definition
 
-from agentlab import BrowserGymProtocol, BrowserGymProtocolStore, BrowserGymRunStore
-from agentlab.browser_worker import _WorkerStopped
-from agentlab.browsergym import _identity, _select_evidence
-from agentlab.browsergym_runtime import _BrowserGymCaseError
-from agentlab.cli import main
-from agentlab.model import json_text
+from webagentbench import BrowserGymProtocol, BrowserGymProtocolStore, BrowserGymRunStore
+from webagentbench.browser_worker import _WorkerStopped
+from webagentbench.browsergym import _identity, _select_evidence
+from webagentbench.browsergym_runtime import _BrowserGymCaseError
+from webagentbench.cli import main
+from webagentbench.model import json_text
 
 
 class BrowserGymProtocolStoreTests(unittest.TestCase):
@@ -28,7 +28,7 @@ class BrowserGymProtocolStoreTests(unittest.TestCase):
         self.packages = _cutoff_trace().to_dict()["runtime"]["packages"]
         self.store = self.enterContext(BrowserGymProtocolStore(self.root, create=True))
         with patch(
-            "agentlab.browsergym_protocol_store._check_dependencies", return_value=self.packages
+            "webagentbench.browsergym_protocol_store._check_dependencies", return_value=self.packages
         ):
             self.assertTrue(
                 self.store.initialize(self.protocol, "evaluation", self.dataset, self.plan)
@@ -40,7 +40,7 @@ class BrowserGymProtocolStoreTests(unittest.TestCase):
         separate = self.root / "development"
         with (
             patch(
-                "agentlab.browsergym_protocol_store._check_dependencies", return_value=self.packages
+                "webagentbench.browsergym_protocol_store._check_dependencies", return_value=self.packages
             ),
             redirect_stdout(StringIO()) as output,
         ):
@@ -69,7 +69,7 @@ class BrowserGymProtocolStoreTests(unittest.TestCase):
         self.assertEqual([block["cases"] for block in initial["blocks"]], [12, 12, 12, 6])
         self.assertFalse((self.root / "blocks").exists())
         with patch(
-            "agentlab.browsergym_protocol_store._check_dependencies", return_value=self.packages
+            "webagentbench.browsergym_protocol_store._check_dependencies", return_value=self.packages
         ):
             self.assertFalse(
                 self.store.initialize(self.protocol, "evaluation", self.dataset, self.plan)
@@ -77,7 +77,7 @@ class BrowserGymProtocolStoreTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "different phase or runtime"):
                 self.store.initialize(self.protocol, "development", self.dataset, self.plan)
         with patch(
-            "agentlab.browsergym_store._check_dependencies",
+            "webagentbench.browsergym_store._check_dependencies",
             side_effect=AssertionError("prepare is offline"),
         ):
             self.assertEqual(self.store.prepare(limit=1)["created"], 1)
@@ -147,7 +147,7 @@ class BrowserGymProtocolStoreTests(unittest.TestCase):
         original = self.store.preview(limit=13)
         with (
             patch(
-                "agentlab.browsergym_protocol_store._check_dependencies",
+                "webagentbench.browsergym_protocol_store._check_dependencies",
                 side_effect=AssertionError("a portable phase does not require browser packages"),
             ),
             BrowserGymProtocolStore(self.root.parent / "replacement", create=True) as restored,
@@ -173,17 +173,17 @@ class BrowserGymProtocolExecutionTests(unittest.TestCase):
         self.runtime = self.native.to_dict()["runtime"]
         self.chromium = self.runtime["chromium"]
         self.cases, self.launches = [], []
-        self.enterContext(patch("agentlab.browsergym_store._open_browsergym", self.browser))
+        self.enterContext(patch("webagentbench.browsergym_store._open_browsergym", self.browser))
         self.enterContext(
             patch(
-                "agentlab.browsergym_store._check_dependencies",
+                "webagentbench.browsergym_store._check_dependencies",
                 return_value=self.runtime["packages"],
             )
         )
         with (
             BrowserGymProtocolStore(self.root, create=True) as store,
             patch(
-                "agentlab.browsergym_protocol_store._check_dependencies",
+                "webagentbench.browsergym_protocol_store._check_dependencies",
                 return_value=self.runtime["packages"],
             ),
         ):
@@ -292,7 +292,7 @@ class BrowserGymProtocolExecutionTests(unittest.TestCase):
         blocks = self.protocol.studies("evaluation")
         last_first = blocks[0].schedule().cases[-1].case_id
         first_second = blocks[1].schedule().cases[0].case_id
-        with patch("agentlab.browsergym_coordinator.monotonic", return_value=10) as clock:
+        with patch("webagentbench.browsergym_coordinator.monotonic", return_value=10) as clock:
 
             @contextmanager
             def worker(path, workload, seconds, stop):
@@ -310,7 +310,7 @@ class BrowserGymProtocolExecutionTests(unittest.TestCase):
 
             with (
                 BrowserGymProtocolStore(self.root) as store,
-                patch("agentlab.browsergym_store._BrowserGymWorker", worker),
+                patch("webagentbench.browsergym_store._BrowserGymWorker", worker),
             ):
                 timed = store.run(run_timeout=4)
                 self.assertTrue(timed["run_deadline_reached"])

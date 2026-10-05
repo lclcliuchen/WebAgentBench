@@ -5,7 +5,7 @@
     {
       "id": "enter-accepts",
       "task_id": "intake",
-      "registration": "browsergym/agentlab-intake-v0",
+      "registration": "browsergym/webagentbench-intake-v0",
       "seed": 42,
       "max_steps": 3,
       "timeout_ms": 15000,
@@ -36,7 +36,7 @@
     {
       "id": "enter-at-limit",
       "task_id": "intake",
-      "registration": "browsergym/agentlab-intake-v0",
+      "registration": "browsergym/webagentbench-intake-v0",
       "seed": 43,
       "max_steps": 2,
       "timeout_ms": 15000,
@@ -67,7 +67,7 @@
     {
       "id": "escape-cancels",
       "task_id": "intake",
-      "registration": "browsergym/agentlab-intake-v0",
+      "registration": "browsergym/webagentbench-intake-v0",
       "seed": 42,
       "max_steps": 3,
       "timeout_ms": 15000,
@@ -98,7 +98,7 @@
     {
       "id": "enter-rejects",
       "task_id": "intake",
-      "registration": "browsergym/agentlab-intake-v0",
+      "registration": "browsergym/webagentbench-intake-v0",
       "seed": 42,
       "max_steps": 3,
       "timeout_ms": 15000,
@@ -129,7 +129,7 @@
     {
       "id": "typing-cutoff",
       "task_id": "intake",
-      "registration": "browsergym/agentlab-intake-v0",
+      "registration": "browsergym/webagentbench-intake-v0",
       "seed": 43,
       "max_steps": 1,
       "timeout_ms": 15000,

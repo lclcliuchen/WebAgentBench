@@ -17,15 +17,15 @@ context for every run.
 python -m pip install -e '.[browsergym]'
 python -m playwright install chromium
 
-agentlab benchmark browsergym-study-init examples/browsergym/dataset.json \
+webagentbench benchmark browsergym-study-init examples/browsergym/dataset.json \
   examples/browsergym/plan.json examples/browsergym/study.json policies.db
-agentlab benchmark browsergym-work policies.db --limit 4
-agentlab benchmark browsergym-status policies.db
-agentlab benchmark browsergym-work policies.db
-agentlab benchmark browsergym-export policies.db policies-trace.json
-agentlab benchmark browsergym-study-report examples/browsergym/study.json \
+webagentbench benchmark browsergym-work policies.db --limit 4
+webagentbench benchmark browsergym-status policies.db
+webagentbench benchmark browsergym-work policies.db
+webagentbench benchmark browsergym-export policies.db policies-trace.json
+webagentbench benchmark browsergym-study-report examples/browsergym/study.json \
   policies-trace.json --details > policies-report.json
-agentlab benchmark browsergym-study-verify examples/browsergym/study.json \
+webagentbench benchmark browsergym-study-verify examples/browsergym/study.json \
   policies-trace.json policies-report.json
 ```
 
@@ -49,13 +49,13 @@ To inspect progress after some cases finish, export the completed evidence and
 compare the pairs with observations from both arms.
 
 ```sh
-agentlab benchmark browsergym-study-init examples/browsergym/dataset.json \
+webagentbench benchmark browsergym-study-init examples/browsergym/dataset.json \
   examples/browsergym/plan.json examples/browsergym/study.json policies-progress.db
-agentlab benchmark browsergym-work policies-progress.db --limit 4
-agentlab benchmark browsergym-export policies-progress.db progress-trace.json --allow-partial
-agentlab benchmark browsergym-study-report examples/browsergym/study.json \
+webagentbench benchmark browsergym-work policies-progress.db --limit 4
+webagentbench benchmark browsergym-export policies-progress.db progress-trace.json --allow-partial
+webagentbench benchmark browsergym-study-report examples/browsergym/study.json \
   progress-trace.json --allow-partial --details > progress-report.json
-agentlab benchmark browsergym-study-verify examples/browsergym/study.json \
+webagentbench benchmark browsergym-study-verify examples/browsergym/study.json \
   progress-trace.json progress-report.json
 ```
 
@@ -66,9 +66,9 @@ is empty until both arms produce evidence. Run verification with the trace
 that produced the report.
 
 ```sh
-agentlab benchmark browsergym-study-diagnose examples/browsergym/study.json \
+webagentbench benchmark browsergym-study-diagnose examples/browsergym/study.json \
   progress-trace.json observed --allow-partial > progress-diagnosis.json
-agentlab benchmark browsergym-study-verify-diagnostics examples/browsergym/study.json \
+webagentbench benchmark browsergym-study-verify-diagnostics examples/browsergym/study.json \
   progress-trace.json progress-diagnosis.json
 ```
 
@@ -87,13 +87,13 @@ its exported trace. [Pairing and statistical details](browsergym-comparison.md)
 ## Export one policy arm
 
 ```sh
-agentlab benchmark browsergym-study-export-arm examples/browsergym/study.json \
+webagentbench benchmark browsergym-study-export-arm examples/browsergym/study.json \
   policies-trace.json fixed fixed.json
-agentlab benchmark browsergym-study-export-arm examples/browsergym/study.json \
+webagentbench benchmark browsergym-study-export-arm examples/browsergym/study.json \
   policies-trace.json observed observed.json
-agentlab benchmark browsergym-study-verify-arm examples/browsergym/study.json \
+webagentbench benchmark browsergym-study-verify-arm examples/browsergym/study.json \
   policies-trace.json observed observed.json
-agentlab benchmark browsergym-diagnostics-html fixed.json observed.json arm-review.html
+webagentbench benchmark browsergym-diagnostics-html fixed.json observed.json arm-review.html
 ```
 
 Each arm restores the cohort's case IDs and retains its own recorded actions,
@@ -113,7 +113,7 @@ task IDs to the dataset. The resulting plan uses the regular JSON manifest.
 ```sh
 python examples/browsergym/returns/study.py scratch/book-returns --limit 3 --worker-timeout 15
 python examples/browsergym/returns/study.py scratch/book-returns --worker-timeout 15
-agentlab benchmark browsergym-study-verify scratch/book-returns/study.json \
+webagentbench benchmark browsergym-study-verify scratch/book-returns/study.json \
   scratch/book-returns/trace.json scratch/book-returns/comparison.json
 ```
 

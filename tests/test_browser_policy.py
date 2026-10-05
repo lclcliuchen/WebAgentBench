@@ -8,18 +8,18 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from agentlab.benchmark import BenchmarkDataset, evaluate_predictions
-from agentlab.browser import BrowserOutcome, BrowserPlan, run_browser_benchmark
-from agentlab.browser_episode import EpisodeStep, EpisodeTrace
-from agentlab.browser_policy import (
+from webagentbench.benchmark import BenchmarkDataset, evaluate_predictions
+from webagentbench.browser import BrowserOutcome, BrowserPlan, run_browser_benchmark
+from webagentbench.browser_episode import EpisodeStep, EpisodeTrace
+from webagentbench.browser_policy import (
     BrowserPolicyEvidence,
     BrowserPolicySpec,
     RecordedBrowserPolicyProvider,
     replay_browser_policy,
     run_browser_policy,
 )
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "browser"
 
@@ -91,7 +91,7 @@ def _local_execution(_plan, *, episode_policy):
 class BrowserPolicyTests(unittest.TestCase):
     def setUp(self):
         self.dataset, self.plan, self.spec, self.provider = _inputs()
-        self.enterContext(patch("agentlab.browser_policy._open_chromium", _local_execution))
+        self.enterContext(patch("webagentbench.browser_policy._open_chromium", _local_execution))
 
     def test_requests_match_the_versioned_fixture_provider_and_observations(self):
         evidence = run_browser_policy(self.dataset, self.plan, self.spec, self.provider)
@@ -178,7 +178,7 @@ class BrowserPolicyTests(unittest.TestCase):
                 self.dataset, self.plan, replace(self.spec, max_calls=1), self.provider
             )
         provider = _LocalProvider(lambda request: _response(request, None))
-        with patch("agentlab.browser_policy._MAX_REQUEST_BYTES", 32):
+        with patch("webagentbench.browser_policy._MAX_REQUEST_BYTES", 32):
             with self.assertRaisesRegex(ValueError, "per-call byte budget"):
                 run_browser_policy(self.dataset, self.plan, self.spec, provider)
         self.assertEqual(provider.requests, [])
@@ -332,7 +332,7 @@ class BrowserPolicyTests(unittest.TestCase):
                 changed.write_text(json.dumps(bundle), encoding="ascii")
                 with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
                     BrowserPolicyEvidence.load(changed)
-            with patch("agentlab.browser_policy._MAX_TOTAL_BYTES", 1):
+            with patch("webagentbench.browser_policy._MAX_TOTAL_BYTES", 1):
                 with self.assertRaisesRegex(ValueError, "decoded byte budget"):
                     BrowserPolicyEvidence.load(original)
 
@@ -344,11 +344,11 @@ class BrowserPolicyTests(unittest.TestCase):
             evidence.save(destination)
             before = destination.read_bytes()
 
-            with patch("agentlab.browser_policy._MAX_BUNDLE_BYTES", len(before) - 1):
+            with patch("webagentbench.browser_policy._MAX_BUNDLE_BYTES", len(before) - 1):
                 with self.assertRaisesRegex(ValueError, "exceeds its byte budget"):
                     evidence.save(destination)
             with patch(
-                "agentlab.browser_policy.Path.replace",
+                "webagentbench.browser_policy.Path.replace",
                 side_effect=PermissionError("destination denied"),
             ):
                 with self.assertRaisesRegex(PermissionError, "destination denied"):
@@ -390,7 +390,7 @@ class BrowserPolicyTests(unittest.TestCase):
             self.assertIsNone(verified["rerun"])
 
 
-@unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSER") == "1", "Chromium fixture test")
+@unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSER") == "1", "Chromium fixture test")
 class BrowserPolicyChromiumTests(unittest.TestCase):
     def test_recorded_model_matches_scripted_result_and_exact_local_replay(self):
         dataset, plan, spec, provider = _inputs()

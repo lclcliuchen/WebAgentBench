@@ -9,13 +9,13 @@ from zipfile import ZipFile
 
 from test_browser_study_graph import _fake_browser
 
-from agentlab import (
+from webagentbench import (
     BrowserStudy,
     BrowserStudyArchive,
     BrowserStudyStore,
     write_browser_study_archive,
 )
-from agentlab.model import fingerprint, json_text
+from webagentbench.model import fingerprint, json_text
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "browser"
 
@@ -31,7 +31,7 @@ class BrowserStudyArchiveTests(unittest.TestCase):
             store.prepare()
 
     def _run(self, *, limit=None):
-        with patch("agentlab.browser_store._open_chromium", _fake_browser):
+        with patch("webagentbench.browser_store._open_chromium", _fake_browser):
             with BrowserStudyStore(self.directory) as store:
                 store.run(limit=limit)
                 return store.report(details=True)
@@ -125,7 +125,7 @@ class BrowserStudyArchiveTests(unittest.TestCase):
 
     def test_cli_reports_study_without_its_source_directory(self):
         expected = self._run(limit=1)["report_id"]
-        command = [sys.executable, "-m", "agentlab", "benchmark", "study"]
+        command = [sys.executable, "-m", "webagentbench", "benchmark", "study"]
         written = subprocess.run(
             [*command, "archive", str(self.directory), str(self.destination), "--allow-partial"],
             check=True,

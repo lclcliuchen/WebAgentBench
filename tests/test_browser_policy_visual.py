@@ -24,7 +24,7 @@ from test_browser_policy_http import (
 )
 from test_browser_visual import _flat_png
 
-from agentlab import (
+from webagentbench import (
     BenchmarkDataset,
     BrowserPlan,
     BrowserPolicyEvidence,
@@ -38,9 +38,9 @@ from agentlab import (
     replay_browser_policy,
     run_browser_policy,
 )
-from agentlab.browser_policy_visual import _policy_screenshot
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench.browser_policy_visual import _policy_screenshot
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "examples" / "browser" / "policy-visual"
 _TOKEN = "synthetic-vision-bearer"
@@ -98,14 +98,14 @@ class VisualPolicyTests(unittest.TestCase):
     def test_wire_budget_rejects_before_the_transport_opens(self):
         png = BrowserPolicyImage(BrowserPolicyViewport(64, 64), _flat_png())
         provider = HTTPBrowserPolicyProvider("http://127.0.0.1:1/chat", "bounded-fixture")
-        with patch("agentlab.browser_policy_http._MAX_HTTP_REQUEST_BYTES", 32):
+        with patch("webagentbench.browser_policy_http._MAX_HTTP_REQUEST_BYTES", 32):
             with patch.object(provider, "_request") as transport:
                 with self.assertRaisesRegex(BrowserPolicyHTTPError, "wire byte budget"):
                     provider.predict(replace(_request(), image=png))
                 transport.assert_not_called()
 
 
-@unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSER") == "1", "Chromium fixture test")
+@unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSER") == "1", "Chromium fixture test")
 class VisualPolicyChromiumTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("openssl"), "OpenSSL for a synthetic TLS certificate")
     def test_screenshot_changes_the_model_choice_on_identical_dom_observations(self):
@@ -117,7 +117,7 @@ class VisualPolicyChromiumTests(unittest.TestCase):
             with _server(_swatch_model, tls_context=context) as (host, exchanges):
                 with patch.dict(
                     os.environ,
-                    {"SSL_CERT_FILE": str(certificate), "AGENTLAB_VISUAL_TEST_KEY": _TOKEN},
+                    {"SSL_CERT_FILE": str(certificate), "WEBAGENTBENCH_VISUAL_TEST_KEY": _TOKEN},
                 ):
                     for path, options in (
                         (text_out, []),
@@ -135,7 +135,7 @@ class VisualPolicyChromiumTests(unittest.TestCase):
                             "--model",
                             "synthetic-color",
                             "--api-key-env",
-                            "AGENTLAB_VISUAL_TEST_KEY",
+                            "WEBAGENTBENCH_VISUAL_TEST_KEY",
                             *options,
                         ]
                         with redirect_stdout(StringIO()) as log:
@@ -208,7 +208,7 @@ class VisualPolicyChromiumTests(unittest.TestCase):
 
         with _server(_swatch_model) as (host, exchanges):
             provider = HTTPBrowserPolicyProvider(host, "synthetic-color")
-            with patch("agentlab.browser_policy._policy_screenshot", side_effect=unstable_capture):
+            with patch("webagentbench.browser_policy._policy_screenshot", side_effect=unstable_capture):
                 with self.assertRaisesRegex(ValueError, "screenshot changed while waiting"):
                     run_browser_policy(
                         dataset, plan, spec, provider, viewport=BrowserPolicyViewport(64, 64)

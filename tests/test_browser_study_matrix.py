@@ -6,8 +6,8 @@ from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from agentlab import BrowserPlan, BrowserStudyMatrix, BrowserStudyStore
-from agentlab.cli import main
+from webagentbench import BrowserPlan, BrowserStudyMatrix, BrowserStudyStore
+from webagentbench.cli import main
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples/browser/episodes"
 

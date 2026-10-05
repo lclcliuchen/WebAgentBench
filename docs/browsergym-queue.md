@@ -11,14 +11,14 @@ versions.
 python -m pip install -e '.[browsergym]'
 python -m playwright install chromium
 
-agentlab benchmark browsergym-init examples/browsergym/dataset.json \
+webagentbench benchmark browsergym-init examples/browsergym/dataset.json \
   examples/browsergym/plan.json examples/browsergym/suite.json workload.db
-agentlab benchmark browsergym-work workload.db --limit 2
-agentlab benchmark browsergym-status workload.db
-agentlab benchmark browsergym-verify workload.db
-agentlab benchmark browsergym-work workload.db
-agentlab benchmark browsergym-export workload.db trace.json
-agentlab benchmark browsergym-replay trace.json
+webagentbench benchmark browsergym-work workload.db --limit 2
+webagentbench benchmark browsergym-status workload.db
+webagentbench benchmark browsergym-verify workload.db
+webagentbench benchmark browsergym-work workload.db
+webagentbench benchmark browsergym-export workload.db trace.json
+webagentbench benchmark browsergym-replay trace.json
 ```
 
 You can move the original fixture directory after initialization. Chromium
@@ -34,8 +34,8 @@ case evidence. If Chromium is still connected, the worker continues with the nex
 case. The queue records failure entries separately from native task results.
 
 ```sh
-agentlab benchmark browsergym-status workload.db
-agentlab benchmark browsergym-work workload.db --retry-failed --max-attempts 3
+webagentbench benchmark browsergym-status workload.db
+webagentbench benchmark browsergym-work workload.db --retry-failed --max-attempts 3
 ```
 
 Each invocation tries a case at most once. The attempt limit counts recorded
@@ -55,11 +55,11 @@ control transitions, and attempt timings. Active claims are cleared from
 the checkpoint and stay valid in the original queue.
 
 ```sh
-agentlab benchmark browsergym-checkpoint workload.db checkpoint.db > checkpoint-receipt.json
-agentlab benchmark browsergym-verify-checkpoint checkpoint.db checkpoint-receipt.json
-agentlab benchmark browsergym-work checkpoint.db --retry-failed --worker-timeout 30
-agentlab benchmark browsergym-export checkpoint.db checkpoint-trace.json
-agentlab benchmark browsergym-replay checkpoint-trace.json
+webagentbench benchmark browsergym-checkpoint workload.db checkpoint.db > checkpoint-receipt.json
+webagentbench benchmark browsergym-verify-checkpoint checkpoint.db checkpoint-receipt.json
+webagentbench benchmark browsergym-work checkpoint.db --retry-failed --worker-timeout 30
+webagentbench benchmark browsergym-export checkpoint.db checkpoint-trace.json
+webagentbench benchmark browsergym-replay checkpoint-trace.json
 ```
 
 The destination must be unused. The receipt records the verified inventory,
@@ -80,9 +80,9 @@ default is suite order. Both settings export verified results in the order of
 the sealed suite.
 
 ```sh
-agentlab benchmark browsergym-work workload.db --limit 2 --retry-failed \
+webagentbench benchmark browsergym-work workload.db --limit 2 --retry-failed \
   --retry-order fewest-failures --max-attempts 3 --dry-run
-agentlab benchmark browsergym-work workload.db --limit 2 --retry-failed \
+webagentbench benchmark browsergym-work workload.db --limit 2 --retry-failed \
   --retry-order fewest-failures --max-attempts 3
 ```
 
@@ -96,10 +96,10 @@ On POSIX, set a worker deadline to supervise Chromium in a separate process
 group. The limit applies independently to startup and each case.
 
 ```sh
-agentlab benchmark browsergym-init examples/browsergym/dataset.json \
+webagentbench benchmark browsergym-init examples/browsergym/dataset.json \
   examples/browsergym/plan.json examples/browsergym/suite.json supervised.db
-agentlab benchmark browsergym-work supervised.db --worker-timeout 20 --limit 4
-agentlab benchmark browsergym-work supervised.db --worker-timeout 20 --retry-failed
+webagentbench benchmark browsergym-work supervised.db --worker-timeout 20 --limit 4
+webagentbench benchmark browsergym-work supervised.db --worker-timeout 20 --retry-failed
 ```
 
 When the child exceeds the deadline, the parent terminates the child's process group
@@ -113,9 +113,9 @@ The deadline still applies even if another SQLite connection holds a write lock.
 ## Bound a complete worker batch
 
 ```sh
-agentlab benchmark browsergym-work supervised.db --run-timeout 60 --worker-timeout 20
-agentlab benchmark browsergym-status supervised.db
-agentlab benchmark browsergym-work supervised.db --worker-timeout 20
+webagentbench benchmark browsergym-work supervised.db --run-timeout 60 --worker-timeout 20
+webagentbench benchmark browsergym-status supervised.db
+webagentbench benchmark browsergym-work supervised.db --worker-timeout 20
 ```
 
 On POSIX, `--run-timeout` gives all Chromium workers in the batch one elapsed
@@ -130,8 +130,8 @@ Database work and process cleanup can finish after the browser deadline.
 ## Inspect elapsed execution
 
 ```sh
-agentlab benchmark browsergym-execution-report workload.db
-agentlab benchmark browsergym-execution-report workload.db --shard 0/2 --details --cases > timings.json
+webagentbench benchmark browsergym-execution-report workload.db
+webagentbench benchmark browsergym-execution-report workload.db --shard 0/2 --details --cases > timings.json
 ```
 
 The report reads verified queue records without launching Chromium. It groups
@@ -167,15 +167,15 @@ omit `--worker-timeout`, a two-worker run uses a 60-second deadline per startup
 and case.
 
 ```sh
-agentlab benchmark browsergym-init examples/browsergym/dataset.json \
+webagentbench benchmark browsergym-init examples/browsergym/dataset.json \
   examples/browsergym/plan.json examples/browsergym/suite.json parallel.db
-agentlab benchmark browsergym-jobs parallel.db
-job_id=$(agentlab benchmark browsergym-jobs parallel.db | python -c \
+webagentbench benchmark browsergym-jobs parallel.db
+job_id=$(webagentbench benchmark browsergym-jobs parallel.db | python -c \
   'import json, sys; print(next(item["job_id"] for item in json.load(sys.stdin)["jobs"] if item["case_id"] == "stock-limit-success"))')
-agentlab benchmark browsergym-cancel parallel.db "$job_id"
-agentlab benchmark browsergym-work parallel.db --workers 2 --limit 2
-agentlab benchmark browsergym-requeue parallel.db "$job_id"
-agentlab benchmark browsergym-work parallel.db --workers 2
+webagentbench benchmark browsergym-cancel parallel.db "$job_id"
+webagentbench benchmark browsergym-work parallel.db --workers 2 --limit 2
+webagentbench benchmark browsergym-requeue parallel.db "$job_id"
+webagentbench benchmark browsergym-work parallel.db --workers 2
 ```
 
 The job ID binds the position and case to the sealed workload. Cancelling a job
@@ -201,7 +201,7 @@ The equivalent Python entry point is `BrowserGymRunStore`.
 ```python
 from pathlib import Path
 
-from agentlab import BenchmarkDataset, BrowserGymRunStore, BrowserGymSuite, BrowserPlan
+from webagentbench import BenchmarkDataset, BrowserGymRunStore, BrowserGymSuite, BrowserPlan
 
 examples = Path("examples/browsergym")
 with BrowserGymRunStore(Path("workload.db"), create=True) as store:

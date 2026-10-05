@@ -11,7 +11,7 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
-from agentlab import (
+from webagentbench import (
     BenchmarkDataset,
     BrowserOutcome,
     BrowserPlan,
@@ -19,7 +19,7 @@ from agentlab import (
     ExperimentStore,
     run_browser_benchmark,
 )
-from agentlab.model import json_text
+from webagentbench.model import json_text
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "browser"
 OUTCOMES = {
@@ -45,7 +45,7 @@ def _browser(plan, *, version=FAKE_VERSION, failures=(), interrupt=False):
 
 def _command(*args, check=True):
     return subprocess.run(
-        [sys.executable, "-m", "agentlab", "benchmark", *map(str, args)],
+        [sys.executable, "-m", "webagentbench", "benchmark", *map(str, args)],
         check=check,
         capture_output=True,
         text=True,
@@ -74,7 +74,7 @@ class BrowserRunStoreTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "pending tasks"):
                 store.export()
         with ExperimentStore(self.path, readonly=True) as numeric:
-            with self.assertRaisesRegex(ValueError, "not an AgentLab v2 store"):
+            with self.assertRaisesRegex(ValueError, "not an WebAgentBench v2 store"):
                 numeric.load_plan()
 
     def test_store_reconstructs_fixture_bytes_after_source_removal(self):
@@ -88,7 +88,7 @@ class BrowserRunStoreTests(unittest.TestCase):
         shutil.rmtree(source)
         with (
             BrowserRunStore(path) as store,
-            patch("agentlab.browser_store._open_chromium", _browser),
+            patch("webagentbench.browser_store._open_chromium", _browser),
         ):
             self.assertEqual(store.run()["completed"], 4)
             self.assertEqual(store.score(require_complete=True)["metrics"]["passed"], 4)
@@ -98,7 +98,7 @@ class BrowserRunStoreTests(unittest.TestCase):
     ):
         with (
             BrowserRunStore(self.path) as store,
-            patch("agentlab.browser_store._open_chromium", _browser),
+            patch("webagentbench.browser_store._open_chromium", _browser),
         ):
             self.assertEqual(store.run(shard=(1, 2), limit=1)["completed"], 1)
             with self.assertRaisesRegex(ValueError, "3 pending tasks"):
@@ -121,19 +121,19 @@ class BrowserRunStoreTests(unittest.TestCase):
         failures = ("calculated-total", "document-navigation")
         with BrowserRunStore(self.path) as store:
             with patch(
-                "agentlab.browser_store._open_chromium",
+                "webagentbench.browser_store._open_chromium",
                 lambda plan: _browser(plan, failures=failures),
             ):
                 self.assertEqual(store.run()["failed"], 2)
             with patch(
-                "agentlab.browser_store._open_chromium",
+                "webagentbench.browser_store._open_chromium",
                 lambda plan: _browser(plan, version="other"),
             ):
                 with self.assertRaisesRegex(ValueError, "Store requires Chromium"):
                     store.run(shard=(0, 2), retry_failed=True)
             self.assertEqual(store.status()["failed"], 2)
             self.assertEqual(store.status()["attempts"], 4)
-            with patch("agentlab.browser_store._open_chromium", _browser):
+            with patch("webagentbench.browser_store._open_chromium", _browser):
                 retry = store.run(shard=(0, 2), retry_failed=True)
             self.assertEqual(retry["requeued"], 1)
             self.assertEqual(retry["completed"], 1)
@@ -144,17 +144,17 @@ class BrowserRunStoreTests(unittest.TestCase):
         self,
     ):
         with BrowserRunStore(self.path) as store:
-            with patch("agentlab.browser_store._open_chromium", _browser):
+            with patch("webagentbench.browser_store._open_chromium", _browser):
                 store.run(limit=1)
             with patch(
-                "agentlab.browser_store._open_chromium",
+                "webagentbench.browser_store._open_chromium",
                 lambda plan: _browser(plan, interrupt=True),
             ):
                 with self.assertRaises(KeyboardInterrupt):
                     store.run()
             self.assertEqual(store.status()["completed"], 1)
             self.assertEqual(store.status()["leased"], 0)
-            with patch("agentlab.browser_store._open_chromium", _browser):
+            with patch("webagentbench.browser_store._open_chromium", _browser):
                 self.assertEqual(store.run()["completed"], 3)
             self.assertEqual(store.status()["attempts"], 4)
 
@@ -162,11 +162,11 @@ class BrowserRunStoreTests(unittest.TestCase):
         with BrowserRunStore(self.path) as earlier, BrowserRunStore(self.path) as later:
             snapshot = earlier._load_snapshot()
             browser_id, _ = earlier._bind_browser(snapshot.configuration_id, FAKE_VERSION)
-            with patch("agentlab.browser_store._now_ms", return_value=1000):
+            with patch("webagentbench.browser_store._now_ms", return_value=1000):
                 current = earlier._claim_next(snapshot, 0, 4, 1)
                 self.assertEqual(later.status()["leased"], 1)
                 self.assertIsNone(later._claim_next(snapshot, 0, 4, 1))
-            with patch("agentlab.browser_store._now_ms", return_value=2000):
+            with patch("webagentbench.browser_store._now_ms", return_value=2000):
                 self.assertEqual(later.status()["expired"], 1)
                 adopted = later._claim_next(snapshot, 0, 4, 1)
             self.assertNotEqual(current.token, adopted.token)
@@ -180,7 +180,7 @@ class BrowserRunStoreTests(unittest.TestCase):
     def test_stop_after_claim_releases_work_before_browser_execution(self):
         stop = Event()
         with BrowserRunStore(self.path) as store:
-            with patch("agentlab.browser_store._open_chromium", _browser):
+            with patch("webagentbench.browser_store._open_chromium", _browser):
                 self.assertEqual(store.run(limit=1)["completed"], 1)
             claim_next = store._claim_next
 
@@ -193,7 +193,7 @@ class BrowserRunStoreTests(unittest.TestCase):
             with (
                 patch.object(store, "_claim_next", side_effect=claim_and_stop),
                 patch(
-                    "agentlab.browser_store._open_chromium",
+                    "webagentbench.browser_store._open_chromium",
                     lambda plan: _browser(plan, interrupt=True),
                 ),
             ):
@@ -201,7 +201,7 @@ class BrowserRunStoreTests(unittest.TestCase):
             self.assertEqual((interrupted["claimed"], interrupted["discarded"]), (1, 1))
             self.assertEqual(store.status()["completed"], 1)
             self.assertEqual(store.status()["leased"], 0)
-            with patch("agentlab.browser_store._open_chromium", _browser):
+            with patch("webagentbench.browser_store._open_chromium", _browser):
                 self.assertEqual(store.run()["completed"], 3)
             self.assertEqual(store.status()["attempts"], 4)
 
@@ -214,12 +214,12 @@ class BrowserRunStoreTests(unittest.TestCase):
 import os
 import sys
 from unittest.mock import patch
-from agentlab import BrowserRunStore
+from webagentbench import BrowserRunStore
 
 store = BrowserRunStore(sys.argv[1])
 snapshot = store._load_snapshot()
 store._bind_browser(snapshot.configuration_id, "160.0.1.1")
-with patch("agentlab.browser_store._now_ms", return_value=1000):
+with patch("webagentbench.browser_store._now_ms", return_value=1000):
     assert store._claim_next(snapshot, 0, 4, 1) is not None
 os._exit(17)
 """,
@@ -232,16 +232,16 @@ os._exit(17)
         )
         self.assertEqual(crashed.returncode, 17, crashed.stderr)
         with BrowserRunStore(self.path) as store:
-            with patch("agentlab.browser_store._now_ms", return_value=1001):
+            with patch("webagentbench.browser_store._now_ms", return_value=1001):
                 self.assertEqual(store.status()["leased"], 1)
-            with patch("agentlab.browser_store._open_chromium", _browser):
+            with patch("webagentbench.browser_store._open_chromium", _browser):
                 self.assertEqual(store.run()["completed"], 4)
             self.assertEqual(store.status()["attempts"], 4)
 
     def test_verified_exports_reject_tampered_values_and_fixture_snapshots(self):
         with (
             BrowserRunStore(self.path) as store,
-            patch("agentlab.browser_store._open_chromium", _browser),
+            patch("webagentbench.browser_store._open_chromium", _browser),
         ):
             store.run()
             saved = store.export().outcomes[0].to_dict()
@@ -271,7 +271,7 @@ os._exit(17)
 
 
 @unittest.skipUnless(
-    os.environ.get("AGENTLAB_TEST_BROWSER") == "1",
+    os.environ.get("WEBAGENTBENCH_TEST_BROWSER") == "1",
     "Chromium integration tests are opt-in",
 )
 class BrowserWorkerIntegrationTests(unittest.TestCase):

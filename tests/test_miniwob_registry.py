@@ -8,11 +8,11 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from agentlab import audit_miniwob_registry
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench import audit_miniwob_registry
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
-_MODULE = "agentlab.miniwob_registry"
+_MODULE = "webagentbench.miniwob_registry"
 _TASKS = {"one": SimpleNamespace(class_name="One"), "two": SimpleNamespace(class_name="Two")}
 _NAMES = {"one": "One", "two": "Two", "three": "Three"}
 

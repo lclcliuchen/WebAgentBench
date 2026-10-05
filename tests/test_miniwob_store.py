@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import PropertyMock, patch
 
-from agentlab import (
+from webagentbench import (
     MiniWoBRunStore,
     MiniWoBSuite,
     merge_miniwob_traces,
@@ -20,10 +20,10 @@ from agentlab import (
     replay_miniwob,
     run_miniwob,
 )
-from agentlab.browser_worker import _WorkerStopped
-from agentlab.cli import main
-from agentlab.miniwob import _FIXED_DEPENDENCIES, _episode_summary, _report
-from agentlab.model import fingerprint, json_text
+from webagentbench.browser_worker import _WorkerStopped
+from webagentbench.cli import main
+from webagentbench.miniwob import _FIXED_DEPENDENCIES, _episode_summary, _report
+from webagentbench.model import fingerprint, json_text
 
 PACKAGES = {**_FIXED_DEPENDENCIES, "numpy": "2.5.5"}
 RUNTIME = {**PACKAGES, "chromium": "160.0.8195.19"}
@@ -94,8 +94,8 @@ class MiniWoBStoreTests(unittest.TestCase):
             new_callable=PropertyMock,
             return_value={FIXTURE: sha256(BODY).hexdigest()},
         )
-        packages = patch("agentlab.miniwob_store._runtime_versions", return_value=PACKAGES)
-        browser = patch("agentlab.miniwob_store._open_miniwob", side_effect=_session)
+        packages = patch("webagentbench.miniwob_store._runtime_versions", return_value=PACKAGES)
+        browser = patch("webagentbench.miniwob_store._open_miniwob", side_effect=_session)
         assets.start()
         packages.start()
         self.browser = browser.start()
@@ -161,7 +161,7 @@ class MiniWoBStoreTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "worker deadlines require POSIX process groups")
     def test_batch_deadline_requeues_only_the_active_case_without_recording_failure(self):
-        with patch("agentlab.browsergym_coordinator.monotonic", return_value=10) as clock:
+        with patch("webagentbench.browsergym_coordinator.monotonic", return_value=10) as clock:
 
             @contextmanager
             def worker(path, workload, timeout, stop):
@@ -177,7 +177,7 @@ class MiniWoBStoreTests(unittest.TestCase):
                 yield SimpleNamespace(version=RUNTIME["chromium"], execute=execute)
 
             with (
-                patch("agentlab.miniwob_store._MiniWoBWorker", worker),
+                patch("webagentbench.miniwob_store._MiniWoBWorker", worker),
                 MiniWoBRunStore(self.path) as store,
             ):
                 initial = store.run(limit=0, run_timeout=4)
@@ -213,7 +213,7 @@ class MiniWoBStoreTests(unittest.TestCase):
         with (
             MiniWoBRunStore(self.path) as store,
             MiniWoBRunStore(self.path, readonly=True) as inspector,
-            patch("agentlab.miniwob_store._now_ms", return_value=1000) as clock,
+            patch("webagentbench.miniwob_store._now_ms", return_value=1000) as clock,
         ):
             stale = store._claim_next(self.suite, 1)
             self.assertEqual(stale.case_id, "01-positive")
@@ -270,7 +270,7 @@ class MiniWoBStoreTests(unittest.TestCase):
     def test_retry_priority_claims_untried_cases_first_and_preserves_suite_order_in_export(self):
         with (
             MiniWoBRunStore(self.path) as store,
-            patch("agentlab.miniwob_store._now_ms", return_value=1000),
+            patch("webagentbench.miniwob_store._now_ms", return_value=1000),
         ):
             runtime = store._bind_runtime(store.status()["workload_id"], RUNTIME["chromium"])
             interrupted = store._claim_next(self.suite, 1)
@@ -295,7 +295,7 @@ class MiniWoBStoreTests(unittest.TestCase):
     def test_attempt_limit_defers_failed_cases_until_a_later_eligible_run(self):
         with (
             MiniWoBRunStore(self.path) as store,
-            patch("agentlab.miniwob_store._now_ms", return_value=1000),
+            patch("webagentbench.miniwob_store._now_ms", return_value=1000),
         ):
             runtime = store._bind_runtime(store.status()["workload_id"], RUNTIME["chromium"])
             failure = store._claim_next(self.suite, 1)
@@ -314,7 +314,7 @@ class MiniWoBStoreTests(unittest.TestCase):
     def test_verification_binds_each_timed_retry_and_episode_to_their_outcomes(self):
         with (
             MiniWoBRunStore(self.path) as store,
-            patch("agentlab.miniwob_store._now_ms", return_value=1000),
+            patch("webagentbench.miniwob_store._now_ms", return_value=1000),
         ):
             runtime = store._bind_runtime(store.status()["workload_id"], RUNTIME["chromium"])
             for kind, elapsed in (("deadline", 700), ("exited", 140)):
@@ -322,7 +322,7 @@ class MiniWoBStoreTests(unittest.TestCase):
                 self.assertTrue(
                     store._record_worker_failure(claim, runtime, kind, elapsed_us=elapsed)
                 )
-            with patch("agentlab.miniwob_store.monotonic_ns", side_effect=[1_000, 57_000]):
+            with patch("webagentbench.miniwob_store.monotonic_ns", side_effect=[1_000, 57_000]):
                 self.assertEqual(store.run(limit=1)["completed"], 1)
             self.assertEqual(store.verify()["completed"], 1)
             records = store.connection.execute(
@@ -360,7 +360,7 @@ class MiniWoBStoreTests(unittest.TestCase):
         with (
             MiniWoBRunStore(self.path) as worker,
             patch(
-                "agentlab.miniwob_store.monotonic_ns", side_effect=[1_000, 5_000, 10_000, 18_000]
+                "webagentbench.miniwob_store.monotonic_ns", side_effect=[1_000, 5_000, 10_000, 18_000]
             ),
         ):
             self.assertEqual(worker.run()["completed"], 2)
@@ -390,7 +390,7 @@ class MiniWoBStoreTests(unittest.TestCase):
     def test_cli_execution_report_selects_measured_attempts_for_the_requested_shard(self):
         with (
             MiniWoBRunStore(self.path) as store,
-            patch("agentlab.miniwob_store.monotonic_ns", side_effect=[2_000, 14_000]),
+            patch("webagentbench.miniwob_store.monotonic_ns", side_effect=[2_000, 14_000]),
         ):
             self.assertEqual(store.run(shard=(1, 2))["completed"], 1)
         before = self.path.read_bytes()
@@ -448,7 +448,7 @@ class MiniWoBStoreTests(unittest.TestCase):
         incoming = _report(subset, RUNTIME, [_episode_fixture(subset.cases[0])])
         with (
             MiniWoBRunStore(self.path) as store,
-            patch("agentlab.miniwob_store.monotonic_ns", side_effect=[1_000, 12_000]),
+            patch("webagentbench.miniwob_store.monotonic_ns", side_effect=[1_000, 12_000]),
         ):
             store.import_trace(incoming)
             self.assertEqual(store.run(limit=1)["completed"], 1)
@@ -511,7 +511,7 @@ class MiniWoBStoreTests(unittest.TestCase):
                 worker.checkpoint(existing)
             with self.assertRaisesRegex(ValueError, "must differ from its inputs"):
                 worker.checkpoint(self.path)
-            with patch("agentlab.store._CHECKPOINT_BYTES", 1):
+            with patch("webagentbench.store._CHECKPOINT_BYTES", 1):
                 with self.assertRaisesRegex(ValueError, "database size limit"):
                     worker.checkpoint(output)
             worker.connection.execute("UPDATE fixtures SET content = ?", (b"different bytes",))
@@ -605,7 +605,7 @@ class MiniWoBStoreTests(unittest.TestCase):
             self.assertEqual(store.run(limit=1)["completed"], 1)
             before = store.status()
             with patch(
-                "agentlab.miniwob_store._runtime_versions",
+                "webagentbench.miniwob_store._runtime_versions",
                 return_value={**PACKAGES, "numpy": "2.0.0"},
             ):
                 with self.assertRaisesRegex(ValueError, "package versions differ"):
@@ -688,7 +688,7 @@ class MiniWoBStoreTests(unittest.TestCase):
         with (
             MiniWoBRunStore(self.path) as operator,
             MiniWoBRunStore(self.path, readonly=True) as observer,
-            patch("agentlab.miniwob_store._now_ms", return_value=1000) as clock,
+            patch("webagentbench.miniwob_store._now_ms", return_value=1000) as clock,
         ):
             claim = operator._claim_next(self.suite, 1)
             operator.import_trace(incoming)
@@ -715,11 +715,11 @@ class MiniWoBStoreTests(unittest.TestCase):
         with MiniWoBRunStore(self.path) as first, MiniWoBRunStore(self.path) as next_worker:
             snapshot = first._load_snapshot()
             runtime_id = first._bind_runtime(snapshot.workload_id, RUNTIME["chromium"])
-            with patch("agentlab.miniwob_store._now_ms", return_value=1000):
+            with patch("webagentbench.miniwob_store._now_ms", return_value=1000):
                 early = first._claim_next(self.suite, 1)
                 self.assertEqual(next_worker.status()["leased"], 1)
                 self.assertEqual(next_worker.status()["queued"], 2)
-            with patch("agentlab.miniwob_store._now_ms", return_value=2001):
+            with patch("webagentbench.miniwob_store._now_ms", return_value=2001):
                 replacement = next_worker._claim_next(self.suite, 1)
                 self.assertEqual(early.position, replacement.position)
                 self.assertNotEqual(early.token, replacement.token)
@@ -732,7 +732,7 @@ class MiniWoBStoreTests(unittest.TestCase):
     def test_recording_worker_failures_upgrades_old_queues_without_losing_results(self):
         with (
             MiniWoBRunStore(self.path) as store,
-            patch("agentlab.miniwob_store._now_ms", return_value=1000) as clock,
+            patch("webagentbench.miniwob_store._now_ms", return_value=1000) as clock,
         ):
             self.assertEqual(store.run(limit=1)["completed"], 1)
             store.connection.execute("DROP TABLE case_controls")
@@ -984,7 +984,7 @@ class MiniWoBStoreTests(unittest.TestCase):
                 store.export()
 
 
-@unittest.skipUnless(os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable")
+@unittest.skipUnless(os.environ.get("WEBAGENTBENCH_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable")
 class OfficialMiniWoBStoreTests(unittest.TestCase):
     def test_worker_process_exit_and_resume_match_uninterrupted_chromium(self):
         suite = _suite(
@@ -994,7 +994,7 @@ class OfficialMiniWoBStoreTests(unittest.TestCase):
                 _case("03-password", 73, task="enter-password", max_actions=3),
             ]
         )
-        assets = Path(os.environ["AGENTLAB_MINIWOB_ASSETS"])
+        assets = Path(os.environ["WEBAGENTBENCH_MINIWOB_ASSETS"])
         expected = run_miniwob(suite, assets)
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "official.sqlite"
@@ -1008,8 +1008,8 @@ class OfficialMiniWoBStoreTests(unittest.TestCase):
 import os
 import sys
 from pathlib import Path
-from agentlab import MiniWoBRunStore
-import agentlab.miniwob as runtime
+from webagentbench import MiniWoBRunStore
+import webagentbench.miniwob as runtime
 
 execute = runtime._execute_case
 def interrupt(page, case, *args):
@@ -1035,7 +1035,7 @@ with MiniWoBRunStore(Path(sys.argv[1])) as store:
                 expiry = store.connection.execute(
                     "SELECT expires_at_ms FROM worker_leases"
                 ).fetchone()[0]
-                with patch("agentlab.miniwob_store._now_ms", return_value=expiry + 1):
+                with patch("webagentbench.miniwob_store._now_ms", return_value=expiry + 1):
                     self.assertEqual(store.run(limit=1)["completed"], 1)
                 self.assertEqual(store.run()["completed"], 1)
                 self.assertEqual(store.verify()["completed"], 3)

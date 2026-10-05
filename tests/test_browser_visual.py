@@ -11,15 +11,15 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from agentlab.benchmark import BenchmarkDataset
-from agentlab.browser import (
+from webagentbench.benchmark import BenchmarkDataset
+from webagentbench.browser import (
     BrowserOutcome,
     BrowserPlan,
     BrowserRun,
     run_browser_benchmark,
 )
-from agentlab.browser_episode import EpisodeStep, EpisodeTrace
-from agentlab.browser_visual import (
+from webagentbench.browser_episode import EpisodeStep, EpisodeTrace
+from webagentbench.browser_visual import (
     BrowserVisualEvidence,
     BrowserVisualFrame,
     BrowserVisualSpec,
@@ -30,7 +30,7 @@ from agentlab.browser_visual import (
     decode_viewport_png,
     replay_browser_visual,
 )
-from agentlab.model import fingerprint
+from webagentbench.model import fingerprint
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "browser" / "visual"
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -345,16 +345,16 @@ class BrowserVisualUnitTests(unittest.TestCase):
                 _mutate_archive(original, changed, mutation)
                 with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                     BrowserVisualEvidence.load(changed)
-            with patch("agentlab.browser_visual._MAX_IMAGES_BYTES", 8):
+            with patch("webagentbench.browser_visual._MAX_IMAGES_BYTES", 8):
                 with self.assertRaisesRegex(ValueError, "Visual archive PNGs exceed"):
                     BrowserVisualEvidence.load(original)
                 with self.assertRaisesRegex(ValueError, "Browser visual PNGs exceed"):
                     evidence.save(root / "over-budget.zip")
-            with patch("agentlab.browser_visual._MAX_TOTAL_BYTES", 8):
+            with patch("webagentbench.browser_visual._MAX_TOTAL_BYTES", 8):
                 with self.assertRaisesRegex(ValueError, "exceeds its byte limit"):
                     evidence.save(root / "over-budget.zip")
             dataset_bytes = len(json.dumps(evidence.dataset.to_dict()))
-            with patch("agentlab.browser_visual._MAX_TOTAL_BYTES", dataset_bytes):
+            with patch("webagentbench.browser_visual._MAX_TOTAL_BYTES", dataset_bytes):
                 with self.assertRaisesRegex(ValueError, "fixtures exceed their byte budget"):
                     BrowserVisualEvidence.load(original)
             self.assertFalse((root / "over-budget.zip").exists())
@@ -367,7 +367,7 @@ class BrowserVisualUnitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires an episode plan"):
             capture_browser_visual(dataset, plan, spec)
         valid = _synthetic()
-        with patch("agentlab.browser_visual._MAX_FRAMES", 2):
+        with patch("webagentbench.browser_visual._MAX_FRAMES", 2):
             with self.assertRaisesRegex(ValueError, "at most 2 planned frames"):
                 capture_browser_visual(valid.dataset, valid.plan, spec)
         with tempfile.TemporaryDirectory() as directory:
@@ -469,7 +469,7 @@ class BrowserVisualUnitTests(unittest.TestCase):
             compare_browser_visual(valid, _synthetic(image))
 
 
-@unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSER") == "1", "Chromium fixture test")
+@unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSER") == "1", "Chromium fixture test")
 class BrowserVisualChromiumTests(unittest.TestCase):
     def test_real_put_toggle_preserves_trace_and_archived_replay(self):
         dataset, plan = _fixture()

@@ -12,15 +12,15 @@ from test_browsergym import _cutoff_trace
 from test_browsergym_comparison import _reframe, _terminal_trace
 from test_browsergym_policy import _dom, _governed_cutoff, _rule, _rules
 
-from agentlab import (
+from webagentbench import (
     BrowserGymPolicy,
     compare_browsergym_traces,
     diagnose_browsergym_traces,
     verify_browsergym_diagnostics,
 )
-from agentlab.browsergym import _case_evidence
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench.browsergym import _case_evidence
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 
 class BrowserGymDiagnosticsTests(unittest.TestCase):

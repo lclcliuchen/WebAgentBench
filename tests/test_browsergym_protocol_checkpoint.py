@@ -8,21 +8,21 @@ from pathlib import Path
 
 from test_browsergym_protocol import _audit_inputs
 
-from agentlab import (
+from webagentbench import (
     BrowserGymProtocolCheckpoint,
     BrowserGymProtocolStore,
     BrowserGymProtocolWorkload,
     merge_browsergym_protocol_checkpoints,
     write_browsergym_protocol_checkpoint,
 )
-from agentlab.browsergym import (
+from webagentbench.browsergym import (
     _case_evidence,
     _identity,
     _Images,
     _select_evidence,
     _verify_trace,
 )
-from agentlab.cli import main
+from webagentbench.cli import main
 
 
 class BrowserGymProtocolCheckpointTests(unittest.TestCase):

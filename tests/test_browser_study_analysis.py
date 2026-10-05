@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from agentlab import (
+from webagentbench import (
     BenchmarkDataset,
     BrowserOutcome,
     BrowserPlan,
@@ -18,12 +18,12 @@ from agentlab import (
     BrowserStudyStore,
     write_browser_study_archive,
 )
-from agentlab.browser_study_analysis import (
+from webagentbench.browser_study_analysis import (
     analyze_browser_study,
     load_browser_study_analysis,
     verify_browser_study_analysis,
 )
-from agentlab.model import fingerprint, json_text
+from webagentbench.model import fingerprint, json_text
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "browser"
 _HTML = b'<input data-testid="answer"><output data-testid="result">1</output>'
@@ -86,7 +86,7 @@ class BrowserStudyAnalysisTests(unittest.TestCase):
     def _run(self, study, *, limit=None):
         with (
             BrowserStudyStore(self.directory, create=True) as store,
-            patch("agentlab.browser_store._open_chromium", _fake_browser),
+            patch("webagentbench.browser_store._open_chromium", _fake_browser),
         ):
             self.assertTrue(store.initialize(study))
             store.prepare()
@@ -209,7 +209,7 @@ class BrowserStudyAnalysisTests(unittest.TestCase):
         report_path = self.root / "analysis.json"
         report_path.write_text(json_text(before), encoding="utf-8")
         self.assertEqual(load_browser_study_analysis(report_path), before)
-        with patch("agentlab.browser_study_analysis._MAX_ANALYSIS_BYTES", 128):
+        with patch("webagentbench.browser_study_analysis._MAX_ANALYSIS_BYTES", 128):
             with self.assertRaisesRegex(ValueError, "byte limit"):
                 load_browser_study_analysis(report_path)
         write_browser_study_archive(self.directory, self.archive_path, allow_partial=True)
@@ -283,12 +283,12 @@ class BrowserStudyAnalysisTests(unittest.TestCase):
                 analyze_browser_study(store, "baseline")
             with self.assertRaisesRegex(ValueError, "Both requested"):
                 analyze_browser_study(store, "absent")
-            with patch("agentlab.browser_store._open_chromium", _fake_browser):
+            with patch("webagentbench.browser_store._open_chromium", _fake_browser):
                 store.run()
             with self.assertRaisesRegex(ValueError, "differs from recomputed"):
                 verify_browser_study_analysis(store, old)
 
-    @unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSER") == "1", "requires local Chromium")
+    @unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSER") == "1", "requires local Chromium")
     def test_real_chromium_saved_study_matches_hand_calculated_effects(self):
         definition = BrowserStudy.load(_EXAMPLE / "study.json")
         runs = []

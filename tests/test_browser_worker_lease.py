@@ -5,8 +5,8 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
-from agentlab.browser_worker import _monitor_leases
-from agentlab.store import _LEASE_SCHEMA
+from webagentbench.browser_worker import _monitor_leases
+from webagentbench.store import _LEASE_SCHEMA
 
 
 class BrowserWorkerLeaseTests(unittest.TestCase):
@@ -16,8 +16,8 @@ class BrowserWorkerLeaseTests(unittest.TestCase):
         self.addCleanup(self.peer.close)
         self.peer.execute(_LEASE_SCHEMA)
         self.peer.execute("INSERT INTO worker_leases VALUES (0, 'worker', 2000)")
-        self.wall = self.enterContext(patch("agentlab.browser_worker._now_ms", return_value=1_000))
-        self.clock = self.enterContext(patch("agentlab.browser_worker.monotonic", return_value=0.0))
+        self.wall = self.enterContext(patch("webagentbench.browser_worker._now_ms", return_value=1_000))
+        self.clock = self.enterContext(patch("webagentbench.browser_worker.monotonic", return_value=0.0))
 
     def expires(self):
         return self.peer.execute(

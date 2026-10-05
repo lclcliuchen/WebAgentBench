@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agentlab import ExperimentStore, Plan, compare_experiments
+from webagentbench import ExperimentStore, Plan, compare_experiments
 
 ROOT = Path(__file__).resolve().parents[1]
 NUMERIC = ROOT / "examples" / "numeric.json"
@@ -169,7 +169,7 @@ class ComparisonTests(unittest.TestCase):
 
     def test_compare_cli_reports_regressions_and_rejects_malformed_json(self):
         path = self.create_store("study SQLite.db", self.plan)
-        command = [sys.executable, "-m", "agentlab", "compare", str(path), str(path)]
+        command = [sys.executable, "-m", "webagentbench", "compare", str(path), str(path)]
         environment = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
         result = subprocess.run(
             command

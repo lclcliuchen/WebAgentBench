@@ -13,7 +13,7 @@ from test_browser_visual import _png
 from test_browsergym import _FIXTURE, _inputs
 from test_browsergym_feedback import _feedback, _label
 
-from agentlab import (
+from webagentbench import (
     BrowserGymFeedback,
     BrowserGymFeedbackRun,
     BrowserGymPolicyEvaluation,
@@ -25,12 +25,12 @@ from agentlab import (
     run_browsergym_feedback,
     run_browsergym_suite,
 )
-from agentlab.browsergym import _binding, _end, _identity, _Images, _verify_trace
-from agentlab.browsergym_feedback import _compile, _receipt
-from agentlab.browsergym_runtime import _VERSIONS
-from agentlab.browsergym_suite import _grade
-from agentlab.cli import main
-from agentlab.model import fingerprint, json_text
+from webagentbench.browsergym import _binding, _end, _identity, _Images, _verify_trace
+from webagentbench.browsergym_feedback import _compile, _receipt
+from webagentbench.browsergym_runtime import _VERSIONS
+from webagentbench.browsergym_suite import _grade
+from webagentbench.cli import main
+from webagentbench.model import fingerprint, json_text
 
 
 def _seal(dataset, plan, suite, *, include_seed=True):
@@ -187,7 +187,7 @@ class BrowserGymPolicyFitTests(unittest.TestCase):
     def test_portable_scores_and_fit_are_recomputed_after_rehashing(self):
         fit = BrowserGymPolicyFit.fit(self.spec, self.training)
         with (
-            patch("agentlab.browsergym_policy_eval.run_browsergym_suite", side_effect=_seal),
+            patch("webagentbench.browsergym_policy_eval.run_browsergym_suite", side_effect=_seal),
             tempfile.TemporaryDirectory() as temp,
         ):
             evaluation = evaluate_browsergym_policy_fit(
@@ -236,7 +236,7 @@ class BrowserGymPolicyFitTests(unittest.TestCase):
             suite = replace(self.heldout, cases=(replace(first, seed=seed), second, third))
             with (
                 self.subTest(seed=seed),
-                patch("agentlab.browsergym_policy_eval.run_browsergym_suite") as run,
+                patch("webagentbench.browsergym_policy_eval.run_browsergym_suite") as run,
                 self.assertRaisesRegex(ValueError, message),
             ):
                 evaluate_browsergym_policy_fit(fit, self.dataset, self.heldout_plan, suite)
@@ -245,7 +245,7 @@ class BrowserGymPolicyFitTests(unittest.TestCase):
         baseline = _seal(self.dataset, self.heldout_plan, self.heldout, include_seed=False)
         with (
             patch(
-                "agentlab.browsergym_policy_eval.run_browsergym_suite",
+                "webagentbench.browsergym_policy_eval.run_browsergym_suite",
                 return_value=baseline,
             ) as run,
             self.assertRaisesRegex(ValueError, "distinct observed states"),
@@ -255,7 +255,7 @@ class BrowserGymPolicyFitTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1", "BrowserGym Core fixture test"
+    os.environ.get("WEBAGENTBENCH_TEST_BROWSERGYM") == "1", "BrowserGym Core fixture test"
 )
 class BrowserGymPolicyFitChromiumTests(unittest.TestCase):
     def test_cli_trains_two_reviews_and_pairs_genuinely_new_workflows(self):
@@ -303,7 +303,7 @@ class BrowserGymPolicyFitChromiumTests(unittest.TestCase):
                 )
             verify = ["benchmark", "browsergym-feedback-verify", str(fit), str(evaluation), *args]
             with (
-                patch("agentlab.browsergym_policy_eval.run_browsergym_suite") as runner,
+                patch("webagentbench.browsergym_policy_eval.run_browsergym_suite") as runner,
                 redirect_stdout(StringIO()) as captured,
             ):
                 self.assertEqual(main(verify), 0)

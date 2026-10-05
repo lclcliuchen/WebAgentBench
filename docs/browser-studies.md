@@ -5,13 +5,13 @@ Run the commands from the repository root.
 Use a study manifest to assign local datasets and browser plans to named variants and seeds. Each entry records a seed label for matching related runs. The plan defines the browser actions and fixture inputs. An optional baseline names the variant to pair with the others.
 
 ```sh
-agentlab benchmark study init examples/browser/study.json browser-study
-agentlab benchmark study prepare browser-study
-agentlab benchmark study run browser-study --limit 3
-agentlab benchmark study report browser-study
-agentlab benchmark study run browser-study
-agentlab benchmark study report browser-study --details
-agentlab benchmark study export browser-study control 42 > control-42.json
+webagentbench benchmark study init examples/browser/study.json browser-study
+webagentbench benchmark study prepare browser-study
+webagentbench benchmark study run browser-study --limit 3
+webagentbench benchmark study report browser-study
+webagentbench benchmark study run browser-study
+webagentbench benchmark study report browser-study --details
+webagentbench benchmark study export browser-study control 42 > control-42.json
 ```
 
 Initialization snapshots the dataset, plan, and exact fixture bytes. Prepare creates a resumable store for each variant and seed. Its optional limit counts new member stores. The run limit counts case claims across all prepared stores. Repeating the command resumes pending cases on the Chromium version recorded in the study.
@@ -27,10 +27,10 @@ step budgets with two stopping thresholds and repeats each variant across two
 seed labels. [Example parameter grid](../examples/browser/episodes/study-matrix.json)
 
 ```sh
-agentlab benchmark study init-matrix examples/browser/episodes/study-matrix.json sweep
-agentlab benchmark study prepare sweep
-agentlab benchmark study run sweep --workers 2
-agentlab benchmark study report sweep --details
+webagentbench benchmark study init-matrix examples/browser/episodes/study-matrix.json sweep
+webagentbench benchmark study prepare sweep
+webagentbench benchmark study run sweep --workers 2
+webagentbench benchmark study report sweep --details
 ```
 
 An axis can set an episode's `max_steps` or an existing action or condition
@@ -47,11 +47,11 @@ In Python, `BrowserStudyMatrix.load(path).study` gives the compiled study.
 Each study run can declare `depends_on` with predecessor objects containing `variant`, `seed`, and `requires`. A `completed` dependency requires recorded outcomes for every planned case. A `passed` dependency also requires all the planned cases to pass. One failed required predecessor blocks the dependent and its downstream runs.
 
 ```sh
-agentlab benchmark study init examples/browser/study-dag.json browser-graph
-agentlab benchmark study prepare browser-graph
-agentlab benchmark study run browser-graph --limit 5
-agentlab benchmark study run browser-graph --workers 2
-agentlab benchmark study report browser-graph --details
+webagentbench benchmark study init examples/browser/study-dag.json browser-graph
+webagentbench benchmark study prepare browser-graph
+webagentbench benchmark study run browser-graph --limit 5
+webagentbench benchmark study run browser-graph --workers 2
+webagentbench benchmark study report browser-graph --details
 ```
 
 The graph report lists execution order, readiness, and predecessor run IDs. The store records the verified predecessor IDs before the next run starts so a restart can check the same prerequisites. Existing manifests without dependencies retain their original identity and execution order.
@@ -68,8 +68,8 @@ uses the same sealed fixtures and Chromium checks as a normal run.
 ## Save and verify a portable study
 
 ```sh
-agentlab benchmark study archive browser-graph comparison.zip
-agentlab benchmark study archive-report comparison.zip --details
+webagentbench benchmark study archive browser-graph comparison.zip
+webagentbench benchmark study archive-report comparison.zip --details
 ```
 
 The archive contains the captured definitions, fixture bytes, saved traces, and
@@ -89,13 +89,13 @@ Chromium version on each worker.
 ```sh
 for index in 0 1
 do
-  agentlab benchmark study init-matrix examples/browser/episodes/study-matrix.json "worker-$index"
-  agentlab benchmark study prepare "worker-$index" --shard "$index/2"
-  agentlab benchmark study run "worker-$index" --shard "$index/2"
-  agentlab benchmark study archive "worker-$index" "worker-$index.zip" --allow-partial
+  webagentbench benchmark study init-matrix examples/browser/episodes/study-matrix.json "worker-$index"
+  webagentbench benchmark study prepare "worker-$index" --shard "$index/2"
+  webagentbench benchmark study run "worker-$index" --shard "$index/2"
+  webagentbench benchmark study archive "worker-$index" "worker-$index.zip" --allow-partial
 done
-agentlab benchmark study merge-archives sweep.zip worker-0.zip worker-1.zip
-agentlab benchmark study archive-report sweep.zip
+webagentbench benchmark study merge-archives sweep.zip worker-0.zip worker-1.zip
+webagentbench benchmark study archive-report sweep.zip
 ```
 
 `study partitions DIRECTORY --count 2` shows membership before execution.
@@ -109,8 +109,8 @@ entry points are `BrowserStudy.partitions` and `merge_browser_study_archives`.
 ## Measure effects across matched runs
 
 ```sh
-agentlab benchmark study analyze browser-study larger-order --details > effect.json
-agentlab benchmark study verify-analysis browser-study effect.json
+webagentbench benchmark study analyze browser-study larger-order --details > effect.json
+webagentbench benchmark study verify-analysis browser-study effect.json
 ```
 
 Analysis pairs the same case, dataset, and seed across the designated baseline
@@ -126,8 +126,8 @@ repeatability. Inference is unavailable when all seeds tie or have no eligible
 pairs.
 
 ```sh
-agentlab benchmark study analyze sweep budget-short__goal-correct --details > budget-effect.json
-agentlab benchmark study verify-analysis sweep budget-effect.json
+webagentbench benchmark study analyze sweep budget-short__goal-correct --details > budget-effect.json
+webagentbench benchmark study verify-analysis sweep budget-effect.json
 ```
 
 The budget change makes the paired run contracts incompatible. This report
@@ -141,11 +141,11 @@ The Python functions are `analyze_browser_study` and `verify_browser_study_analy
 ## Compare multiple variants on the same cohort
 
 ```sh
-agentlab benchmark study init examples/browser/study-variants.json variants-study
-agentlab benchmark study prepare variants-study
-agentlab benchmark study run variants-study
-agentlab benchmark study compare-variants variants-study --details > variants.json
-agentlab benchmark study verify-variants variants-study variants.json
+webagentbench benchmark study init examples/browser/study-variants.json variants-study
+webagentbench benchmark study prepare variants-study
+webagentbench benchmark study run variants-study
+webagentbench benchmark study compare-variants variants-study --details > variants.json
+webagentbench benchmark study verify-variants variants-study variants.json
 ```
 
 Every ranking uses exactly the case slots measured in the baseline and every

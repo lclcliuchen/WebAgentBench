@@ -3,14 +3,14 @@ import unittest
 
 from test_browsergym_model_comparison import _LocalModel, _suite_cases
 
-from agentlab import (
+from webagentbench import (
     BrowserGymTokenBudget,
     compare_browsergym_model_runs,
     diagnose_browsergym_model_runs,
     run_browsergym_model,
     verify_browsergym_model_comparison,
 )
-from agentlab.browser_policy_usage import _TokenUsage
+from webagentbench.browser_policy_usage import _TokenUsage
 
 
 class _MeteredDispatchPolicy(_LocalModel):
@@ -25,7 +25,7 @@ class _MeteredDispatchPolicy(_LocalModel):
         return response, usage
 
 
-@unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1", "requires BrowserGym")
+@unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSERGYM") == "1", "requires BrowserGym")
 class BrowserGymTokenBudgetComparisonTests(unittest.TestCase):
     def test_prior_usage_changes_the_eligible_cases_in_a_shared_run_budget(self):
         dataset, plan, suite = _suite_cases("baseline")

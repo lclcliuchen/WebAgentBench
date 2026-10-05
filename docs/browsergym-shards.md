@@ -12,19 +12,19 @@ dataset=examples/browsergym/dataset.json
 plan=examples/browsergym/plan.json
 suite=examples/browsergym/suite.json
 
-agentlab benchmark browsergym-init "$dataset" "$plan" "$suite" dispatch.db
-agentlab benchmark browsergym-pack dispatch.db workload.json
+webagentbench benchmark browsergym-init "$dataset" "$plan" "$suite" dispatch.db
+webagentbench benchmark browsergym-pack dispatch.db workload.json
 
 for index in 0 1
 do
-  agentlab benchmark browsergym-unpack workload.json "part-$index.db"
-  agentlab benchmark browsergym-partitions "part-$index.db" --count 2
-  agentlab benchmark browsergym-work "part-$index.db" --shard "$index/2"
-  agentlab benchmark browsergym-export "part-$index.db" "part-$index.json" --shard "$index/2"
+  webagentbench benchmark browsergym-unpack workload.json "part-$index.db"
+  webagentbench benchmark browsergym-partitions "part-$index.db" --count 2
+  webagentbench benchmark browsergym-work "part-$index.db" --shard "$index/2"
+  webagentbench benchmark browsergym-export "part-$index.db" "part-$index.json" --shard "$index/2"
 done
 
-agentlab benchmark browsergym-merge "$suite" merged.json part-1.json part-0.json
-agentlab benchmark browsergym-replay merged.json
+webagentbench benchmark browsergym-merge "$suite" merged.json part-1.json part-0.json
+webagentbench benchmark browsergym-replay merged.json
 ```
 
 Partitions expose the workload ID and each assigned case, seed, and job ID.
@@ -40,16 +40,16 @@ to combine only the available evidence.
 ## Recover a queue using an archive and the suite
 
 ```sh
-agentlab benchmark browsergym-restore "$suite" part-0.json recovered.db
-agentlab benchmark browsergym-work recovered.db
-agentlab benchmark browsergym-export recovered.db recovered.json
+webagentbench benchmark browsergym-restore "$suite" part-0.json recovered.db
+webagentbench benchmark browsergym-work recovered.db
+webagentbench benchmark browsergym-export recovered.db recovered.json
 ```
 
 Restore reads the fixture bytes and completed observations from the portable
 archive. Its suite supplies the full declared case order. You can run restore
 offline with the base package and start Chromium later to finish the remaining
 cases. To retain another shard's evidence in an existing queue, use
-`agentlab benchmark browsergym-import recovered.db part-1.json`.
+`webagentbench benchmark browsergym-import recovered.db part-1.json`.
 
 Import commits the whole fragment in one transaction. It accepts identical
 evidence again without a duplicate result. It revokes a lease when it fills

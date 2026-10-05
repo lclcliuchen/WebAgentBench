@@ -15,7 +15,7 @@ Keep the same shell for the next block, which uses the saved directory.
 ```sh
 fixtures=examples/browsergym
 work=$(mktemp -d)
-agentlab benchmark browsergym "$fixtures/dataset.json" "$fixtures/plan.json" \
+webagentbench benchmark browsergym "$fixtures/dataset.json" "$fixtures/plan.json" \
   "$fixtures/suite.json" "$work/baseline.json" > /dev/null
 ```
 
@@ -35,11 +35,11 @@ cases["stock-success"]["script"] = ["record"]
 cases["routing-wrong"]["script"] = cases["routing-success"]["script"]
 Path(sys.argv[2]).write_text(json.dumps(suite), encoding="utf-8")
 PY
-agentlab benchmark browsergym "$fixtures/dataset.json" "$fixtures/plan.json" \
+webagentbench benchmark browsergym "$fixtures/dataset.json" "$fixtures/plan.json" \
   "$work/candidate-suite.json" "$work/candidate.json" > /dev/null
-agentlab benchmark browsergym-compare "$work/baseline.json" "$work/candidate.json" \
+webagentbench benchmark browsergym-compare "$work/baseline.json" "$work/candidate.json" \
   --details > "$work/comparison.json"
-agentlab benchmark browsergym-verify-comparison "$work/baseline.json" \
+webagentbench benchmark browsergym-verify-comparison "$work/baseline.json" \
   "$work/candidate.json" "$work/comparison.json"
 ```
 
@@ -90,11 +90,11 @@ outcomes. The audit counts native outcomes and benchmark dataset grades
 using the sealed dataset in each verified trace.
 
 ```sh
-agentlab benchmark browsergym "$fixtures/dataset.json" "$fixtures/plan.json" \
+webagentbench benchmark browsergym "$fixtures/dataset.json" "$fixtures/plan.json" \
   "$fixtures/suite.json" "$work/repeated-baseline.json" > /dev/null
-agentlab benchmark browsergym-audit-repeats "$work/baseline.json" "$work/repeated-baseline.json" \
+webagentbench benchmark browsergym-audit-repeats "$work/baseline.json" "$work/repeated-baseline.json" \
   --details > "$work/repeatability.json"
-agentlab benchmark browsergym-verify-repeat-audit "$work/repeatability.json" \
+webagentbench benchmark browsergym-verify-repeat-audit "$work/repeatability.json" \
   "$work/repeated-baseline.json" "$work/baseline.json"
 ```
 
@@ -112,10 +112,10 @@ cohort. They check native success and dataset grades independently and cap
 added actions among cases that passed in both runs. [Example criteria](../examples/browsergym/quality.json)
 
 ```sh
-agentlab benchmark browsergym-assess-quality "$fixtures/quality.json" \
+webagentbench benchmark browsergym-assess-quality "$fixtures/quality.json" \
   "$work/baseline.json" "$work/candidate.json" --suite "$fixtures/suite.json" \
   --details > "$work/quality.json"
-agentlab benchmark browsergym-verify-quality "$fixtures/quality.json" \
+webagentbench benchmark browsergym-verify-quality "$fixtures/quality.json" \
   "$work/baseline.json" "$work/candidate.json" "$work/quality.json" \
   --suite "$fixtures/suite.json"
 ```
@@ -135,9 +135,9 @@ and run with the standard library.
 ## Find the first behavioral difference
 
 ```sh
-agentlab benchmark browsergym-diagnose "$work/baseline.json" "$work/candidate.json" \
+webagentbench benchmark browsergym-diagnose "$work/baseline.json" "$work/candidate.json" \
   > "$work/diagnostics.json"
-agentlab benchmark browsergym-verify-diagnostics "$work/baseline.json" \
+webagentbench benchmark browsergym-verify-diagnostics "$work/baseline.json" \
   "$work/candidate.json" "$work/diagnostics.json"
 ```
 
@@ -154,7 +154,7 @@ from `select-east` to `select-west`. The other three cases have the same
 behavior. Use `--case stock-success` to retain one case in a saved diagnostic.
 
 ```sh
-agentlab benchmark browsergym-diagnostics-html "$work/baseline.json" \
+webagentbench benchmark browsergym-diagnostics-html "$work/baseline.json" \
   "$work/candidate.json" "$work/trajectory-review.html"
 ```
 
@@ -167,9 +167,9 @@ offline and keeps each case and observation panel accessible from the keyboard.
 ## Export observations and decisions
 
 ```sh
-agentlab benchmark browsergym-export-steps "$work/baseline.json" "$work/steps.jsonl" \
+webagentbench benchmark browsergym-export-steps "$work/baseline.json" "$work/steps.jsonl" \
   --case stock-cutoff
-agentlab benchmark browsergym-verify-steps "$work/baseline.json" "$work/steps.jsonl" \
+webagentbench benchmark browsergym-verify-steps "$work/baseline.json" "$work/steps.jsonl" \
   --case stock-cutoff
 ```
 

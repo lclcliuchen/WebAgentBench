@@ -12,7 +12,7 @@ from threading import Thread
 
 from test_browser_visual import _png
 
-from agentlab import (
+from webagentbench import (
     BenchmarkDataset,
     BrowserGymSuite,
     BrowserGymTrace,
@@ -21,10 +21,10 @@ from agentlab import (
     replay_browsergym_trace,
     run_browsergym_suite,
 )
-from agentlab.browsergym import _binding, _identity, _Images, _verify_trace
-from agentlab.browsergym_runtime import _VERSIONS
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench.browsergym import _binding, _identity, _Images, _verify_trace
+from webagentbench.browsergym_runtime import _VERSIONS
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "examples" / "browsergym"
 
@@ -83,7 +83,7 @@ class BrowserGymTraceTests(unittest.TestCase):
     def test_suite_requires_local_registrations_bounded_seeds_and_typed_actions(self):
         _, plan, suite = _inputs()
         for field, value, message in (
-            ("registration", "browsergym/workarena-local-v0", "declared AgentLab local"),
+            ("registration", "browsergym/workarena-local-v0", "declared WebAgentBench local"),
             ("seed", True, "BrowserGym seed"),
             ("seed", 2**32, "BrowserGym seed"),
             ("max_steps", 0, "step budget"),
@@ -177,7 +177,7 @@ class BrowserGymTraceTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1", "BrowserGym Core fixture test"
+    os.environ.get("WEBAGENTBENCH_TEST_BROWSERGYM") == "1", "BrowserGym Core fixture test"
 )
 class BrowserGymChromiumTests(unittest.TestCase):
     def test_native_screenshots_accessibility_and_gym_termination_rerun(self):

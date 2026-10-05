@@ -6,12 +6,12 @@ from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 
-from agentlab import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
-from agentlab._miniwob_gestures import _perform_gesture
-from agentlab._miniwob_views import _widget_context
-from agentlab.browser import _TaskError
-from agentlab.miniwob import TASKS, _Frame, _verify_widget_transition
-from agentlab.model import fingerprint
+from webagentbench import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
+from webagentbench._miniwob_gestures import _perform_gesture
+from webagentbench._miniwob_views import _widget_context
+from webagentbench.browser import _TaskError
+from webagentbench.miniwob import TASKS, _Frame, _verify_widget_transition
+from webagentbench.model import fingerprint
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "miniwob" / "widget-suite.json"
 
@@ -169,12 +169,12 @@ class WidgetActionTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB asset root is opt-in"
+    os.environ.get("WEBAGENTBENCH_MINIWOB_ASSETS"), "pinned MiniWoB asset root is opt-in"
 )
 class OfficialWidgetTests(unittest.TestCase):
     def test_actual_widget_episodes_record_dynamic_state_failures_and_budget(self):
         suite = MiniWoBSuite.load(EXAMPLE)
-        assets = Path(os.environ["AGENTLAB_MINIWOB_ASSETS"])
+        assets = Path(os.environ["WEBAGENTBENCH_MINIWOB_ASSETS"])
         trace = run_miniwob(suite, assets)
         self.assertEqual(trace["metrics"]["episodes"], 21)
         self.assertEqual(trace["metrics"]["successes"], 18)

@@ -12,12 +12,12 @@ from pathlib import Path
 
 from test_browser_visual import _fixture, _png, _synthetic
 
-from agentlab import (
+from webagentbench import (
     BrowserVisualSpec,
     VisualTargetGeometry,
     write_browser_visual_report,
 )
-from agentlab.cli import main
+from webagentbench.cli import main
 
 
 class _Images(HTMLParser):

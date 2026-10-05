@@ -5,7 +5,7 @@
     {
       "id": "stock-success",
       "task_id": "stock",
-      "registration": "browsergym/agentlab-stock-v0",
+      "registration": "browsergym/webagentbench-stock-v0",
       "seed": 42,
       "max_steps": 4,
       "timeout_ms": 15000,
@@ -35,7 +35,7 @@
     {
       "id": "stock-limit-success",
       "task_id": "stock",
-      "registration": "browsergym/agentlab-stock-v0",
+      "registration": "browsergym/webagentbench-stock-v0",
       "seed": 43,
       "max_steps": 4,
       "timeout_ms": 15000,
@@ -66,7 +66,7 @@
     {
       "id": "stock-cutoff",
       "task_id": "stock",
-      "registration": "browsergym/agentlab-stock-v0",
+      "registration": "browsergym/webagentbench-stock-v0",
       "seed": 43,
       "max_steps": 2,
       "timeout_ms": 15000,
@@ -95,7 +95,7 @@
     {
       "id": "routing-success",
       "task_id": "routing",
-      "registration": "browsergym/agentlab-routing-v0",
+      "registration": "browsergym/webagentbench-routing-v0",
       "seed": 90,
       "max_steps": 4,
       "timeout_ms": 15000,
@@ -141,7 +141,7 @@
     {
       "id": "routing-wrong",
       "task_id": "routing",
-      "registration": "browsergym/agentlab-routing-v0",
+      "registration": "browsergym/webagentbench-routing-v0",
       "seed": 90,
       "max_steps": 4,
       "timeout_ms": 15000,

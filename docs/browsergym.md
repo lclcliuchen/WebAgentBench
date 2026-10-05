@@ -5,16 +5,16 @@ Run the commands from the repository root.
 Install the `browsergym` extra in an environment for BrowserGym Core and
 Gymnasium. A suite binds its case IDs to a version-2 fixture plan and declares
 the registration, seed, goal, action IDs, and step and time budgets for each
-case. The runner registers only AgentLab's local environment implementation.
+case. The runner registers only WebAgentBench's local environment implementation.
 Each seed starts a fresh browser context and is available in the fixture URL
 fragment for deterministic task initialization. [Example BrowserGym suite](../examples/browsergym/suite.json)
 
 ```sh
 python -m pip install -e '.[browsergym]'
 python -m playwright install chromium
-agentlab benchmark browsergym examples/browsergym/dataset.json \
+webagentbench benchmark browsergym examples/browsergym/dataset.json \
   examples/browsergym/plan.json examples/browsergym/suite.json browsergym.json
-agentlab benchmark browsergym-replay browsergym.json --rerun
+webagentbench benchmark browsergym-replay browsergym.json --rerun
 ```
 
 The example handles stock intake and parcel dispatch. The same stock task has
@@ -69,9 +69,9 @@ Policies use the captured DOM values and accessible names. PNGs remain part of
 the verified observation record.
 
 ```sh
-agentlab benchmark browsergym examples/browsergym/dataset.json \
+webagentbench benchmark browsergym examples/browsergym/dataset.json \
   examples/browsergym/plan.json examples/browsergym/policy-suite.json policy-trace.json
-agentlab benchmark browsergym-replay policy-trace.json --rerun
+webagentbench benchmark browsergym-replay policy-trace.json --rerun
 ```
 
 The [matched policy suite](../examples/browsergym/policy-suite.json) runs stock
@@ -80,7 +80,7 @@ observation policy. The trace binds each decision to the policy, matching rule,
 and checksum of the preceding observation. Offline verification recomputes each
 decision before accepting the recorded action.
 
-Compare two portable archives with `agentlab benchmark browsergym-compare`.
+Compare two portable archives with `webagentbench benchmark browsergym-compare`.
 The report pairs identical seeded resets and records native environment success,
 dataset grading, and action counts. See the [paired comparison guide](browsergym-comparison.md)
 for a patched routing example and offline verification commands.
@@ -102,7 +102,7 @@ the page, then download the label file for the feedback command. The page also
 accepts label files it exported for the same trace and selected review scope.
 
 ```sh
-agentlab benchmark browsergym-review-ui policy-trace.json review.html
+webagentbench benchmark browsergym-review-ui policy-trace.json review.html
 ```
 
 For a single decision, `--case` and `--step` narrow the page. The step index
@@ -111,7 +111,7 @@ when its fixture remains in progress. For JSON and an individual PNG, use
 `browsergym-review`:
 
 ```sh
-agentlab benchmark browsergym-review policy-trace.json \
+webagentbench benchmark browsergym-review policy-trace.json \
   --case heldout-routing-script --step 1 --png before.png > review.json
 ```
 
@@ -124,8 +124,8 @@ script after the replacement. Each label creates an independent corrected case
 with the original seed, fixture and action budget.
 
 ```sh
-agentlab benchmark browsergym-feedback policy-trace.json feedback.json corrected-117.json
-agentlab benchmark browsergym-feedback-replay policy-trace.json corrected-117.json --rerun
+webagentbench benchmark browsergym-feedback policy-trace.json feedback.json corrected-117.json
+webagentbench benchmark browsergym-feedback-replay policy-trace.json corrected-117.json --rerun
 ```
 
 The runner checks the original prefix and exact preceding observation before
@@ -146,9 +146,9 @@ The routing example uses the seed 117 decision reviewed above and a second
 review at seed 119 from the [training suite](../examples/browsergym/fit-training-suite.json).
 
 ```sh
-agentlab benchmark browsergym examples/browsergym/dataset.json \
+webagentbench benchmark browsergym examples/browsergym/dataset.json \
   examples/browsergym/plan.json examples/browsergym/fit-training-suite.json source-119.json
-agentlab benchmark browsergym-review-ui source-119.json review-119.html \
+webagentbench benchmark browsergym-review-ui source-119.json review-119.html \
   --case training-routing-119 --step 1
 ```
 
@@ -157,15 +157,15 @@ Open `review-119.html` and choose `select-east`, followed by `confirm` and
 `feedback-119.json`. Keep each source trace with its correction.
 
 ```sh
-agentlab benchmark browsergym-feedback source-119.json feedback-119.json corrected-119.json
-agentlab benchmark browsergym-feedback-fit examples/browsergym/policy-fit.json fit.json \
+webagentbench benchmark browsergym-feedback source-119.json feedback-119.json corrected-119.json
+webagentbench benchmark browsergym-feedback-fit examples/browsergym/policy-fit.json fit.json \
   --training policy-trace.json corrected-117.json --training source-119.json corrected-119.json
 
-agentlab benchmark browsergym-feedback-eval fit.json examples/browsergym/dataset.json \
+webagentbench benchmark browsergym-feedback-eval fit.json examples/browsergym/dataset.json \
   examples/browsergym/heldout/plan.json examples/browsergym/heldout/suite.json evaluation.json \
   --training policy-trace.json corrected-117.json --training source-119.json corrected-119.json
 
-agentlab benchmark browsergym-feedback-verify fit.json evaluation.json \
+webagentbench benchmark browsergym-feedback-verify fit.json evaluation.json \
   --training policy-trace.json corrected-117.json --training source-119.json corrected-119.json
 ```
 

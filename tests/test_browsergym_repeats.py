@@ -9,14 +9,14 @@ from pathlib import Path
 from test_browsergym import _cutoff_trace
 from test_browsergym_comparison import _reframe, _terminal_trace
 
-from agentlab import (
+from webagentbench import (
     BrowserGymSuite,
     audit_browsergym_repeats,
     verify_browsergym_repeat_audit,
 )
-from agentlab.browsergym import _identity
-from agentlab.cli import main
-from agentlab.model import fingerprint, json_text
+from webagentbench.browsergym import _identity
+from webagentbench.cli import main
+from webagentbench.model import fingerprint, json_text
 
 
 class BrowserGymRepeatAuditTests(unittest.TestCase):

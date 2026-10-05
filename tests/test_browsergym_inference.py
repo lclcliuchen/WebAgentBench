@@ -9,15 +9,15 @@ from pathlib import Path
 
 from test_browsergym_study import _archive
 
-from agentlab import (
+from webagentbench import (
     BrowserGymStudy,
     analyze_browsergym_study,
     verify_browsergym_study_inference,
 )
-from agentlab.browsergym import _case_evidence, _identity, _Images, _verify_trace
-from agentlab.browsergym_inference import _sign_flip_p
-from agentlab.browsergym_study import _scheduled_id
-from agentlab.cli import main
+from webagentbench.browsergym import _case_evidence, _identity, _Images, _verify_trace
+from webagentbench.browsergym_inference import _sign_flip_p
+from webagentbench.browsergym_study import _scheduled_id
+from webagentbench.cli import main
 
 
 class BrowserGymInferenceTests(unittest.TestCase):

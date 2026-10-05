@@ -7,9 +7,9 @@ from pathlib import Path
 
 from test_miniwob_comparison import _case, _run
 
-from agentlab import explain_miniwob_decision, verify_miniwob_decision
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench import explain_miniwob_decision, verify_miniwob_decision
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 
 def _rules_case():

@@ -4,8 +4,8 @@ import json
 import unittest
 from pathlib import Path
 
-from agentlab import Plan
-from agentlab.model import evaluate
+from webagentbench import Plan
+from webagentbench.model import evaluate
 
 
 class EvaluationVectors(unittest.TestCase):

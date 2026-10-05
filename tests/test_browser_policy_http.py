@@ -13,7 +13,7 @@ from threading import Event, Thread
 from time import monotonic
 from unittest.mock import patch
 
-from agentlab import (
+from webagentbench import (
     BenchmarkDataset,
     BrowserPlan,
     BrowserPolicyEvidence,
@@ -24,7 +24,7 @@ from agentlab import (
     replay_browser_policy,
     run_browser_policy,
 )
-from agentlab.cli import main
+from webagentbench.cli import main
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "browser"
 _SECRET = "fixture-secret-tag"
@@ -225,8 +225,8 @@ class HTTPBrowserPolicyTests(unittest.TestCase):
         for command, runner, dataset, plan, manifest in recipes:
             with (
                 self.subTest(command=command),
-                patch("agentlab.cli.HTTPBrowserPolicyProvider") as transport,
-                patch(f"agentlab.cli.{runner}") as run,
+                patch("webagentbench.cli.HTTPBrowserPolicyProvider") as transport,
+                patch(f"webagentbench.cli.{runner}") as run,
                 redirect_stdout(StringIO()),
             ):
                 run.return_value.to_dict.return_value = {}
@@ -433,9 +433,9 @@ class HTTPBrowserPolicyTests(unittest.TestCase):
                         "--model",
                         "test",
                         "--api-key-env",
-                        "AGENTLAB_HTTP_TEST_MISSING",
+                        "WEBAGENTBENCH_HTTP_TEST_MISSING",
                     ]
-                    with patch.dict(os.environ, {"AGENTLAB_HTTP_TEST_MISSING": ""}):
+                    with patch.dict(os.environ, {"WEBAGENTBENCH_HTTP_TEST_MISSING": ""}):
                         with redirect_stderr(StringIO()) as errors, self.assertRaises(SystemExit):
                             main(args)
                     self.assertIn(message, errors.getvalue())
@@ -443,7 +443,7 @@ class HTTPBrowserPolicyTests(unittest.TestCase):
                 self.assertEqual(exchanges, [])
 
 
-@unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSER") == "1", "Chromium fixture test")
+@unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSER") == "1", "Chromium fixture test")
 class HTTPBrowserPolicyChromiumTests(unittest.TestCase):
     def test_cli_and_chromium_preserve_exact_offline_replay_without_credentials(self):
         dataset, plan, spec = _inputs()
@@ -471,9 +471,9 @@ class HTTPBrowserPolicyChromiumTests(unittest.TestCase):
                     "--model",
                     "synthetic-chat",
                     "--api-key-env",
-                    "AGENTLAB_HTTP_TEST_KEY",
+                    "WEBAGENTBENCH_HTTP_TEST_KEY",
                 ]
-                with patch.dict(os.environ, {"AGENTLAB_HTTP_TEST_KEY": _SECRET}):
+                with patch.dict(os.environ, {"WEBAGENTBENCH_HTTP_TEST_KEY": _SECRET}):
                     with redirect_stdout(StringIO()) as output:
                         self.assertEqual(main(command), 0)
             self.assertEqual(len(exchanges), 2)

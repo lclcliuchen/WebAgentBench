@@ -13,18 +13,18 @@ the installed BrowserGym extra and Chromium.
 ```sh
 for phase in development evaluation
 do
-  agentlab benchmark browsergym-protocol-compile examples/browsergym/protocol.json \
+  webagentbench benchmark browsergym-protocol-compile examples/browsergym/protocol.json \
     "$phase" > "$phase-study.json"
-  agentlab benchmark browsergym-study-init examples/browsergym/dataset.json \
+  webagentbench benchmark browsergym-study-init examples/browsergym/dataset.json \
     examples/browsergym/plan.json "$phase-study.json" "$phase.db"
-  agentlab benchmark browsergym-work "$phase.db" --limit 4
-  agentlab benchmark browsergym-work "$phase.db"
-  agentlab benchmark browsergym-export "$phase.db" "$phase-trace.json"
+  webagentbench benchmark browsergym-work "$phase.db" --limit 4
+  webagentbench benchmark browsergym-work "$phase.db"
+  webagentbench benchmark browsergym-export "$phase.db" "$phase-trace.json"
 done
 
-agentlab benchmark browsergym-protocol-audit examples/browsergym/protocol.json \
+webagentbench benchmark browsergym-protocol-audit examples/browsergym/protocol.json \
   development-trace.json evaluation-trace.json --details > reset-audit.json
-agentlab benchmark browsergym-protocol-verify-audit examples/browsergym/protocol.json \
+webagentbench benchmark browsergym-protocol-verify-audit examples/browsergym/protocol.json \
   development-trace.json evaluation-trace.json reset-audit.json
 ```
 
@@ -60,7 +60,7 @@ protocol.update(schema_version=2, seeds_per_block=2)
 protocol["seeds"]["evaluation"] = [241, 257, 271, 281, 313, 331, 349]
 Path(sys.argv[2]).write_text(json.dumps(protocol), encoding="utf-8")
 PY
-agentlab benchmark browsergym-protocol-blocks "$work/protocol.json" evaluation
+webagentbench benchmark browsergym-protocol-blocks "$work/protocol.json" evaluation
 ```
 
 Compile the named block, then use the [study queue](browsergym-study.md) to
@@ -68,12 +68,12 @@ run it. This example schedules 12 cases in the development block and 12, 12,
 12, and six cases in the four evaluation blocks.
 
 ```sh
-agentlab benchmark browsergym-protocol-compile "$work/protocol.json" evaluation \
+webagentbench benchmark browsergym-protocol-compile "$work/protocol.json" evaluation \
   --block 0 > "$work/evaluation-0-study.json"
-agentlab benchmark browsergym-study-init "$fixtures/dataset.json" \
+webagentbench benchmark browsergym-study-init "$fixtures/dataset.json" \
   "$fixtures/plan.json" "$work/evaluation-0-study.json" "$work/evaluation-0.db"
-agentlab benchmark browsergym-work "$work/evaluation-0.db" --worker-timeout 20
-agentlab benchmark browsergym-export "$work/evaluation-0.db" "$work/evaluation-0.json"
+webagentbench benchmark browsergym-work "$work/evaluation-0.db" --worker-timeout 20
+webagentbench benchmark browsergym-export "$work/evaluation-0.db" "$work/evaluation-0.json"
 ```
 
 After exporting the remaining blocks, pass their archives in block order.
@@ -81,7 +81,7 @@ The audit checks the complete schedules, then searches for reused semantic
 resets across all blocks and both phases.
 
 ```sh
-agentlab benchmark browsergym-protocol-audit "$work/protocol.json" \
+webagentbench benchmark browsergym-protocol-audit "$work/protocol.json" \
   "$work/development-0.json" "$work/evaluation-0.json" \
   --evaluation-block "$work/evaluation-1.json" --evaluation-block "$work/evaluation-2.json" \
   --evaluation-block "$work/evaluation-3.json" --details > "$work/block-audit.json"
@@ -90,12 +90,12 @@ agentlab benchmark browsergym-protocol-audit "$work/protocol.json" \
 ## Analyze the verified evaluation phase
 
 ```sh
-agentlab benchmark browsergym-protocol-infer "$work/protocol.json" evaluation \
+webagentbench benchmark browsergym-protocol-infer "$work/protocol.json" evaluation \
   "$work/evaluation-0.json" --block "$work/evaluation-1.json" \
   --block "$work/evaluation-2.json" --block "$work/evaluation-3.json" \
   --development-archive "$work/development-0.json" --cluster seed-and-reset \
   --details > "$work/phase-analysis.json"
-agentlab benchmark browsergym-protocol-verify-inference "$work/protocol.json" \
+webagentbench benchmark browsergym-protocol-verify-inference "$work/protocol.json" \
   "$work/evaluation-0.json" "$work/phase-analysis.json" --block "$work/evaluation-1.json" \
   --block "$work/evaluation-2.json" --block "$work/evaluation-3.json" \
   --development-archive "$work/development-0.json"
@@ -116,17 +116,17 @@ in the evidence.
 ## Resume a complete phase from one workspace
 
 ```sh
-agentlab benchmark browsergym-protocol-init "$work/protocol.json" evaluation \
+webagentbench benchmark browsergym-protocol-init "$work/protocol.json" evaluation \
   "$fixtures/dataset.json" "$fixtures/plan.json" "$work/phase-workspace"
-agentlab benchmark browsergym-protocol-work "$work/phase-workspace" --limit 13 --dry-run
-agentlab benchmark browsergym-protocol-work "$work/phase-workspace" \
+webagentbench benchmark browsergym-protocol-work "$work/phase-workspace" --limit 13 --dry-run
+webagentbench benchmark browsergym-protocol-work "$work/phase-workspace" \
   --limit 13 --run-timeout 60 --worker-timeout 20
-agentlab benchmark browsergym-protocol-status "$work/phase-workspace"
-agentlab benchmark browsergym-protocol-work "$work/phase-workspace" --worker-timeout 20
+webagentbench benchmark browsergym-protocol-status "$work/phase-workspace"
+webagentbench benchmark browsergym-protocol-work "$work/phase-workspace" --worker-timeout 20
 
 for block in 0 1 2 3
 do
-  agentlab benchmark browsergym-protocol-export "$work/phase-workspace" \
+  webagentbench benchmark browsergym-protocol-export "$work/phase-workspace" \
     "$block" "$work/workspace-evaluation-$block.json"
 done
 ```
@@ -158,11 +158,11 @@ The package carries the fixtures, dataset, protocol, and expected runtime
 versions. Each worker derives its block schedules from this definition.
 
 ```sh
-agentlab benchmark browsergym-protocol-pack "$work/phase-workspace" "$work/evaluation-workload.json"
-agentlab benchmark browsergym-protocol-init-workload "$work/evaluation-workload.json" "$work/worker-a"
-agentlab benchmark browsergym-protocol-init-workload "$work/evaluation-workload.json" "$work/worker-b"
-agentlab benchmark browsergym-protocol-work "$work/worker-a" --block 0 --worker-timeout 20
-agentlab benchmark browsergym-protocol-work "$work/worker-b" --block 1 --worker-timeout 20
+webagentbench benchmark browsergym-protocol-pack "$work/phase-workspace" "$work/evaluation-workload.json"
+webagentbench benchmark browsergym-protocol-init-workload "$work/evaluation-workload.json" "$work/worker-a"
+webagentbench benchmark browsergym-protocol-init-workload "$work/evaluation-workload.json" "$work/worker-b"
+webagentbench benchmark browsergym-protocol-work "$work/worker-a" --block 0 --worker-timeout 20
+webagentbench benchmark browsergym-protocol-work "$work/worker-b" --block 1 --worker-timeout 20
 ```
 
 Packing and initializing the workload use the standard package. Install the
@@ -172,13 +172,13 @@ contains planned work. Use a checkpoint to transfer completed cases.
 ## Merge verified phase progress
 
 ```sh
-agentlab benchmark browsergym-protocol-checkpoint "$work/worker-a" "$work/worker-a.jsonl"
-agentlab benchmark browsergym-protocol-checkpoint "$work/worker-b" "$work/worker-b.jsonl"
-agentlab benchmark browsergym-protocol-merge-checkpoints "$work/merged.jsonl" \
+webagentbench benchmark browsergym-protocol-checkpoint "$work/worker-a" "$work/worker-a.jsonl"
+webagentbench benchmark browsergym-protocol-checkpoint "$work/worker-b" "$work/worker-b.jsonl"
+webagentbench benchmark browsergym-protocol-merge-checkpoints "$work/merged.jsonl" \
   "$work/worker-a.jsonl" "$work/worker-b.jsonl"
-agentlab benchmark browsergym-protocol-verify-checkpoint "$work/merged.jsonl"
-agentlab benchmark browsergym-protocol-restore "$work/merged.jsonl" "$work/converged"
-agentlab benchmark browsergym-protocol-work "$work/converged" --limit 1 --dry-run
+webagentbench benchmark browsergym-protocol-verify-checkpoint "$work/merged.jsonl"
+webagentbench benchmark browsergym-protocol-restore "$work/merged.jsonl" "$work/converged"
+webagentbench benchmark browsergym-protocol-work "$work/converged" --limit 1 --dry-run
 ```
 
 This merges the 24 cases from the first two blocks. The other 18 cases are
@@ -207,8 +207,8 @@ tasks.
 ```sh
 heldout="$work/task-holdout"
 python examples/browsergym/task-holdout.py "$heldout"
-agentlab benchmark browsergym-protocol-blocks "$heldout/protocol.json" evaluation
-agentlab benchmark browsergym-protocol-infer "$heldout/protocol.json" evaluation \
+webagentbench benchmark browsergym-protocol-blocks "$heldout/protocol.json" evaluation
+webagentbench benchmark browsergym-protocol-infer "$heldout/protocol.json" evaluation \
   "$heldout/evaluation-0.json" --block "$heldout/evaluation-1.json" \
   --task-scope held-out --cluster seed-and-reset --details
 ```
@@ -224,7 +224,7 @@ filter uses both original development archives, supplied with separate
 To verify the saved held-out comparison with its original settings, run
 
 ```sh
-agentlab benchmark browsergym-protocol-verify-inference "$heldout/protocol.json" \
+webagentbench benchmark browsergym-protocol-verify-inference "$heldout/protocol.json" \
   "$heldout/evaluation-0.json" "$heldout/held-out-tasks.json" \
   --block "$heldout/evaluation-1.json" \
   --development-archive "$heldout/development-0.json" \

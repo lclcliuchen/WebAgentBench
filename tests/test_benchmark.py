@@ -5,7 +5,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from agentlab import BenchmarkDataset, RecordedPredictions, evaluate_predictions
+from webagentbench import BenchmarkDataset, RecordedPredictions, evaluate_predictions
 
 ROOT = Path(__file__).resolve().parents[1]
 DATASET = ROOT / "examples" / "benchmark-dataset.json"
@@ -156,7 +156,7 @@ class BenchmarkTests(unittest.TestCase):
             RecordedPredictions.from_dict(artifact)
 
     def test_cli_describes_dataset_scores_fixture_and_reports_strict_failure(self):
-        cmd = [sys.executable, "-m", "agentlab", "benchmark"]
+        cmd = [sys.executable, "-m", "webagentbench", "benchmark"]
         env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
 
         def cli(*args):

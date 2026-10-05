@@ -7,8 +7,8 @@ from pathlib import Path
 
 from test_browsergym_merge import _fragments
 
-from agentlab import BrowserGymTrace
-from agentlab.cli import main
+from webagentbench import BrowserGymTrace
+from webagentbench.cli import main
 
 
 class BrowserGymDistributionTests(unittest.TestCase):

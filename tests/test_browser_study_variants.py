@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from test_browser_study_analysis import _dataset, _fake_browser, _member
 
-from agentlab import (
+from webagentbench import (
     BrowserStudy,
     BrowserStudyArchive,
     BrowserStudyStore,
@@ -16,8 +16,8 @@ from agentlab import (
     verify_browser_variants,
     write_browser_study_archive,
 )
-from agentlab.cli import main
-from agentlab.model import fingerprint, json_text
+from webagentbench.cli import main
+from webagentbench.model import fingerprint, json_text
 
 
 class BrowserVariantComparisonTests(unittest.TestCase):
@@ -29,7 +29,7 @@ class BrowserVariantComparisonTests(unittest.TestCase):
         study = BrowserStudy.from_runs("variant comparison", runs, baseline=baseline)
         with (
             BrowserStudyStore(self.path, create=True) as store,
-            patch("agentlab.browser_store._open_chromium", _fake_browser),
+            patch("webagentbench.browser_store._open_chromium", _fake_browser),
         ):
             self.assertTrue(store.initialize(study))
             store.prepare()
@@ -141,7 +141,7 @@ class BrowserVariantComparisonTests(unittest.TestCase):
                 compare_browser_variants(store, baseline="ghost")
             with self.assertRaisesRegex(ValueError, "details must be boolean"):
                 compare_browser_variants(store, details=1)
-            with patch("agentlab.browser_study_variants._MAX_ANALYSIS_BYTES", 10):
+            with patch("webagentbench.browser_study_variants._MAX_ANALYSIS_BYTES", 10):
                 with self.assertRaisesRegex(ValueError, "exceeds the report size limit"):
                     compare_browser_variants(store)
         with redirect_stdout(StringIO()) as output:

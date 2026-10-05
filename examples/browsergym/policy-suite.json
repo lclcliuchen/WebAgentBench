@@ -5,7 +5,7 @@
     {
       "id": "heldout-stock-script",
       "task_id": "stock",
-      "registration": "browsergym/agentlab-stock-v0",
+      "registration": "browsergym/webagentbench-stock-v0",
       "seed": 73,
       "max_steps": 4,
       "timeout_ms": 15000,
@@ -35,7 +35,7 @@
     {
       "id": "heldout-stock-policy",
       "task_id": "stock",
-      "registration": "browsergym/agentlab-stock-v0",
+      "registration": "browsergym/webagentbench-stock-v0",
       "seed": 73,
       "max_steps": 4,
       "timeout_ms": 15000,
@@ -93,7 +93,7 @@
     {
       "id": "heldout-routing-script",
       "task_id": "routing",
-      "registration": "browsergym/agentlab-routing-v0",
+      "registration": "browsergym/webagentbench-routing-v0",
       "seed": 117,
       "max_steps": 4,
       "timeout_ms": 15000,
@@ -139,7 +139,7 @@
     {
       "id": "heldout-routing-policy",
       "task_id": "routing",
-      "registration": "browsergym/agentlab-routing-v0",
+      "registration": "browsergym/webagentbench-routing-v0",
       "seed": 117,
       "max_steps": 4,
       "timeout_ms": 15000,
@@ -265,7 +265,7 @@
     {
       "id": "unavailable-policy-control",
       "task_id": "routing",
-      "registration": "browsergym/agentlab-routing-v0",
+      "registration": "browsergym/webagentbench-routing-v0",
       "seed": 117,
       "max_steps": 4,
       "timeout_ms": 15000,

@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 from test_browsergym import _cutoff_trace
 
-from agentlab import BrowserGymRunStore
-from agentlab.cli import main
+from webagentbench import BrowserGymRunStore
+from webagentbench.cli import main
 
 
 class BrowserGymControlsTests(unittest.TestCase):
@@ -20,7 +20,7 @@ class BrowserGymControlsTests(unittest.TestCase):
             with (
                 BrowserGymRunStore(path, create=True) as store,
                 patch(
-                    "agentlab.browsergym_store._check_dependencies",
+                    "webagentbench.browsergym_store._check_dependencies",
                     return_value=trace.to_dict()["runtime"]["packages"],
                 ),
             ):

@@ -11,7 +11,7 @@ from unittest.mock import patch
 from test_browsergym import _FIXTURE, _inputs
 from test_browsergym_policy_fit import _seal
 
-from agentlab import (
+from webagentbench import (
     BrowserGymModelRun,
     BrowserGymSuite,
     BrowserPlan,
@@ -20,9 +20,9 @@ from agentlab import (
     run_browsergym_model,
     verify_browsergym_model_comparison,
 )
-from agentlab.browser_policy import _PolicyCall
-from agentlab.browser_policy_usage import _TokenUsage, _UsageLedger, _UsageRecord
-from agentlab.browsergym_model import (
+from webagentbench.browser_policy import _PolicyCall
+from webagentbench.browser_policy_usage import _TokenUsage, _UsageLedger, _UsageRecord
+from webagentbench.browsergym_model import (
     _ModelSettings,
     _policy_id,
     _reconstruct,
@@ -30,8 +30,8 @@ from agentlab.browsergym_model import (
     _stop,
     _verify,
 )
-from agentlab.cli import main
-from agentlab.model import fingerprint, json_text
+from webagentbench.cli import main
+from webagentbench.model import fingerprint, json_text
 
 _BASE_RATES = BrowserPolicyPrices("USD", "1", "3", "0.5")
 _NEW_RATES = BrowserPolicyPrices("USD", "1.5", "2", "0.5")
@@ -147,7 +147,7 @@ class BrowserGymModelComparisonTests(unittest.TestCase):
         run = self.baseline
         report = run.to_dict()
         report["usage"]["records"].pop()
-        with patch("agentlab.browsergym_model._reconstruct") as reconstruct:
+        with patch("webagentbench.browsergym_model._reconstruct") as reconstruct:
             with self.assertRaisesRegex(ValueError, "one record per verified inference call"):
                 _verify(run.source_suite, run.trace, report)
         reconstruct.assert_not_called()
@@ -320,7 +320,7 @@ class BrowserGymModelComparisonTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1", "BrowserGym Core fixture test"
+    os.environ.get("WEBAGENTBENCH_TEST_BROWSERGYM") == "1", "BrowserGym Core fixture test"
 )
 class BrowserGymModelComparisonChromiumTests(unittest.TestCase):
     def test_two_live_model_arms_compare_and_verify_as_sealed_complete_archives(self):

@@ -7,9 +7,9 @@ from pathlib import Path
 
 from test_miniwob_comparison import _case, _run
 
-from agentlab import diagnose_miniwob_runs, verify_miniwob_diagnostics
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench import diagnose_miniwob_runs, verify_miniwob_diagnostics
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 
 def _different_action(identifier, seed):

@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from agentlab import ExperimentStore, Plan
-from agentlab.model import evaluate, load_json
+from webagentbench import ExperimentStore, Plan
+from webagentbench.model import evaluate, load_json
 
 ROOT = Path(__file__).resolve().parents[1]
 NUMERIC = ROOT / "examples" / "numeric.json"
@@ -81,7 +81,7 @@ class StoreTests(unittest.TestCase):
         with ExperimentStore(self.path, create=True) as store:
             self.assertTrue(store.initialize(self.plan))
             self.assertEqual(store.run(limit=1)["processed"], 1)
-            with patch("agentlab.store._evaluate", side_effect=KeyboardInterrupt):
+            with patch("webagentbench.store._evaluate", side_effect=KeyboardInterrupt):
                 with self.assertRaises(KeyboardInterrupt):
                     store.run(limit=1)
         with ExperimentStore(self.path) as store:
@@ -132,7 +132,7 @@ class StoreTests(unittest.TestCase):
     def test_cli_workflow_runs_to_completion_and_queries_filtered_results(self):
         def cli(*arguments):
             process = subprocess.run(
-                [sys.executable, "-m", "agentlab", *map(str, arguments)],
+                [sys.executable, "-m", "webagentbench", *map(str, arguments)],
                 cwd=ROOT,
                 env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
                 capture_output=True,

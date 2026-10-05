@@ -7,9 +7,9 @@ with a changed reset is excluded from all contrasts. The detailed report gives
 the affected arm, reset identity, and recorded outcome for each case.
 
 ```sh
-agentlab benchmark browsergym-study-infer examples/browsergym/study.json \
+webagentbench benchmark browsergym-study-infer examples/browsergym/study.json \
   policies-trace.json --details > policies-inference.json
-agentlab benchmark browsergym-study-verify-inference examples/browsergym/study.json \
+webagentbench benchmark browsergym-study-verify-inference examples/browsergym/study.json \
   policies-trace.json policies-inference.json
 ```
 
@@ -36,9 +36,9 @@ queue while retaining its missing-case diagnostics.
 ## Export the cases for independent analysis
 
 ```sh
-agentlab benchmark browsergym-study-export-cases examples/browsergym/study.json \
+webagentbench benchmark browsergym-study-export-cases examples/browsergym/study.json \
   policies-trace.json policy-cases.jsonl
-agentlab benchmark browsergym-study-verify-cases examples/browsergym/study.json \
+webagentbench benchmark browsergym-study-verify-cases examples/browsergym/study.json \
   policies-trace.json policy-cases.jsonl
 ```
 

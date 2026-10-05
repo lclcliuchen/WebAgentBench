@@ -9,8 +9,8 @@ from pathlib import Path
 
 from test_browser_visual import _EXAMPLE, _synthetic
 
-from agentlab import BrowserVisualEvidence
-from agentlab.cli import main
+from webagentbench import BrowserVisualEvidence
+from webagentbench.cli import main
 
 
 class BrowserVisualCLITests(unittest.TestCase):
@@ -82,7 +82,7 @@ class BrowserVisualCLITests(unittest.TestCase):
         self.assertEqual(original.read_bytes(), saved)
         self.assertEqual(alias.read_bytes(), saved)
 
-    @unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSER") == "1", "Chromium fixture test")
+    @unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSER") == "1", "Chromium fixture test")
     def test_cli_captures_and_replays_verified_pixels(self):
         archive = self.root / "evidence.zip"
         capture = self.command(

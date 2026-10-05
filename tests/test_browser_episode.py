@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agentlab import (
+from webagentbench import (
     BenchmarkDataset,
     BrowserOutcome,
     BrowserPlan,
@@ -20,7 +20,7 @@ from agentlab import (
     replay_browser_trace,
     run_browser_benchmark,
 )
-from agentlab.model import fingerprint
+from webagentbench.model import fingerprint
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "browser" / "episodes"
 FIXED = EXAMPLE.parent
@@ -42,7 +42,7 @@ def _rehash(trace):
 
 def _command(*args):
     return subprocess.run(
-        [sys.executable, "-m", "agentlab", "benchmark", *map(str, args)],
+        [sys.executable, "-m", "webagentbench", "benchmark", *map(str, args)],
         check=True,
         capture_output=True,
         text=True,
@@ -253,7 +253,7 @@ class EpisodePolicyTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("AGENTLAB_TEST_BROWSER") == "1",
+    os.environ.get("WEBAGENTBENCH_TEST_BROWSER") == "1",
     "Chromium integration tests are opt-in",
 )
 class ChromiumEpisodeTests(unittest.TestCase):

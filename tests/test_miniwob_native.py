@@ -3,9 +3,9 @@ import os
 import unittest
 from pathlib import Path
 
-from agentlab import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
-from agentlab.miniwob import _action_positions, _Frame
-from agentlab.model import fingerprint
+from webagentbench import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
+from webagentbench.miniwob import _action_positions, _Frame
+from webagentbench.model import fingerprint
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "miniwob" / "native-suite.json"
 
@@ -45,12 +45,12 @@ class NativeActionTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB asset root is opt-in"
+    os.environ.get("WEBAGENTBENCH_MINIWOB_ASSETS"), "pinned MiniWoB asset root is opt-in"
 )
 class OfficialNativeTests(unittest.TestCase):
     def test_native_example_replays_actual_official_rewards_and_observations(self):
         suite = MiniWoBSuite.load(EXAMPLE)
-        assets = Path(os.environ["AGENTLAB_MINIWOB_ASSETS"])
+        assets = Path(os.environ["WEBAGENTBENCH_MINIWOB_ASSETS"])
         trace = run_miniwob(suite, assets)
         self.assertEqual(trace["metrics"]["episodes"], 12)
         self.assertEqual(trace["metrics"]["successes"], 10)

@@ -8,14 +8,14 @@ from pathlib import Path
 
 from test_browsergym import _cutoff_trace, _inputs
 
-from agentlab import (
+from webagentbench import (
     BrowserGymSuite,
     compare_browsergym_traces,
     verify_browsergym_comparison,
 )
-from agentlab.browsergym import _binding, _identity
-from agentlab.cli import main
-from agentlab.model import fingerprint, json_text
+from webagentbench.browsergym import _binding, _identity
+from webagentbench.cli import main
+from webagentbench.model import fingerprint, json_text
 
 
 def _reframe(trace, cases, rows):

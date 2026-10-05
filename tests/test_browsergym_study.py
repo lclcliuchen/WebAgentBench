@@ -8,15 +8,15 @@ from pathlib import Path
 
 from test_browsergym import _FIXTURE, _cutoff_trace
 
-from agentlab import (
+from webagentbench import (
     BrowserGymStudy,
     compare_browsergym_study,
     extract_browsergym_study_arm,
     verify_browsergym_study,
     verify_browsergym_study_arm,
 )
-from agentlab.browsergym import _case_evidence, _identity, _Images, _verify_trace
-from agentlab.cli import main
+from webagentbench.browsergym import _case_evidence, _identity, _Images, _verify_trace
+from webagentbench.cli import main
 
 
 def _archive(*, recorded=(0, 1)):

@@ -8,10 +8,10 @@ from threading import Event
 from time import sleep
 from unittest.mock import patch
 
-from agentlab import MiniWoBRunStore, MiniWoBSuite, partition_miniwob_suite, run_miniwob
-from agentlab.browser_store import _job_id
-from agentlab.browser_worker import _WorkerUnavailable
-from agentlab.miniwob_worker import _MiniWoBWorker
+from webagentbench import MiniWoBRunStore, MiniWoBSuite, partition_miniwob_suite, run_miniwob
+from webagentbench.browser_store import _job_id
+from webagentbench.browser_worker import _WorkerUnavailable
+from webagentbench.miniwob_worker import _MiniWoBWorker
 
 
 class MiniWoBWorkerProtocolTests(unittest.TestCase):
@@ -39,7 +39,7 @@ class MiniWoBWorkerProtocolTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.name == "posix" and os.environ.get("AGENTLAB_MINIWOB_ASSETS"),
+    os.name == "posix" and os.environ.get("WEBAGENTBENCH_MINIWOB_ASSETS"),
     "requires pinned official MiniWoB and POSIX process groups",
 )
 class OfficialMiniWoBWorkerTests(unittest.TestCase):
@@ -47,7 +47,7 @@ class OfficialMiniWoBWorkerTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(prefix="miniwob-supervised-")
         self.addCleanup(scratch.cleanup)
         self.store = Path(scratch.name) / "run.sqlite"
-        self.assets = Path(os.environ["AGENTLAB_MINIWOB_ASSETS"])
+        self.assets = Path(os.environ["WEBAGENTBENCH_MINIWOB_ASSETS"])
         starter = Path(__file__).resolve().parents[1] / "examples/miniwob/suite.json"
         manifest = MiniWoBSuite.load(starter).to_dict()
         selected = {"button", "sequence-budget", "text-failure"}
@@ -117,7 +117,7 @@ class OfficialMiniWoBWorkerTests(unittest.TestCase):
         expected = run_miniwob(self.suite, self.assets)
         execute = _MiniWoBWorker.execute
         stopped = []
-        with patch("agentlab.browsergym_coordinator.monotonic", return_value=100) as clock:
+        with patch("webagentbench.browsergym_coordinator.monotonic", return_value=100) as clock:
 
             def suspend_second(worker, position, case_id):
                 if position == 1:

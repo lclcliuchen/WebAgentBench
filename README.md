@@ -1,6 +1,6 @@
-# AgentLab v2
+# WebAgentBench
 
-AgentLab v2 runs reproducible experiments against local sample data. A JSON manifest defines the samples and parameter matrix. AgentLab expands them into trials, records each outcome in a SQLite database, and checks that the saved results match the plan.
+WebAgentBench runs reproducible experiments against local sample data. A JSON manifest defines the samples and parameter matrix. WebAgentBench expands them into trials, records each outcome in a SQLite database, and checks that the saved results match the plan.
 
 ## Try it
 
@@ -8,10 +8,10 @@ Use Python 3.11 or later. Run these commands from the checkout.
 
 ```sh
 python -m pip install -e .
-agentlab init examples/numeric.json experiment.sqlite
-agentlab run experiment.sqlite
-agentlab report experiment.sqlite
-agentlab verify experiment.sqlite --recompute
+webagentbench init examples/numeric.json experiment.sqlite
+webagentbench run experiment.sqlite
+webagentbench report experiment.sqlite
+webagentbench verify experiment.sqlite --recompute
 ```
 
 The [local experiment guide](docs/local-experiments.md) also covers manifest
@@ -63,10 +63,10 @@ validator rewards, and budget cutoffs.
 
 ```sh
 PYTHONPATH=src python -m unittest discover -s tests -v
-AGENTLAB_TEST_BROWSER=1 PYTHONPATH=src python -m unittest discover -s tests -p 'test_browser*.py' -v
-AGENTLAB_MINIWOB_ASSETS="$MINIWOB_HTML" PYTHONPATH=src python -m unittest discover -s tests -p 'test_miniwob*.py' -v
+WEBAGENTBENCH_TEST_BROWSER=1 PYTHONPATH=src python -m unittest discover -s tests -p 'test_browser*.py' -v
+WEBAGENTBENCH_MINIWOB_ASSETS="$MINIWOB_HTML" PYTHONPATH=src python -m unittest discover -s tests -p 'test_miniwob*.py' -v
 ```
 
-v2 uses a new Python API, CLI, and result format. Its evaluators consume local JSON samples, browser fixtures, and pinned MiniWoB pages. The earlier implementation, notebooks, workflows, and additional BrowserGym integrations are preserved in the pre-v2 Git archive.
+Its evaluators consume local JSON samples, browser fixtures, and pinned MiniWoB pages.
 
-AgentLab was developed by [ServiceNow Research and contributors](https://github.com/ServiceNow/AgentLab). This checkout uses the [Apache-2.0 license](LICENSE).
+This repository uses the [Apache-2.0 license](LICENSE).

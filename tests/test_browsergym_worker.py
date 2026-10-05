@@ -10,17 +10,17 @@ from unittest.mock import patch
 
 from test_browsergym import _cutoff_trace, _inputs
 
-from agentlab import BrowserGymRunStore, run_browsergym_suite
-from agentlab.browser_worker import _WorkerUnavailable
-from agentlab.browsergym import _encoded, _Images, _select_evidence
-from agentlab.browsergym_runtime import _BrowserGymCaseError
-from agentlab.browsergym_worker import _BrowserGymWorker
+from webagentbench import BrowserGymRunStore, run_browsergym_suite
+from webagentbench.browser_worker import _WorkerUnavailable
+from webagentbench.browsergym import _encoded, _Images, _select_evidence
+from webagentbench.browsergym_runtime import _BrowserGymCaseError
+from webagentbench.browsergym_worker import _BrowserGymWorker
 
 _LARGE_OBSERVATION_WORKER = """
 import sys
 sys.path.insert(0, sys.argv.pop(1))
-from agentlab.browser_worker import _reply, _requests
-from agentlab.browsergym_worker import _MAX_RESPONSE_BYTES
+from webagentbench.browser_worker import _reply, _requests
+from webagentbench.browsergym_worker import _MAX_RESPONSE_BYTES
 
 values = {f"field-{index}": chr(0x1F642) * 4096 for index in range(16)}
 observation = {"page": "intake.html", "values": values}
@@ -79,7 +79,7 @@ class BrowserGymWorkerProtocolTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.name == "posix" and os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1",
+    os.name == "posix" and os.environ.get("WEBAGENTBENCH_TEST_BROWSERGYM") == "1",
     "requires BrowserGym and POSIX process groups",
 )
 class BrowserGymWorkerLiveTests(unittest.TestCase):
@@ -255,7 +255,7 @@ class BrowserGymWorkerLiveTests(unittest.TestCase):
         execute = _BrowserGymWorker.execute
         stopped = []
 
-        with patch("agentlab.browsergym_coordinator.monotonic", return_value=100) as clock:
+        with patch("webagentbench.browsergym_coordinator.monotonic", return_value=100) as clock:
 
             def freeze(worker, position, case_id, add_image):
                 if position == 1:

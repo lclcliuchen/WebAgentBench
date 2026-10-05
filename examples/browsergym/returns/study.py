@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from agentlab import (
+from webagentbench import (
     BenchmarkDataset,
     BrowserGymRunStore,
     BrowserGymStudy,
@@ -101,7 +101,7 @@ def prepare_study(fixture_root, seeds):
                     {
                         "id": f"return-{seed}",
                         "task_id": "book-return",
-                        "registration": "browsergym/agentlab-book-return-v0",
+                        "registration": "browsergym/webagentbench-book-return-v0",
                         "seed": seed,
                         "goal": "Record the book return in the requested bin.",
                         "max_steps": 2,

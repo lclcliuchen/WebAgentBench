@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from agentlab import BenchmarkDataset, BrowserGymRunStore, BrowserGymSuite, BrowserPlan
+from webagentbench import BenchmarkDataset, BrowserGymRunStore, BrowserGymSuite, BrowserPlan
 
 
 def main():

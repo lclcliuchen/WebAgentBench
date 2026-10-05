@@ -7,10 +7,10 @@ from pathlib import Path
 
 from test_browsergym_model_comparison import _model_run_fixture, _suite_cases
 
-from agentlab import diagnose_browsergym_model_runs, verify_browsergym_model_diagnostics
-from agentlab.browsergym_model_diagnostics import _first_difference
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench import diagnose_browsergym_model_runs, verify_browsergym_model_diagnostics
+from webagentbench.browsergym_model_diagnostics import _first_difference
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 
 class BrowserGymModelDiagnosticsTests(unittest.TestCase):

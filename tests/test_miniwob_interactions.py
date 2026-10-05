@@ -3,9 +3,9 @@ import os
 import unittest
 from pathlib import Path
 
-from agentlab import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
-from agentlab._miniwob_inbox import _inbox_goal
-from agentlab.miniwob import TASKS, _action_positions, _Frame, _verify_transition
+from webagentbench import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
+from webagentbench._miniwob_inbox import _inbox_goal
+from webagentbench.miniwob import TASKS, _action_positions, _Frame, _verify_transition
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "miniwob" / "interaction-suite.json"
 
@@ -135,11 +135,11 @@ class MiniWoBInteractionTests(unittest.TestCase):
             _verify_transition(task, TASKS[task], disabled, scroll, forged, ())
 
     @unittest.skipUnless(
-        os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"
+        os.environ.get("WEBAGENTBENCH_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"
     )
     def test_interaction_example_matches_official_rewards_and_replays(self):
         suite = MiniWoBSuite.load(EXAMPLE)
-        trace = run_miniwob(suite, Path(os.environ["AGENTLAB_MINIWOB_ASSETS"]))
+        trace = run_miniwob(suite, Path(os.environ["WEBAGENTBENCH_MINIWOB_ASSETS"]))
         self.assertEqual(replay_miniwob(suite, trace)["episodes"], 21)
         episodes = {episode["id"]: episode for episode in trace["episodes"]}
         self.assertEqual(episodes.pop("inbox-wrong-text")["raw_reward"], -1.0)

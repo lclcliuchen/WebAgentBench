@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from test_browser_study_analysis import _dataset, _fake_browser, _member
 
-from agentlab import (
+from webagentbench import (
     BrowserStudy,
     BrowserStudyArchive,
     BrowserStudyStore,
@@ -16,8 +16,8 @@ from agentlab import (
     verify_browser_study_cases,
     write_browser_study_archive,
 )
-from agentlab.cli import main
-from agentlab.model import fingerprint, json_text
+from webagentbench.cli import main
+from webagentbench.model import fingerprint, json_text
 
 
 class BrowserStudyCaseTests(unittest.TestCase):
@@ -35,7 +35,7 @@ class BrowserStudyCaseTests(unittest.TestCase):
         self.store.prepare()
 
     def _run(self, *, limit=None):
-        with patch("agentlab.browser_store._open_chromium", _fake_browser):
+        with patch("webagentbench.browser_store._open_chromium", _fake_browser):
             self.store.run(limit=limit)
 
     def test_case_report_preserves_outcome_and_denominator_details(self):
@@ -102,7 +102,7 @@ class BrowserStudyCaseTests(unittest.TestCase):
             with self.subTest(options=options), self.assertRaisesRegex(ValueError, error):
                 browser_study_cases(self.store, **options)
         with (
-            patch("agentlab.browser_study_cases._MAX_ANALYSIS_BYTES", 50),
+            patch("webagentbench.browser_study_cases._MAX_ANALYSIS_BYTES", 50),
             self.assertRaisesRegex(ValueError, "exceeds the size limit"),
         ):
             browser_study_cases(self.store)

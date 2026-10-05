@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from test_browsergym import _FIXTURE, _cutoff_trace, _inputs
 
-from agentlab import (
+from webagentbench import (
     BrowserGymFeedback,
     BrowserGymFeedbackRun,
     BrowserGymSuite,
@@ -20,9 +20,9 @@ from agentlab import (
     run_browsergym_feedback,
     run_browsergym_suite,
 )
-from agentlab.browsergym_runtime import _act
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench.browsergym_runtime import _act
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 
 def _label(source, case_id, step, action, continuation=()):
@@ -101,7 +101,7 @@ class BrowserGymFeedbackTests(unittest.TestCase):
             feedback = BrowserGymFeedback.from_dict(_feedback(source, {**valid, **changes}))
             with (
                 self.subTest(message=message),
-                patch("agentlab.browsergym_feedback._run_bound_suite") as runner,
+                patch("webagentbench.browsergym_feedback._run_bound_suite") as runner,
             ):
                 with self.assertRaisesRegex(ValueError, message):
                     run_browsergym_feedback(source, feedback)
@@ -122,7 +122,7 @@ class BrowserGymFeedbackTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1", "BrowserGym Core fixture test"
+    os.environ.get("WEBAGENTBENCH_TEST_BROWSERGYM") == "1", "BrowserGym Core fixture test"
 )
 class BrowserGymFeedbackChromiumTests(unittest.TestCase):
     @classmethod
@@ -230,7 +230,7 @@ class BrowserGymFeedbackChromiumTests(unittest.TestCase):
                 executed.append((action.kind, action.value))
                 return _act(page, action, deadline)
 
-            with patch("agentlab.browsergym_runtime._act", side_effect=record):
+            with patch("webagentbench.browsergym_runtime._act", side_effect=record):
                 with self.assertRaisesRegex(ValueError, "diverged before the reviewed action"):
                     run_browsergym_feedback(accepted, feedback)
             self.assertEqual(executed, [("select", "west")])

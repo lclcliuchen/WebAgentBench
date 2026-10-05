@@ -7,8 +7,8 @@ from pathlib import Path
 
 from test_browsergym_study import _archive
 
-from agentlab import verify_browsergym_study_cases, write_browsergym_study_cases
-from agentlab.cli import main
+from webagentbench import verify_browsergym_study_cases, write_browsergym_study_cases
+from webagentbench.cli import main
 
 
 class BrowserGymCaseTableTests(unittest.TestCase):

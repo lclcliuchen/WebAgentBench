@@ -11,10 +11,10 @@ from unittest.mock import patch
 from test_browsergym import _cutoff_trace
 from test_browsergym_policy import _governed_cutoff
 
-from agentlab import verify_browsergym_steps, write_browsergym_steps
-from agentlab.browsergym import _case_evidence, _identity, _Images, _verify_trace
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench import verify_browsergym_steps, write_browsergym_steps
+from webagentbench.browsergym import _case_evidence, _identity, _Images, _verify_trace
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 
 class BrowserGymStepTableTests(unittest.TestCase):
@@ -71,7 +71,7 @@ class BrowserGymStepTableTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no recorded case"):
             write_browsergym_steps(self.trace, self.path, case_id="absent")
         with (
-            patch("agentlab.browsergym_step_table._MAX_BYTES", 4),
+            patch("webagentbench.browsergym_step_table._MAX_BYTES", 4),
             self.assertRaisesRegex(ValueError, "byte budget"),
         ):
             write_browsergym_steps(self.trace, self.path)

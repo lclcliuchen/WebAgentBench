@@ -3,8 +3,8 @@ from dataclasses import replace
 
 from test_browsergym_study import _archive
 
-from agentlab import merge_browsergym_traces
-from agentlab.browsergym import _identity, _Images, _select_evidence, _verify_trace
+from webagentbench import merge_browsergym_traces
+from webagentbench.browsergym import _identity, _Images, _select_evidence, _verify_trace
 
 
 def _fragments():

@@ -22,10 +22,10 @@ data are local.
 
 ```sh
 mkdir -p scratch
-agentlab benchmark study init examples/browser/study-variants.json scratch/study
-agentlab benchmark study prepare scratch/study
-agentlab benchmark study run scratch/study --workers 1
-agentlab benchmark study case-report scratch/study > scratch/study-cases.json
+webagentbench benchmark study init examples/browser/study-variants.json scratch/study
+webagentbench benchmark study prepare scratch/study
+webagentbench benchmark study run scratch/study --workers 1
+webagentbench benchmark study case-report scratch/study > scratch/study-cases.json
 ```
 
 The complete report contains 24 case rows. The larger-order arm has two
@@ -34,7 +34,7 @@ other 22 results pass. Use `--variant` and `--seed` to inspect a specific member
 of this study.
 
 ```sh
-agentlab benchmark study case-report scratch/study --variant larger-order --seed 42 \
+webagentbench benchmark study case-report scratch/study --variant larger-order --seed 42 \
   > scratch/order-42.json
 ```
 
@@ -70,7 +70,7 @@ original trace to see an observed answer or the action chosen at an episode
 step.
 
 ```sh
-agentlab benchmark study export scratch/study larger-order 42 > scratch/order-42-trace.json
+webagentbench benchmark study export scratch/study larger-order 42 > scratch/order-42-trace.json
 ```
 
 ### Reconcile the summary with the rows
@@ -119,7 +119,7 @@ the paired calculation. Conclusions about a broader population require
 sampling and repeat runs appropriate to that population.
 
 ```sh
-agentlab benchmark study compare-variants scratch/study repeat-control larger-order --details
+webagentbench benchmark study compare-variants scratch/study repeat-control larger-order --details
 ```
 
 ## Preserve and verify the evidence
@@ -130,8 +130,8 @@ the snapshot identity and its canonical `case_report_id`. The receipt confirms
 recomputation of the entire report, including the filters and summary counts.
 
 ```sh
-agentlab benchmark study archive scratch/study scratch/study.zip
-agentlab benchmark study verify-case-report scratch/study.zip scratch/study-cases.json --archive
+webagentbench benchmark study archive scratch/study scratch/study.zip
+webagentbench benchmark study verify-case-report scratch/study.zip scratch/study-cases.json --archive
 ```
 
 Use `case-report` with `--archive` for further queries on the same snapshot.
@@ -148,13 +148,13 @@ resumed, a fresh report from the live store reflects its new outcomes. Keep the
 original partial archive to verify the earlier report.
 
 ```sh
-agentlab benchmark study init examples/browser/study-variants.json scratch/partial
-agentlab benchmark study prepare scratch/partial
-agentlab benchmark study run scratch/partial --workers 1 --limit 1
-agentlab benchmark study case-report scratch/partial > scratch/partial-cases.json
-agentlab benchmark study archive scratch/partial scratch/partial.zip --allow-partial
-agentlab benchmark study run scratch/partial --workers 1
-agentlab benchmark study verify-case-report scratch/partial.zip scratch/partial-cases.json --archive
+webagentbench benchmark study init examples/browser/study-variants.json scratch/partial
+webagentbench benchmark study prepare scratch/partial
+webagentbench benchmark study run scratch/partial --workers 1 --limit 1
+webagentbench benchmark study case-report scratch/partial > scratch/partial-cases.json
+webagentbench benchmark study archive scratch/partial scratch/partial.zip --allow-partial
+webagentbench benchmark study run scratch/partial --workers 1
+webagentbench benchmark study verify-case-report scratch/partial.zip scratch/partial-cases.json --archive
 ```
 
 ### Use the Python interface
@@ -167,7 +167,7 @@ report into an analysis pipeline.
 import json
 from pathlib import Path
 
-from agentlab import BrowserStudyArchive, browser_study_cases, verify_browser_study_cases
+from webagentbench import BrowserStudyArchive, browser_study_cases, verify_browser_study_cases
 
 archive = BrowserStudyArchive.load(Path("scratch/study.zip"))
 subset = browser_study_cases(archive, variant="larger-order", seed=42)

@@ -11,8 +11,8 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from agentlab import BrowserOutcome, BrowserRunStore
-from agentlab.browser_study import BrowserStudy, BrowserStudyStore
+from webagentbench import BrowserOutcome, BrowserRunStore
+from webagentbench.browser_study import BrowserStudy, BrowserStudyStore
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "browser"
 
@@ -90,7 +90,7 @@ class BrowserStudyTests(unittest.TestCase):
             self.assertEqual(unattempted["paired"][0]["status"], "unavailable")
         shutil.rmtree(self.inputs)
 
-        with patch("agentlab.browser_store._open_chromium", _fixture_browser):
+        with patch("webagentbench.browser_store._open_chromium", _fixture_browser):
             with BrowserStudyStore(self.directory) as store:
                 self.assertFalse(store.initialize(self.study))
                 self.assertEqual(store.prepare(limit=2)["prepared"], 3)
@@ -175,14 +175,14 @@ class BrowserStudyTests(unittest.TestCase):
 
     def test_saved_chromium_version_is_pinned_across_members(self):
         self.initialize(prepare=True)
-        with patch("agentlab.browser_store._open_chromium", _fixture_browser):
+        with patch("webagentbench.browser_store._open_chromium", _fixture_browser):
             with BrowserStudyStore(self.directory) as store:
                 self.assertEqual(store.run(limit=4)["claimed"], 4)
 
         def alternate(plan):
             return _fixture_browser(plan, version="different-version")
 
-        with patch("agentlab.browser_store._open_chromium", alternate):
+        with patch("webagentbench.browser_store._open_chromium", alternate):
             with BrowserStudyStore(self.directory) as store:
                 with self.assertRaisesRegex(ValueError, "Store requires Chromium test-chromium"):
                     store.run(limit=1)
@@ -205,11 +205,11 @@ class BrowserStudyTests(unittest.TestCase):
         self.assertEqual(report["paired"][0]["reason"], "different_datasets")
         self.assertEqual(report["totals"]["missing"], 8)
 
-    @unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSER") == "1", "requires local Chromium")
+    @unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSER") == "1", "requires local Chromium")
     def test_real_chromium_resumed_and_fresh_study_reports_match(self):
         def command(action, *args):
             result = subprocess.run(
-                [sys.executable, "-m", "agentlab", "benchmark", "study", action, *map(str, args)],
+                [sys.executable, "-m", "webagentbench", "benchmark", "study", action, *map(str, args)],
                 capture_output=True,
                 text=True,
                 timeout=90,

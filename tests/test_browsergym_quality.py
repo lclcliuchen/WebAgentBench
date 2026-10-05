@@ -9,15 +9,15 @@ from pathlib import Path
 from test_browsergym import _cutoff_trace
 from test_browsergym_comparison import _reframe, _terminal_trace
 
-from agentlab import (
+from webagentbench import (
     BrowserGymQualityCriteria,
     BrowserGymSuite,
     assess_browsergym_quality,
     verify_browsergym_quality,
 )
-from agentlab.browsergym import _binding
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench.browsergym import _binding
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 
 def _criteria(overall=None, tasks=None):

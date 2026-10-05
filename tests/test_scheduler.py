@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from agentlab import ExperimentStore, Plan
-from agentlab.store import _evaluate
+from webagentbench import ExperimentStore, Plan
+from webagentbench.store import _evaluate
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,7 +38,7 @@ class SchedulerTests(unittest.TestCase):
 
         with (
             ExperimentStore(self.path) as store,
-            patch("agentlab.store._evaluate", side_effect=interleave),
+            patch("webagentbench.store._evaluate", side_effect=interleave),
         ):
             self.assertEqual(store.run(limit=1), {"processed": 1, "completed": 1, "failed": 0})
             self.assertEqual(order, [0, 1])
@@ -52,11 +52,11 @@ class SchedulerTests(unittest.TestCase):
 import os
 import sys
 from unittest.mock import patch
-from agentlab import ExperimentStore
+from webagentbench import ExperimentStore
 
 with ExperimentStore(sys.argv[1]) as store:
-    with patch("agentlab.store._now_ms", return_value=1000):
-        with patch("agentlab.store._evaluate", side_effect=lambda *_: os._exit(17)):
+    with patch("webagentbench.store._now_ms", return_value=1000):
+        with patch("webagentbench.store._evaluate", side_effect=lambda *_: os._exit(17)):
             store.run(lease_seconds=1)
 """
         result = subprocess.run(
@@ -69,7 +69,7 @@ with ExperimentStore(sys.argv[1]) as store:
         )
         self.assertEqual(result.returncode, 17, result.stderr)
         with ExperimentStore(self.path) as store:
-            with patch("agentlab.store._now_ms", return_value=1500):
+            with patch("webagentbench.store._now_ms", return_value=1500):
                 self.assertEqual(
                     store.schedule(),
                     {
@@ -83,7 +83,7 @@ with ExperimentStore(sys.argv[1]) as store:
                 self.assertEqual(store.run(limit=1)["completed"], 1)
                 self.assertEqual(store.run()["processed"], 0)
                 self.assertEqual([row["position"] for row in store.query(state="pending")], [0])
-            with patch("agentlab.store._now_ms", return_value=2000):
+            with patch("webagentbench.store._now_ms", return_value=2000):
                 self.assertEqual(store.schedule()["expired"], 1)
                 self.assertEqual(store.run()["completed"], 1)
             self.assertEqual([row["attempts"] for row in store.query()], [1, 1])
@@ -91,9 +91,9 @@ with ExperimentStore(sys.argv[1]) as store:
 
     def test_stale_worker_cannot_overwrite_reclaimed_work(self):
         with ExperimentStore(self.path) as store:
-            with patch("agentlab.store._now_ms", return_value=1000):
+            with patch("webagentbench.store._now_ms", return_value=1000):
                 trial, expired_token, old_attempt = store._claim_next(self.plan, 1)
-            with patch("agentlab.store._now_ms", return_value=2500):
+            with patch("webagentbench.store._now_ms", return_value=2500):
                 replacement, token, attempt = store._claim_next(self.plan, 1)
                 self.assertEqual(trial, replacement)
                 self.assertNotEqual(expired_token, token)
@@ -135,7 +135,7 @@ with ExperimentStore(sys.argv[1]) as store:
 
     def test_schedule_cli_and_lease_duration_validation(self):
         env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
-        command = [sys.executable, "-m", "agentlab"]
+        command = [sys.executable, "-m", "webagentbench"]
         result = subprocess.run(
             command + ["schedule", str(self.path)],
             cwd=ROOT,

@@ -9,13 +9,13 @@ from unittest.mock import patch
 from test_browsergym import _cutoff_trace, _inputs
 from test_browsergym_protocol import _blocked_definition
 
-from agentlab import (
+from webagentbench import (
     BrowserGymProtocol,
     BrowserGymProtocolStore,
     BrowserGymProtocolWorkload,
     BrowserGymWorkload,
 )
-from agentlab.cli import main
+from webagentbench.cli import main
 
 
 class BrowserGymProtocolWorkloadTests(unittest.TestCase):
@@ -79,7 +79,7 @@ class BrowserGymProtocolWorkloadTests(unittest.TestCase):
             self.assertEqual(json.loads(output.getvalue())["blocks"], 4)
             with (
                 patch(
-                    "agentlab.browsergym_protocol_store._check_dependencies",
+                    "webagentbench.browsergym_protocol_store._check_dependencies",
                     side_effect=AssertionError("portable workload setup is offline"),
                 ),
                 redirect_stdout(StringIO()) as output,

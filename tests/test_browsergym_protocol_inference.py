@@ -8,16 +8,16 @@ from pathlib import Path
 from test_browsergym_comparison import _terminal_trace
 from test_browsergym_protocol import _audit_inputs, _task_holdout_inputs
 
-from agentlab import (
+from webagentbench import (
     analyze_browsergym_protocol_phase,
     analyze_browsergym_study,
     verify_browsergym_protocol_inference,
 )
-from agentlab.browsergym_comparison import _outcome
-from agentlab.browsergym_inference import _arm_comparisons
-from agentlab.browsergym_protocol_inference import _seed_groups
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench.browsergym_comparison import _outcome
+from webagentbench.browsergym_inference import _arm_comparisons
+from webagentbench.browsergym_protocol_inference import _seed_groups
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 
 class BrowserGymProtocolInferenceTests(unittest.TestCase):
@@ -26,7 +26,7 @@ class BrowserGymProtocolInferenceTests(unittest.TestCase):
         held_out = analyze_browsergym_protocol_phase(
             protocol, "evaluation", evaluation, task_scope="held-out", details=True
         )
-        self.assertEqual(held_out["format"], "agentlab.browsergym-protocol-inference.v3")
+        self.assertEqual(held_out["format"], "webagentbench.browsergym-protocol-inference.v3")
         self.assertEqual(held_out["coverage"]["matched_cases"], 2)
         self.assertEqual(held_out["coverage"]["matched_task_exposure"], {"evaluation_only": 2})
         self.assertIsNone(held_out["coverage"]["cases_with_development_match"])

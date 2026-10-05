@@ -7,14 +7,14 @@ from pathlib import Path
 
 from test_browsergym_study import _archive
 
-from agentlab import (
+from webagentbench import (
     diagnose_browsergym_study,
     diagnose_browsergym_traces,
     extract_browsergym_study_arm,
     verify_browsergym_study_diagnostics,
 )
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 
 class BrowserGymStudyDiagnosticsTests(unittest.TestCase):

@@ -5,11 +5,11 @@ from pathlib import Path
 from time import monotonic
 from unittest.mock import Mock
 
-from agentlab import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
-from agentlab._miniwob_flights import _apply_flight_query, _flight_reference
-from agentlab._miniwob_market import _market_reference
-from agentlab._miniwob_terminal import _terminal_reference
-from agentlab.miniwob import TASKS, _action_positions, _Frame, _verify_transition
+from webagentbench import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
+from webagentbench._miniwob_flights import _apply_flight_query, _flight_reference
+from webagentbench._miniwob_market import _market_reference
+from webagentbench._miniwob_terminal import _terminal_reference
+from webagentbench.miniwob import TASKS, _action_positions, _Frame, _verify_transition
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples/miniwob/fixture-workflows-suite.json"
 
@@ -176,7 +176,7 @@ class MiniWoBFixtureWorkflowTests(unittest.TestCase):
             _verify_transition(task, TASKS[task], frame, action, frame, ())
 
     @unittest.skipUnless(
-        os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"
+        os.environ.get("WEBAGENTBENCH_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"
     )
     def test_nodelay_flight_query_replaces_visible_prefix_suggestions(self):
         target = "Suggestion Huntington, WV/Ashland, KY (HTS)"
@@ -201,7 +201,7 @@ class MiniWoBFixtureWorkflowTests(unittest.TestCase):
                 ],
             }
         )
-        trace = run_miniwob(suite, Path(os.environ["AGENTLAB_MINIWOB_ASSETS"]))
+        trace = run_miniwob(suite, Path(os.environ["WEBAGENTBENCH_MINIWOB_ASSETS"]))
         episode = trace["episodes"][0]
         self.assertEqual(episode["reason"], "step_limit")
         self.assertGreater(len(episode["steps"][0]["after"]["labels"]), 5)
@@ -212,11 +212,11 @@ class MiniWoBFixtureWorkflowTests(unittest.TestCase):
         self.assertEqual(replay_miniwob(suite, trace)["episodes"], 1)
 
     @unittest.skipUnless(
-        os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"
+        os.environ.get("WEBAGENTBENCH_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"
     )
     def test_pinned_fixture_workflows_match_and_replay_official_outcomes(self):
         suite = MiniWoBSuite.load(EXAMPLE)
-        trace = run_miniwob(suite, Path(os.environ["AGENTLAB_MINIWOB_ASSETS"]))
+        trace = run_miniwob(suite, Path(os.environ["WEBAGENTBENCH_MINIWOB_ASSETS"]))
         replay = replay_miniwob(suite, trace)
         self.assertEqual((replay["episodes"], replay["successes"]), (28, 19))
         outcomes = {

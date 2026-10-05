@@ -7,15 +7,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from agentlab import (
+from webagentbench import (
     BenchmarkDataset,
     BrowserPlan,
     RecordedPredictions,
     evaluate_predictions,
     run_browser_benchmark,
 )
-from agentlab.browser import _ORIGIN, _local_routes
-from agentlab.model import fingerprint
+from webagentbench.browser import _ORIGIN, _local_routes
+from webagentbench.model import fingerprint
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "browser"
 
@@ -156,7 +156,7 @@ class BrowserPlanTests(unittest.TestCase):
                 with self.subTest(paths=paths), self.assertRaisesRegex(ValueError, message):
                     BrowserPlan.from_fixtures(dataset, root, paths, tasks, schema_version=1)
             with (
-                patch("agentlab.browser._MAX_TOTAL_BYTES", 6),
+                patch("webagentbench.browser._MAX_TOTAL_BYTES", 6),
                 self.assertRaisesRegex(ValueError, "6-byte limit"),
             ):
                 BrowserPlan.from_fixtures(
@@ -242,7 +242,7 @@ class BrowserPlanTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("AGENTLAB_TEST_BROWSER") == "1",
+    os.environ.get("WEBAGENTBENCH_TEST_BROWSER") == "1",
     "Chromium integration tests are opt-in",
 )
 class ChromiumTests(unittest.TestCase):

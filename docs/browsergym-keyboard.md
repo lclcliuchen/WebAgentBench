@@ -16,10 +16,10 @@ ArrowUp, ArrowDown, ArrowLeft, and ArrowRight. The target is the element's
 python -m pip install -e '.[browsergym]'
 python -m playwright install chromium
 
-agentlab benchmark browsergym examples/browsergym/keyboard/dataset.json \
+webagentbench benchmark browsergym examples/browsergym/keyboard/dataset.json \
   examples/browsergym/keyboard/plan.json examples/browsergym/keyboard/suite.json \
   keyboard-trace.json
-agentlab benchmark browsergym-replay keyboard-trace.json --rerun
+webagentbench benchmark browsergym-replay keyboard-trace.json --rerun
 ```
 
 The suite observes actual form events, receipts, and submission counts across

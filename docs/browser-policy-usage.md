@@ -1,7 +1,7 @@
 # Measure model usage for sealed browser policies
 
 Record token usage alongside the typed decisions from a Chat Completions
-endpoint. AgentLab retains the provider-reported prompt, completion, and cached
+endpoint. WebAgentBench retains the provider-reported prompt, completion, and cached
 prompt token counts when present. The portable archive binds each entry to its
 request ID and accepted response. An endpoint that omits usage leaves a visible
 missing record. [Chat Completions usage fields](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create#response-usage)
@@ -9,11 +9,11 @@ missing record. [Chat Completions usage fields](https://developers.openai.com/ap
 ## Record and score a run
 
 ```sh
-agentlab benchmark browser-policy-http examples/browser/visual/dataset.json \
+webagentbench benchmark browser-policy-http examples/browser/visual/dataset.json \
   examples/browser/visual/plan.json examples/browser/policy/spec.json baseline.json \
   --endpoint http://127.0.0.1:8000/v1/chat/completions --model local-model \
   --record-usage
-agentlab benchmark browser-policy-usage baseline.json
+webagentbench benchmark browser-policy-usage baseline.json
 ```
 
 The report includes how many calls supplied usage and cache details, the sums
@@ -50,10 +50,10 @@ fixed-point arithmetic.
 ## Compare different model runs
 
 ```sh
-agentlab benchmark browser-policy-compare-usage baseline.json candidate.json \
+webagentbench benchmark browser-policy-compare-usage baseline.json candidate.json \
   --baseline-prices baseline-rates.json --candidate-prices candidate-rates.json \
   > comparison.json
-agentlab benchmark browser-policy-verify-usage-comparison baseline.json \
+webagentbench benchmark browser-policy-verify-usage-comparison baseline.json \
   candidate.json comparison.json
 ```
 

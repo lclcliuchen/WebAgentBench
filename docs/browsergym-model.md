@@ -15,7 +15,7 @@ the typed JSON decision protocol described in the
 [browser policy guide](browser-benchmarks.md#run-and-replay-browser-policy-decisions).
 
 ```sh
-agentlab benchmark browsergym-model-http examples/browsergym/dataset.json \
+webagentbench benchmark browsergym-model-http examples/browsergym/dataset.json \
   examples/browsergym/plan.json examples/browsergym/policy-suite.json model.json \
   --endpoint http://127.0.0.1:8001/v1/chat/completions --model fixture-policy \
   --visual --record-usage --max-calls 20 --max-case-calls 4 --checkpoint decisions.sqlite
@@ -109,7 +109,7 @@ Resume the remaining five decisions and verify the portable archive.
 
 ```sh
 python examples/browsergym/keyboard/model-checkpoint.py scratch/keyboard-model
-agentlab benchmark browsergym-model-replay scratch/keyboard-model/model.json --rerun
+webagentbench benchmark browsergym-model-replay scratch/keyboard-model/model.json --rerun
 ```
 
 Run the first command in the second block again to reconstruct the same
@@ -119,12 +119,12 @@ path as `run_browsergym_model(..., checkpoint=path)`.
 ## Replay and compare
 
 ```sh
-agentlab benchmark browsergym-model-replay model.json
-agentlab benchmark browsergym-model-replay model.json --rerun
-agentlab benchmark browsergym-model-export model.json model-trace.json
-agentlab benchmark browsergym examples/browsergym/dataset.json \
+webagentbench benchmark browsergym-model-replay model.json
+webagentbench benchmark browsergym-model-replay model.json --rerun
+webagentbench benchmark browsergym-model-export model.json model-trace.json
+webagentbench benchmark browsergym examples/browsergym/dataset.json \
   examples/browsergym/plan.json examples/browsergym/policy-suite.json reference.json
-agentlab benchmark browsergym-compare reference.json model-trace.json --details
+webagentbench benchmark browsergym-compare reference.json model-trace.json --details
 ```
 
 The model replay command checks every request against its preceding native
@@ -141,9 +141,9 @@ Export the keyboard run's decision sequence and check it against the original
 archive with the same selection.
 
 ```sh
-agentlab benchmark browsergym-model-export-calls scratch/keyboard-model/model.json \
+webagentbench benchmark browsergym-model-export-calls scratch/keyboard-model/model.json \
   scratch/keyboard-model/rejected-calls.jsonl --case enter-rejects
-agentlab benchmark browsergym-model-verify-calls scratch/keyboard-model/model.json \
+webagentbench benchmark browsergym-model-verify-calls scratch/keyboard-model/model.json \
   scratch/keyboard-model/rejected-calls.jsonl --case enter-rejects
 ```
 
@@ -169,10 +169,10 @@ chooses the requested depot from the native observation.
 
 ```sh
 python examples/browsergym/compare-model-decisions.py scratch/dispatch-diagnostics
-agentlab benchmark browsergym-model-verify-diagnostics \
+webagentbench benchmark browsergym-model-verify-diagnostics \
   scratch/dispatch-diagnostics/baseline.json scratch/dispatch-diagnostics/candidate.json \
   scratch/dispatch-diagnostics/diagnostics.json
-agentlab benchmark browsergym-model-diagnose \
+webagentbench benchmark browsergym-model-diagnose \
   scratch/dispatch-diagnostics/baseline.json scratch/dispatch-diagnostics/candidate.json \
   --case shipment-123
 ```
@@ -190,7 +190,7 @@ decisions and transition identities, and verification runs offline.
 Generate a visual review from the same archives.
 
 ```sh
-agentlab benchmark browsergym-model-diagnostics-html \
+webagentbench benchmark browsergym-model-diagnostics-html \
   scratch/dispatch-diagnostics/baseline.json scratch/dispatch-diagnostics/candidate.json \
   scratch/dispatch-diagnostics/review.html
 ```
@@ -207,8 +207,8 @@ Pass two complete model archives to pair native outcomes with model exchanges.
 Both comparison and verification run offline.
 
 ```sh
-agentlab benchmark browsergym-model-compare baseline.json candidate.json > comparison.json
-agentlab benchmark browsergym-model-verify-comparison baseline.json candidate.json comparison.json
+webagentbench benchmark browsergym-model-compare baseline.json candidate.json > comparison.json
+webagentbench benchmark browsergym-model-verify-comparison baseline.json candidate.json comparison.json
 ```
 
 Both runs must share the dataset, sealed fixture plan, viewport and browser

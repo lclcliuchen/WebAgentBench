@@ -9,9 +9,9 @@ from unittest.mock import patch
 
 from test_miniwob_comparison import _case, _run
 
-from agentlab import explain_miniwob_decision, verify_miniwob_steps, write_miniwob_steps
-from agentlab.cli import main
-from agentlab.model import fingerprint, json_text
+from webagentbench import explain_miniwob_decision, verify_miniwob_steps, write_miniwob_steps
+from webagentbench.cli import main
+from webagentbench.model import fingerprint, json_text
 
 
 def _sample():
@@ -121,7 +121,7 @@ class MiniWoBStepTableTests(unittest.TestCase):
             path = root / "steps.jsonl"
             write_miniwob_steps(suite, trace, path, allow_partial=True)
             original = path.read_bytes()
-            with patch("agentlab.miniwob_step_table._MAX_BYTES", 1):
+            with patch("webagentbench.miniwob_step_table._MAX_BYTES", 1):
                 with self.assertRaisesRegex(ValueError, "byte budget"):
                     write_miniwob_steps(suite, trace, path, allow_partial=True)
             self.assertEqual(path.read_bytes(), original)

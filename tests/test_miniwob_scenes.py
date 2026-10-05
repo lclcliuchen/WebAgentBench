@@ -5,11 +5,11 @@ from pathlib import Path
 from time import monotonic
 from unittest.mock import Mock
 
-from agentlab import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
-from agentlab._miniwob_views import _read_context, _read_labels
-from agentlab.browser import _TaskError
-from agentlab.miniwob import TASKS, _Frame
-from agentlab.model import fingerprint
+from webagentbench import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
+from webagentbench._miniwob_views import _read_context, _read_labels
+from webagentbench.browser import _TaskError
+from webagentbench.miniwob import TASKS, _Frame
+from webagentbench.model import fingerprint
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "miniwob" / "scene-suite.json"
 
@@ -103,12 +103,12 @@ class SceneFormatTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB asset root is opt-in"
+    os.environ.get("WEBAGENTBENCH_MINIWOB_ASSETS"), "pinned MiniWoB asset root is opt-in"
 )
 class OfficialSceneTests(unittest.TestCase):
     def test_geometry_text_and_navigation_match_real_official_episode_state(self):
         suite = MiniWoBSuite.load(EXAMPLE)
-        assets = Path(os.environ["AGENTLAB_MINIWOB_ASSETS"])
+        assets = Path(os.environ["WEBAGENTBENCH_MINIWOB_ASSETS"])
         trace = run_miniwob(suite, assets)
         self.assertEqual(trace["metrics"]["episodes"], 18)
         self.assertEqual(trace["metrics"]["successes"], 16)

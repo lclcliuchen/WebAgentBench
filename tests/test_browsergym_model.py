@@ -11,7 +11,7 @@ from test_browser_policy_http import _answer, _choice, _json, _reply, _server
 from test_browsergym import _FIXTURE
 from test_browsergym_policy import _policy_suite
 
-from agentlab import (
+from webagentbench import (
     BrowserGymModelRun,
     BrowserGymSuite,
     BrowserGymTrace,
@@ -20,9 +20,9 @@ from agentlab import (
     replay_browsergym_model,
     run_browsergym_model,
 )
-from agentlab.browsergym_runtime import _environment_type
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench.browsergym_runtime import _environment_type
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 
 def _inputs():
@@ -63,7 +63,7 @@ def _forge(path, target, change):
 
 
 @unittest.skipUnless(
-    os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1", "BrowserGym Core fixture test"
+    os.environ.get("WEBAGENTBENCH_TEST_BROWSERGYM") == "1", "BrowserGym Core fixture test"
 )
 class BrowserGymModelTests(unittest.TestCase):
     def test_checkpoint_replays_accepted_visual_decisions_without_duplicate_requests(self):

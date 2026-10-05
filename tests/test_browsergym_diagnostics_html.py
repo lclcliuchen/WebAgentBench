@@ -10,8 +10,8 @@ from pathlib import Path
 from test_browsergym import _cutoff_trace
 from test_browsergym_comparison import _reframe, _terminal_trace
 
-from agentlab import diagnose_browsergym_traces, write_browsergym_diagnostics_html
-from agentlab.cli import main
+from webagentbench import diagnose_browsergym_traces, write_browsergym_diagnostics_html
+from webagentbench.cli import main
 
 
 class BrowserGymDiagnosticsHTMLTests(unittest.TestCase):

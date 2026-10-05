@@ -7,7 +7,7 @@ from unittest.mock import patch
 from test_browser_policy_http import _server
 from test_browsergym_model import _inputs, _model
 
-from agentlab import (
+from webagentbench import (
     BrowserGymCostBudget,
     BrowserGymModelRun,
     BrowserPolicyPrices,
@@ -15,8 +15,8 @@ from agentlab import (
     replay_browsergym_model,
     run_browsergym_model,
 )
-from agentlab.browser_policy_usage import _TokenUsage
-from agentlab.browsergym_model_budget import _CostMeter
+from webagentbench.browser_policy_usage import _TokenUsage
+from webagentbench.browsergym_model_budget import _CostMeter
 
 _PRICES = BrowserPolicyPrices("USD", "1", "3")
 _DISCOUNTED = BrowserPolicyPrices("USD", "1", "3", "0.5")
@@ -44,7 +44,7 @@ class BrowserGymCostBudgetTests(unittest.TestCase):
     def test_conflicting_rate_cards_fail_before_starting_a_browser(self):
         dataset, plan, suite = _inputs()
         provider = HTTPBrowserPolicyProvider("http://127.0.0.1:9/model", "fixture")
-        with patch("agentlab.browsergym_model._run_bound_suite") as runner:
+        with patch("webagentbench.browsergym_model._run_bound_suite") as runner:
             with self.assertRaisesRegex(ValueError, "require the same rate card"):
                 run_browsergym_model(
                     dataset,
@@ -57,7 +57,7 @@ class BrowserGymCostBudgetTests(unittest.TestCase):
         runner.assert_not_called()
 
 
-@unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1", "requires BrowserGym")
+@unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSERGYM") == "1", "requires BrowserGym")
 class BrowserGymCostBudgetChromiumTests(unittest.TestCase):
     def test_cost_cutoff_replays_exact_decimal_estimates(self):
         dataset, plan, suite = _inputs()

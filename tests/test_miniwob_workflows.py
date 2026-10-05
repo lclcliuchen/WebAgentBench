@@ -4,11 +4,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from agentlab import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
-from agentlab._miniwob_editor import _editor_reference, _verify_editor_transition
-from agentlab._miniwob_pointer import _heat_band, _heat_reference, _planner_reference
-from agentlab.browser import _TaskError
-from agentlab.miniwob import TASKS, _fixture_location, _Frame, _verify_transition
+from webagentbench import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
+from webagentbench._miniwob_editor import _editor_reference, _verify_editor_transition
+from webagentbench._miniwob_pointer import _heat_band, _heat_reference, _planner_reference
+from webagentbench.browser import _TaskError
+from webagentbench.miniwob import TASKS, _fixture_location, _Frame, _verify_transition
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "miniwob" / "workflow-suite.json"
 
@@ -148,11 +148,11 @@ class WorkflowMiniWoBTests(unittest.TestCase):
         )
 
     @unittest.skipUnless(
-        os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"
+        os.environ.get("WEBAGENTBENCH_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"
     )
     def test_real_workflow_example_and_typed_replay(self):
         suite = MiniWoBSuite.load(EXAMPLE)
-        trace = run_miniwob(suite, Path(os.environ["AGENTLAB_MINIWOB_ASSETS"]))
+        trace = run_miniwob(suite, Path(os.environ["WEBAGENTBENCH_MINIWOB_ASSETS"]))
         self.assertEqual(replay_miniwob(suite, trace)["episodes"], 18)
         episodes = {episode["id"]: episode for episode in trace["episodes"]}
         self.assertEqual(episodes.pop("button-wrong")["raw_reward"], -1.0)

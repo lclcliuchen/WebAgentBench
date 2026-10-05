@@ -180,4 +180,4 @@ OSWorld/
 experiments/*
 
 # setuptools_scm generated version file
-legacy/src/agentlab/_version.py
+legacy/src/webagentbench/_version.py

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from test_browser_study_graph import _fake_browser
 
-from agentlab import (
+from webagentbench import (
     BrowserRunStore,
     BrowserStudy,
     BrowserStudyArchive,
@@ -17,7 +17,7 @@ from agentlab import (
     merge_browser_study_archives,
     write_browser_study_archive,
 )
-from agentlab.cli import main
+from webagentbench.cli import main
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "browser"
 
@@ -62,7 +62,7 @@ class PartitionedBrowserStudyTests(unittest.TestCase):
         self.assertEqual([item["planned_cases"] for item in layout["partitions"]], [16, 4])
         planned = [{item["variant"] for item in shard["members"]} for shard in layout["partitions"]]
         self.assertEqual(planned, [{"setup", "left", "right", "join"}, {"separate"}])
-        with patch("agentlab.browser_store._open_chromium", _fake_browser):
+        with patch("webagentbench.browser_store._open_chromium", _fake_browser):
             with BrowserStudyStore(serial) as store:
                 self.assertEqual(store.prepare()["created"], 5)
                 self.assertEqual(store.run()["completed"], 20)
@@ -89,7 +89,7 @@ class PartitionedBrowserStudyTests(unittest.TestCase):
                 store.prepare()
             run_path = directory / "runs" / f"{self.standalone.id}.sqlite"
             with (
-                patch("agentlab.browser_store._open_chromium", _fake_browser),
+                patch("webagentbench.browser_store._open_chromium", _fake_browser),
                 BrowserRunStore(run_path) as member,
             ):
                 self.assertEqual(member.run(shard=(index, 2))["completed"], 2)
@@ -119,7 +119,7 @@ class PartitionedBrowserStudyTests(unittest.TestCase):
         ):
             directory = self._directory(name, study)
             with (
-                patch("agentlab.browser_store._open_chromium", execute),
+                patch("webagentbench.browser_store._open_chromium", execute),
                 BrowserStudyStore(directory) as store,
             ):
                 store.prepare()

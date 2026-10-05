@@ -6,7 +6,7 @@
   "tasks": [
     {
       "task_id": "stock",
-      "registration": "browsergym/agentlab-stock-v0",
+      "registration": "browsergym/webagentbench-stock-v0",
       "max_steps": 4,
       "timeout_ms": 15000,
       "goal": "Add exactly the requested number of stock units, then record the count.",
@@ -34,7 +34,7 @@
     },
     {
       "task_id": "routing",
-      "registration": "browsergym/agentlab-routing-v0",
+      "registration": "browsergym/webagentbench-routing-v0",
       "max_steps": 4,
       "timeout_ms": 15000,
       "goal": "Select the requested depot, confirm the parcel, and send it.",

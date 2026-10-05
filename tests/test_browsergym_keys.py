@@ -4,14 +4,14 @@ from pathlib import Path
 from time import sleep
 from unittest.mock import patch
 
-from agentlab import (
+from webagentbench import (
     BenchmarkDataset,
     BrowserGymSuite,
     BrowserPlan,
     replay_browsergym_trace,
     run_browsergym_suite,
 )
-from agentlab.browsergym_runtime import _environment_type
+from webagentbench.browsergym_runtime import _environment_type
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "examples" / "browsergym" / "keyboard"
 
@@ -31,7 +31,7 @@ class BrowserGymKeyboardTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "screenshot_caret must be 'hide'"):
                     BrowserGymSuite.from_dict(document)
 
-    @unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1", "requires BrowserGym")
+    @unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSERGYM") == "1", "requires BrowserGym")
     def test_hidden_caret_keeps_the_native_frame_across_the_blink_interval(self):
         dataset = BenchmarkDataset.load(_FIXTURE / "dataset.json")
         plan = BrowserPlan.load(_FIXTURE / "plan.json")
@@ -74,7 +74,7 @@ class BrowserGymKeyboardTests(unittest.TestCase):
         self.assertEqual(len(suite.cases), 5)
         self.assertEqual({case.seed for case in suite.cases}, {42, 43})
 
-    @unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1", "requires BrowserGym")
+    @unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSERGYM") == "1", "requires BrowserGym")
     def test_real_enter_escape_and_step_cutoff_preserve_native_termination_flags(self):
         dataset = BenchmarkDataset.load(_FIXTURE / "dataset.json")
         plan = BrowserPlan.load(_FIXTURE / "plan.json")

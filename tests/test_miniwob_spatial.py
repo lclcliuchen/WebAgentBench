@@ -3,16 +3,16 @@ import os
 import unittest
 from pathlib import Path
 
-from agentlab import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
-from agentlab._miniwob_spatial import _angle_reference
-from agentlab.miniwob import (
+from webagentbench import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
+from webagentbench._miniwob_spatial import _angle_reference
+from webagentbench.miniwob import (
     _FIXED_DEPENDENCIES,
     TASKS,
     _episode_summary,
     _Frame,
     _report,
 )
-from agentlab.model import fingerprint
+from webagentbench.model import fingerprint
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "miniwob" / "spatial-suite.json"
 RUNTIME = {**_FIXED_DEPENDENCIES, "numpy": "2.5.5", "chromium": "160.0.8195.19"}
@@ -56,7 +56,7 @@ class SpatialMiniWoBTests(unittest.TestCase):
         self.assertLess(action["y"], 128)
 
     @unittest.skipUnless(
-        os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"
+        os.environ.get("WEBAGENTBENCH_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"
     )
     def test_occluded_angle_and_radial_targets_keep_official_outcomes(self):
         cases = []
@@ -83,7 +83,7 @@ class SpatialMiniWoBTests(unittest.TestCase):
         suite = MiniWoBSuite.from_dict(
             {"schema_version": 1, "name": "visible targets", "cases": cases}
         )
-        trace = run_miniwob(suite, Path(os.environ["AGENTLAB_MINIWOB_ASSETS"]))
+        trace = run_miniwob(suite, Path(os.environ["WEBAGENTBENCH_MINIWOB_ASSETS"]))
         for episode in trace["episodes"]:
             with self.subTest(case=episode["id"]):
                 self.assertEqual(episode["reason"], "terminated")
@@ -192,11 +192,11 @@ class SpatialMiniWoBTests(unittest.TestCase):
                 _Frame.from_dict(observation, TASKS[task])
 
     @unittest.skipUnless(
-        os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"
+        os.environ.get("WEBAGENTBENCH_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"
     )
     def test_spatial_example_preserves_official_rewards_and_typed_replay(self):
         suite = MiniWoBSuite.load(EXAMPLE)
-        trace = run_miniwob(suite, Path(os.environ["AGENTLAB_MINIWOB_ASSETS"]))
+        trace = run_miniwob(suite, Path(os.environ["WEBAGENTBENCH_MINIWOB_ASSETS"]))
         episodes = {episode["id"]: episode for episode in trace["episodes"]}
         self.assertEqual(replay_miniwob(suite, trace)["episodes"], 19)
         self.assertEqual(episodes.pop("board-draw")["raw_reward"], -0.5)

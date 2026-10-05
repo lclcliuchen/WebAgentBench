@@ -9,15 +9,15 @@ from unittest.mock import patch
 
 from test_miniwob_store import _case, _suite
 
-from agentlab import (
+from webagentbench import (
     MiniWoBSuite,
     audit_miniwob_cohorts,
     compile_miniwob_cohort,
     verify_miniwob_cohort,
     verify_miniwob_cohort_audit,
 )
-from agentlab.cli import main
-from agentlab.model import fingerprint
+from webagentbench.cli import main
+from webagentbench.model import fingerprint
 
 
 class MiniWoBCohortTests(unittest.TestCase):
@@ -65,7 +65,7 @@ class MiniWoBCohortTests(unittest.TestCase):
             with self.subTest(seeds=seeds), self.assertRaisesRegex(ValueError, reason):
                 compile_miniwob_cohort(template, seeds)
         with (
-            patch("agentlab.miniwob_cohort._MANIFEST_BYTES", 100),
+            patch("webagentbench.miniwob_cohort._MANIFEST_BYTES", 100),
             self.assertRaisesRegex(ValueError, "manifest byte budget"),
         ):
             compile_miniwob_cohort(template, [0, 2**32 - 1])

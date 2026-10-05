@@ -5,7 +5,7 @@ Run the commands from the repository root.
 Use the [MiniWoB validation guide](miniwob-validation.md) to audit the
 installed registry, verify fixture hashes, and reproduce representative browser runs.
 
-The optional MiniWoB adapter calls BrowserGym 0.14.2's task setup and validator on the original MiniWoB++ pages. The adapter serves SHA-256-verified assets from memory in a fresh offline Chromium context for each case. [BrowserGym MiniWoB setup](https://github.com/ServiceNow/BrowserGym/blob/b9e68945ef28dfbdae6304a19a39f1fc977c9d63/browsergym/miniwob/README.md)
+The optional MiniWoB adapter calls BrowserGym 0.14.2's task setup and validator on the original MiniWoB++ pages. The adapter serves SHA-256-verified assets from memory in a fresh offline Chromium context for each case. BrowserGym MiniWoB setup
 
 | Task group | Supported tasks |
 | --- | --- |
@@ -23,18 +23,18 @@ Install `.[miniwob]` in a separate Python 3.11 or 3.12 environment. The pinned B
 ```sh
 python -m pip install '.[miniwob]'
 python -m playwright install chromium
-agentlab benchmark miniwob examples/miniwob/suite.json --assets "$MINIWOB_HTML" > miniwob.json
-agentlab benchmark miniwob-replay examples/miniwob/suite.json miniwob.json
-agentlab benchmark miniwob-replay examples/miniwob/suite.json miniwob.json --assets "$MINIWOB_HTML" --rerun
-agentlab benchmark miniwob examples/miniwob/observation-suite.json --assets "$MINIWOB_HTML"
-agentlab benchmark miniwob examples/miniwob/native-suite.json --assets "$MINIWOB_HTML"
-agentlab benchmark miniwob examples/miniwob/scene-suite.json --assets "$MINIWOB_HTML"
-agentlab benchmark miniwob examples/miniwob/widget-suite.json --assets "$MINIWOB_HTML"
-agentlab benchmark miniwob examples/miniwob/exploration-suite.json --assets "$MINIWOB_HTML"
-agentlab benchmark miniwob examples/miniwob/spatial-suite.json --assets "$MINIWOB_HTML"
-agentlab benchmark miniwob examples/miniwob/workflow-suite.json --assets "$MINIWOB_HTML"
-agentlab benchmark miniwob examples/miniwob/interaction-suite.json --assets "$MINIWOB_HTML"
-agentlab benchmark miniwob examples/miniwob/fixture-workflows-suite.json --assets "$MINIWOB_HTML"
+webagentbench benchmark miniwob examples/miniwob/suite.json --assets "$MINIWOB_HTML" > miniwob.json
+webagentbench benchmark miniwob-replay examples/miniwob/suite.json miniwob.json
+webagentbench benchmark miniwob-replay examples/miniwob/suite.json miniwob.json --assets "$MINIWOB_HTML" --rerun
+webagentbench benchmark miniwob examples/miniwob/observation-suite.json --assets "$MINIWOB_HTML"
+webagentbench benchmark miniwob examples/miniwob/native-suite.json --assets "$MINIWOB_HTML"
+webagentbench benchmark miniwob examples/miniwob/scene-suite.json --assets "$MINIWOB_HTML"
+webagentbench benchmark miniwob examples/miniwob/widget-suite.json --assets "$MINIWOB_HTML"
+webagentbench benchmark miniwob examples/miniwob/exploration-suite.json --assets "$MINIWOB_HTML"
+webagentbench benchmark miniwob examples/miniwob/spatial-suite.json --assets "$MINIWOB_HTML"
+webagentbench benchmark miniwob examples/miniwob/workflow-suite.json --assets "$MINIWOB_HTML"
+webagentbench benchmark miniwob examples/miniwob/interaction-suite.json --assets "$MINIWOB_HTML"
+webagentbench benchmark miniwob examples/miniwob/fixture-workflows-suite.json --assets "$MINIWOB_HTML"
 ```
 
 A suite's cases specify `id`, `task`, `seed`, `max_actions`, `timeout_ms`, and `policy`. A `reference` policy uses the task's goal and observations. A `script` policy supplies an ordered `actions` list. A `rules` policy evaluates its ordered rules after each observation and executes the first rule whose `when` conditions all match. The last rule may have an empty `when` for a fallback. With no match, the episode ends as `actions_exhausted`. The observation suite uses one rule set to take different tab paths on two seeds. [Reference and script suite](../examples/miniwob/suite.json) [Observation suite](../examples/miniwob/observation-suite.json)

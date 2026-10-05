@@ -5,7 +5,7 @@
     {
       "id": "shipment-121",
       "task_id": "routing",
-      "registration": "browsergym/agentlab-routing-v0",
+      "registration": "browsergym/webagentbench-routing-v0",
       "seed": 121,
       "max_steps": 4,
       "timeout_ms": 15000,
@@ -84,7 +84,7 @@
     {
       "id": "shipment-122",
       "task_id": "routing",
-      "registration": "browsergym/agentlab-routing-v0",
+      "registration": "browsergym/webagentbench-routing-v0",
       "seed": 122,
       "max_steps": 4,
       "timeout_ms": 15000,
@@ -163,7 +163,7 @@
     {
       "id": "shipment-123",
       "task_id": "routing",
-      "registration": "browsergym/agentlab-routing-v0",
+      "registration": "browsergym/webagentbench-routing-v0",
       "seed": 123,
       "max_steps": 4,
       "timeout_ms": 15000,

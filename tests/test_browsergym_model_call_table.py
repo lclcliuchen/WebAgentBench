@@ -9,9 +9,9 @@ from pathlib import Path
 
 from test_browsergym_model_comparison import _model_run_fixture, _suite_cases
 
-from agentlab import verify_browsergym_model_calls, write_browsergym_model_calls
-from agentlab.cli import main
-from agentlab.model import fingerprint, json_text
+from webagentbench import verify_browsergym_model_calls, write_browsergym_model_calls
+from webagentbench.cli import main
+from webagentbench.model import fingerprint, json_text
 
 
 class BrowserGymModelCallTableTests(unittest.TestCase):

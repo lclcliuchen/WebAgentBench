@@ -11,8 +11,8 @@ from pathlib import Path
 
 from test_browsergym_model_comparison import _model_run_fixture, _suite_cases
 
-from agentlab import write_browsergym_model_diagnostics_html
-from agentlab.cli import main
+from webagentbench import write_browsergym_model_diagnostics_html
+from webagentbench.cli import main
 
 
 class BrowserGymModelDiagnosticsHTMLTests(unittest.TestCase):

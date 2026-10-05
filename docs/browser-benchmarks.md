@@ -7,15 +7,15 @@ Use the browser extra to replay a fixed sequence of actions in fresh headless Ch
 ```sh
 python -m pip install -e '.[browser]'
 python -m playwright install --only-shell chromium
-agentlab benchmark browser examples/browser/dataset.json examples/browser/plan.json > predictions.json
-agentlab benchmark evaluate examples/browser/dataset.json predictions.json --details --require-complete
+webagentbench benchmark browser examples/browser/dataset.json examples/browser/plan.json > predictions.json
+webagentbench benchmark evaluate examples/browser/dataset.json predictions.json --details --require-complete
 ```
 
 The browser install selects Playwright's Chromium headless shell. CI and Linux environments can add `--with-deps` to install system packages as well. [Playwright browser setup](https://playwright.dev/python/docs/browsers#chromium-headless-shell)
 
 ## Define a fixed-action browser plan
 
-A browser plan has `schema_version: 1` and the `dataset_id` from `agentlab benchmark describe`. Its `fixtures` list gives each file's relative `path` and lowercase `sha256` digest. Use the plan directory or pass `--fixture-root` to specify another local directory. Include each HTML page and its linked JavaScript, stylesheet, and image files. AgentLab verifies the bytes at load time and serves those snapshots from memory in an offline browser context. Use HTML and scripts you control. See the [example plan](../examples/browser/plan.json).
+A browser plan has `schema_version: 1` and the `dataset_id` from `webagentbench benchmark describe`. Its `fixtures` list gives each file's relative `path` and lowercase `sha256` digest. Use the plan directory or pass `--fixture-root` to specify another local directory. Include each HTML page and its linked JavaScript, stylesheet, and image files. WebAgentBench verifies the bytes at load time and serves those snapshots from memory in an offline browser context. Use HTML and scripts you control. See the [example plan](../examples/browser/plan.json).
 
 Each task binds a dataset case `id` to a starting `page`, an ordered list of `actions`, and a final `observation`. The plan can select a subset of dataset cases. The scorer counts other cases as missing. Both actions and observations target elements by their `data-testid` attribute.
 
@@ -42,9 +42,9 @@ Pass `--trace` to get a JSON record with the plan digest, Chromium version, per-
 A plan with `schema_version: 2` uses a finite-state policy for each case. Every step observes named DOM values and chooses an action based on those observations. The example copies a reference into a form, counts to a numeric goal, and navigates to a detail view. [Example episode plan](../examples/browser/episodes/plan.json)
 
 ```sh
-agentlab benchmark browser examples/browser/episodes/dataset.json examples/browser/episodes/plan.json --trace > episodes.json
-agentlab benchmark browser-replay examples/browser/episodes/dataset.json examples/browser/episodes/plan.json episodes.json
-agentlab benchmark browser-replay examples/browser/episodes/dataset.json examples/browser/episodes/plan.json episodes.json --rerun
+webagentbench benchmark browser examples/browser/episodes/dataset.json examples/browser/episodes/plan.json --trace > episodes.json
+webagentbench benchmark browser-replay examples/browser/episodes/dataset.json examples/browser/episodes/plan.json episodes.json
+webagentbench benchmark browser-replay examples/browser/episodes/dataset.json examples/browser/episodes/plan.json episodes.json --rerun
 ```
 
 An episode declares its starting `page`, an action budget `max_steps` from 1 to 32, and `observations` with unique `name` fields. An observation with `optional: true` yields null when its target is absent or hidden. The `result` names the observation to score when the episode succeeds.
@@ -62,11 +62,11 @@ Use the same dataset, fixture contents, Chromium version, and timeout for both
 runs.
 
 ```sh
-agentlab benchmark browser examples/browser/dataset.json examples/browser/plan.json \
+webagentbench benchmark browser examples/browser/dataset.json examples/browser/plan.json \
   --trace > baseline-trace.json
-agentlab benchmark browser examples/browser/dataset.json examples/browser/study-candidate-plan.json \
+webagentbench benchmark browser examples/browser/dataset.json examples/browser/study-candidate-plan.json \
   --trace > candidate-trace.json
-agentlab benchmark browser-compare examples/browser/dataset.json \
+webagentbench benchmark browser-compare examples/browser/dataset.json \
   examples/browser/plan.json baseline-trace.json \
   examples/browser/study-candidate-plan.json candidate-trace.json --details
 ```
@@ -86,13 +86,13 @@ exact McNemar test assumes independent pairs. The Python equivalent is
 Initialize a SQLite browser store to save the dataset, manifest, timeout, and exact fixture contents together. A worker can run from that store after the original files move.
 
 ```sh
-agentlab benchmark browser-init examples/browser/dataset.json examples/browser/plan.json browser.sqlite
-agentlab benchmark browser-work browser.sqlite --limit 1
-agentlab benchmark browser-status browser.sqlite
-agentlab benchmark browser-work browser.sqlite
-agentlab benchmark browser-verify browser.sqlite
-agentlab benchmark browser-export browser.sqlite > predictions.json
-agentlab benchmark browser-score browser.sqlite --details --require-complete
+webagentbench benchmark browser-init examples/browser/dataset.json examples/browser/plan.json browser.sqlite
+webagentbench benchmark browser-work browser.sqlite --limit 1
+webagentbench benchmark browser-status browser.sqlite
+webagentbench benchmark browser-work browser.sqlite
+webagentbench benchmark browser-verify browser.sqlite
+webagentbench benchmark browser-export browser.sqlite > predictions.json
+webagentbench benchmark browser-score browser.sqlite --details --require-complete
 ```
 
 Run `browser-work` from two terminals on the same machine to share work. Each process starts one headless browser and uses a fresh context for each case. The first worker binds the store to its Chromium version. Other workers use the same version. Each worker holds a brief SQLite write transaction for its claim and result, and runs the browser between those transactions. [SQLite transactions](https://sqlite.org/lang_transaction.html)
@@ -110,9 +110,9 @@ current case pending. See [recovering a stalled worker](browser-workers.md).
 ## Inspect a saved trace in HTML
 
 ```sh
-agentlab benchmark browser examples/browser/episodes/dataset.json \
+webagentbench benchmark browser examples/browser/episodes/dataset.json \
   examples/browser/episodes/plan.json --trace > episode-trace.json
-agentlab benchmark browser-html examples/browser/episodes/dataset.json \
+webagentbench benchmark browser-html examples/browser/episodes/dataset.json \
   examples/browser/episodes/plan.json episode-trace.json episode-report.html
 ```
 
@@ -121,10 +121,10 @@ Open the report locally to see scoring coverage and expand individual cases to i
 ## Capture visual evidence from local episodes
 
 ```sh
-agentlab benchmark browser-capture examples/browser/visual/dataset.json \
+webagentbench benchmark browser-capture examples/browser/visual/dataset.json \
   examples/browser/visual/plan.json examples/browser/visual/spec.json visual.zip
-agentlab benchmark browser-visual-frame visual.zip put-toggle 0 first-frame.png
-agentlab benchmark browser-replay-visual visual.zip
+webagentbench benchmark browser-visual-frame visual.zip put-toggle 0 first-frame.png
+webagentbench benchmark browser-replay-visual visual.zip
 ```
 
 Capture the same inputs a second time to check repeatability, then compare
@@ -132,9 +132,9 @@ the two archives in an offline review with paired screenshots and target
 bounds.
 
 ```sh
-agentlab benchmark browser-capture examples/browser/visual/dataset.json \
+webagentbench benchmark browser-capture examples/browser/visual/dataset.json \
   examples/browser/visual/plan.json examples/browser/visual/spec.json visual-repeat.zip
-agentlab benchmark browser-visual-html visual.zip visual-repeat.zip visual-review.html \
+webagentbench benchmark browser-visual-html visual.zip visual-repeat.zip visual-review.html \
   --case put-toggle
 ```
 
@@ -165,10 +165,10 @@ The recorded provider looks up the exact request ID, which binds the observation
 values, available choices, and call position.
 
 ```sh
-agentlab benchmark browser-policy examples/browser/visual/dataset.json \
+webagentbench benchmark browser-policy examples/browser/visual/dataset.json \
   examples/browser/visual/plan.json examples/browser/policy/spec.json \
   examples/browser/policy/responses.json policy.json
-agentlab benchmark browser-replay-policy policy.json --rerun
+webagentbench benchmark browser-replay-policy policy.json --rerun
 ```
 
 Use `browser-policy-http` with an explicit Chat Completions endpoint that supports
@@ -178,7 +178,7 @@ endpoint that accepts unauthenticated requests. Plain HTTP requires a literal
 loopback address. Network endpoints use verified HTTPS. [Chat Completions request and response fields](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
 
 ```sh
-agentlab benchmark browser-policy-http examples/browser/visual/dataset.json \
+webagentbench benchmark browser-policy-http examples/browser/visual/dataset.json \
   examples/browser/visual/plan.json examples/browser/policy/spec.json policy.json \
   --endpoint http://127.0.0.1:8000/v1/chat/completions --model local-model
 ```
@@ -200,7 +200,7 @@ before applying the selected action. Viewports allow up to 307,200 pixels and
 each PNG can contain up to 256 KiB. [Chat Completions image inputs](https://developers.openai.com/api/docs/guides/images-vision?api-mode=chat)
 
 ```sh
-agentlab benchmark browser-policy-http examples/browser/policy-visual/dataset.json \
+webagentbench benchmark browser-policy-http examples/browser/policy-visual/dataset.json \
   examples/browser/policy-visual/plan.json examples/browser/policy-visual/spec.json palette.json \
   --endpoint http://127.0.0.1:8000/v1/chat/completions --model local-vision-model \
   --visual-viewport 320x200

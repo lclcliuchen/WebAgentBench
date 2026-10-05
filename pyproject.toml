@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "agentlab"
+name = "webagentbench"
 version = "2.0.0"
 description = "Local experiment plans, resumable trials, and offline browser benchmarks"
 readme = "README.md"
@@ -24,14 +24,14 @@ conflicts = [
 ]
 
 [project.scripts]
-agentlab = "agentlab.cli:main"
+webagentbench = "webagentbench.cli:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
-packages = ["agentlab", "agentlab._browsergym_review"]
+packages = ["webagentbench", "webagentbench._browsergym_review"]
 
 [tool.setuptools.package-data]
-"agentlab._browsergym_review" = ["*.css", "*.js"]
+"webagentbench._browsergym_review" = ["*.css", "*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

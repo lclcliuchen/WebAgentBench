@@ -8,13 +8,13 @@ Each case opens a fresh offline context using the saved fixture bytes.
 ## Run and resume an individual store
 
 ```sh
-agentlab benchmark browser-init examples/browser/dataset.json \
+webagentbench benchmark browser-init examples/browser/dataset.json \
   examples/browser/plan.json browser.sqlite
-agentlab benchmark browser-work browser.sqlite --worker-timeout 30 --limit 2
-agentlab benchmark browser-status browser.sqlite
-agentlab benchmark browser-work browser.sqlite --worker-timeout 30
-agentlab benchmark browser-verify browser.sqlite
-agentlab benchmark browser-export browser.sqlite --trace > browser.json
+webagentbench benchmark browser-work browser.sqlite --worker-timeout 30 --limit 2
+webagentbench benchmark browser-status browser.sqlite
+webagentbench benchmark browser-work browser.sqlite --worker-timeout 30
+webagentbench benchmark browser-verify browser.sqlite
+webagentbench benchmark browser-export browser.sqlite --trace > browser.json
 ```
 
 `--worker-timeout` counts elapsed time in the coordinator. It applies once
@@ -49,10 +49,10 @@ again to finish it with a fresh context. The same recovery applies to the
 ## Use a deadline in a study
 
 ```sh
-agentlab benchmark study init examples/browser/study-dag.json browser-study
-agentlab benchmark study prepare browser-study
-agentlab benchmark study run browser-study --workers 2 --worker-timeout 30
-agentlab benchmark study report browser-study --details
+webagentbench benchmark study init examples/browser/study-dag.json browser-study
+webagentbench benchmark study prepare browser-study
+webagentbench benchmark study run browser-study --workers 2 --worker-timeout 30
+webagentbench benchmark study report browser-study --details
 ```
 
 The study's worker count still limits concurrent members, and `--limit`

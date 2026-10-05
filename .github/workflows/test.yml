@@ -1,4 +1,4 @@
-name: AgentLab v2 tests
+name: WebAgentBench v2 tests
 
 on:
   push:
@@ -30,12 +30,12 @@ jobs:
           darglint -v 2 -z short src
       - name: Install and check the wheel
         run: |
-          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/agentlab-wheel" .
-          python -m pip install --no-deps "$RUNNER_TEMP"/agentlab-wheel/*.whl
-          python -I -m agentlab --help
+          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/webagentbench-wheel" .
+          python -m pip install --no-deps "$RUNNER_TEMP"/webagentbench-wheel/*.whl
+          python -I -m webagentbench --help
       - name: Test the installed wheel
         run: |
-          suite=$(mktemp -d "$RUNNER_TEMP/agentlab-tests.XXXXXX")
+          suite=$(mktemp -d "$RUNNER_TEMP/webagentbench-tests.XXXXXX")
           cp -R tests examples "$suite"
           cd "$suite"
           python -m unittest discover -s tests -v
@@ -44,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      AGENTLAB_TEST_BROWSER: "1"
+      WEBAGENTBENCH_TEST_BROWSER: "1"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,7 +56,7 @@ jobs:
       - run: python -m playwright install --with-deps --only-shell chromium
       - name: Test the installed browser package
         run: |
-          suite=$(mktemp -d "$RUNNER_TEMP/agentlab-tests.XXXXXX")
+          suite=$(mktemp -d "$RUNNER_TEMP/webagentbench-tests.XXXXXX")
           cp -R tests examples "$suite"
           cd "$suite"
           python -m unittest discover -s tests -p 'test_browser*.py' -v
@@ -70,7 +70,7 @@ jobs:
       matrix:
         extra: [browsergym, miniwob]
     env:
-      AGENTLAB_EXTRA: ${{ matrix.extra }}
+      WEBAGENTBENCH_EXTRA: ${{ matrix.extra }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -88,27 +88,27 @@ jobs:
           sparse-checkout: miniwob/html
           persist-credentials: false
       - name: Set the benchmark environment directory
-        run: printf 'UV_PROJECT_ENVIRONMENT=%s/agentlab-native-env\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+        run: printf 'UV_PROJECT_ENVIRONMENT=%s/webagentbench-native-env\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Install the locked benchmark dependencies
-        run: uv sync --locked --no-editable --extra "$AGENTLAB_EXTRA"
+        run: uv sync --locked --no-editable --extra "$WEBAGENTBENCH_EXTRA"
       - name: Install Chromium for the locked Playwright version
         run: uv run --no-sync python -m playwright install --with-deps chromium
       - name: Copy test fixtures outside the source tree
         run: |
-          mkdir "$RUNNER_TEMP/agentlab-tests"
-          cp -R tests examples "$RUNNER_TEMP/agentlab-tests"
+          mkdir "$RUNNER_TEMP/webagentbench-tests"
+          cp -R tests examples "$RUNNER_TEMP/webagentbench-tests"
       - name: Run BrowserGym Core fixtures
         if: matrix.extra == 'browsergym'
-        working-directory: ${{ runner.temp }}/agentlab-tests
+        working-directory: ${{ runner.temp }}/webagentbench-tests
         env:
-          AGENTLAB_TEST_BROWSERGYM: "1"
+          WEBAGENTBENCH_TEST_BROWSERGYM: "1"
         run: |
           "$UV_PROJECT_ENVIRONMENT/bin/python" -m unittest discover -s tests -p 'test_browsergym*.py' -v
       - name: Run official MiniWoB fixtures
         if: matrix.extra == 'miniwob'
-        working-directory: ${{ runner.temp }}/agentlab-tests
+        working-directory: ${{ runner.temp }}/webagentbench-tests
         env:
-          AGENTLAB_MINIWOB_ASSETS: ${{ github.workspace }}/miniwob-fixtures/miniwob/html
+          WEBAGENTBENCH_MINIWOB_ASSETS: ${{ github.workspace }}/miniwob-fixtures/miniwob/html
         run: |
-          test -f "$AGENTLAB_MINIWOB_ASSETS/miniwob/click-button.html"
+          test -f "$WEBAGENTBENCH_MINIWOB_ASSETS/miniwob/click-button.html"
           "$UV_PROJECT_ENVIRONMENT/bin/python" -m unittest discover -s tests -p 'test_miniwob*.py' -v

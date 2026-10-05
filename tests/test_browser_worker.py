@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from test_browser_store import EXAMPLE, FAKE_VERSION, _browser, _command
 
-from agentlab import (
+from webagentbench import (
     BenchmarkDataset,
     BrowserPlan,
     BrowserRunStore,
@@ -22,7 +22,7 @@ from agentlab import (
     BrowserStudyStore,
     run_browser_benchmark,
 )
-from agentlab.browser_worker import _BrowserWorker, _WorkerUnavailable
+from webagentbench.browser_worker import _BrowserWorker, _WorkerUnavailable
 
 _REAL_POPEN = subprocess.Popen
 _FIXTURE_WORKER = """
@@ -49,7 +49,7 @@ _LIFELINE_WORKER = """
 import signal
 import sys
 sys.path.insert(0, sys.argv[1])
-from agentlab.browser_worker import _watch_coordinator
+from webagentbench.browser_worker import _watch_coordinator
 
 with _watch_coordinator(int(sys.argv[2])):
     print("ready", flush=True)
@@ -66,7 +66,7 @@ def _replace_worker(mode, processes):
         processes.append(worker)
         return worker
 
-    return patch("agentlab.browser_worker.subprocess.Popen", launch)
+    return patch("webagentbench.browser_worker.subprocess.Popen", launch)
 
 
 @unittest.skipUnless(os.name == "posix", "worker deadlines use POSIX process groups")
@@ -109,7 +109,7 @@ class BrowserWorkerDeadlineTests(unittest.TestCase):
             self.assertEqual(status["attempts"], 1)
             self.assertEqual(processes[0].poll(), -signal.SIGKILL)
             self.assertEqual(store.verify()["outcomes"], 1)
-            with patch("agentlab.browser_store._open_chromium", _browser):
+            with patch("webagentbench.browser_store._open_chromium", _browser):
                 self.assertEqual(store.run()["completed"], 3)
             self.assertEqual(store.score(require_complete=True)["metrics"]["passed"], 4)
 
@@ -124,9 +124,9 @@ class BrowserWorkerDeadlineTests(unittest.TestCase):
             self.assertEqual(processes[0].wait(timeout=2), -signal.SIGKILL)
 
     def test_closed_coordinator_lifeline_terminates_a_stopped_worker(self):
-        import agentlab
+        import webagentbench
 
-        source = Path(agentlab.__file__).resolve().parents[1]
+        source = Path(webagentbench.__file__).resolve().parents[1]
         reader, writer = os.pipe()
         with os.fdopen(writer, "wb") as lifeline:
             with os.fdopen(reader, "rb"):
@@ -175,7 +175,7 @@ class BrowserWorkerDeadlineTests(unittest.TestCase):
         self.assertEqual(bad.returncode, 2)
         self.assertIn("worker timeout", bad.stderr)
 
-    @unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSER") == "1", "requires local Chromium")
+    @unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSER") == "1", "requires local Chromium")
     def test_real_worker_interruption_and_resume_match_a_complete_chromium_run(self):
         run = _BrowserWorker.execute
 
@@ -203,7 +203,7 @@ class BrowserWorkerDeadlineTests(unittest.TestCase):
             json.loads(_command("browser-export", self.database, "--trace").stdout), serial
         )
 
-    @unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSER") == "1", "requires local Chromium")
+    @unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSER") == "1", "requires local Chromium")
     def test_short_lease_survives_a_pause_without_duplicating_the_case(self):
         serial = run_browser_benchmark(self.dataset, self.plan).to_dict()
         execute = _BrowserWorker.execute
@@ -244,7 +244,7 @@ class BrowserWorkerDeadlineTests(unittest.TestCase):
             self.assertEqual(store.run(worker_timeout=15)["completed"], 3)
             self.assertEqual(store.export().to_dict(), serial)
 
-    @unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSER") == "1", "requires local Chromium")
+    @unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSER") == "1", "requires local Chromium")
     def test_supervised_fork_join_preserves_verified_gate_and_member_traces(self):
         study = BrowserStudy.load(EXAMPLE / "study-dag.json")
 

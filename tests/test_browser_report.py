@@ -9,11 +9,11 @@ from hashlib import sha256
 from io import StringIO
 from pathlib import Path
 
-from agentlab import BenchmarkDataset, BrowserOutcome, BrowserPlan, BrowserRun
-from agentlab.browser_episode import EpisodeStep, EpisodeTrace
-from agentlab.browser_html import write_browser_report
-from agentlab.browser_report import compare_browser_runs
-from agentlab.model import fingerprint
+from webagentbench import BenchmarkDataset, BrowserOutcome, BrowserPlan, BrowserRun
+from webagentbench.browser_episode import EpisodeStep, EpisodeTrace
+from webagentbench.browser_html import write_browser_report
+from webagentbench.browser_report import compare_browser_runs
+from webagentbench.model import fingerprint
 
 _HTML = b'<output data-testid="reward">1</output>'
 _FIXTURE = {"path": "task.html", "sha256": sha256(_HTML).hexdigest()}
@@ -444,7 +444,7 @@ class BrowserReportTests(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "agentlab",
+                    "webagentbench",
                     "benchmark",
                     "browser-compare",
                     *arguments,
@@ -490,7 +490,7 @@ class BrowserReportTests(unittest.TestCase):
             command = [
                 sys.executable,
                 "-m",
-                "agentlab",
+                "webagentbench",
                 "benchmark",
                 "browser-html",
                 *map(str, (dataset, plan, trace, output)),

@@ -8,9 +8,9 @@ from pathlib import Path
 
 from test_miniwob_comparison import _case, _run
 
-from agentlab import verify_miniwob_cases, write_miniwob_cases
-from agentlab.cli import main
-from agentlab.model import fingerprint, json_text
+from webagentbench import verify_miniwob_cases, write_miniwob_cases
+from webagentbench.cli import main
+from webagentbench.model import fingerprint, json_text
 
 
 class MiniWoBCaseTableTests(unittest.TestCase):

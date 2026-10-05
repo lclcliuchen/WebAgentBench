@@ -2,7 +2,7 @@
 
 The MiniWoB adapter executes local, seeded cases against the installed
 BrowserGym task classes and their original validators. A coverage check uses
-the installed registry, the fixture digests in AgentLab, and actual episode
+the installed registry, the fixture digests in WebAgentBench, and actual episode
 results. Use the asset audit to find configuration problems before spending
 time on browser runs.
 
@@ -26,7 +26,7 @@ the asset bytes from that revision.
 ```sh
 export MINIWOB_HTML=/path/to/miniwob/html
 mkdir -p scratch
-agentlab benchmark miniwob-audit --assets "$MINIWOB_HTML" > scratch/miniwob-preflight.json
+webagentbench benchmark miniwob-audit --assets "$MINIWOB_HTML" > scratch/miniwob-preflight.json
 ```
 
 For a catalog-only check, run `miniwob-audit` with the MiniWoB Python extra
@@ -37,7 +37,7 @@ file once and uses its recorded digest across all the tasks that require it.
 ## Read the audit
 
 `registry_classes` counts the installed official BrowserGym registrations.
-`supported_classes` counts official classes with matching AgentLab adapters.
+`supported_classes` counts official classes with matching WebAgentBench adapters.
 `ready_classes` counts supported tasks with all expected files present and
 verified. It contains a count when the user supplies an asset directory.
 
@@ -57,7 +57,7 @@ when moving a benchmark to a different machine.
 import json
 from pathlib import Path
 
-from agentlab import audit_miniwob_registry
+from webagentbench import audit_miniwob_registry
 
 catalog = audit_miniwob_registry()
 print(catalog["registry_classes"], catalog["supported_classes"])
@@ -81,9 +81,9 @@ two-button check, allow both actions in the manifest. Keep the original
 short-budget case when checking how the runner records interrupted work.
 
 ```sh
-agentlab benchmark miniwob examples/miniwob/suite.json \
+webagentbench benchmark miniwob examples/miniwob/suite.json \
   --assets "$MINIWOB_HTML" > scratch/miniwob-run.json
-agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/miniwob-run.json
+webagentbench benchmark miniwob-replay examples/miniwob/suite.json scratch/miniwob-run.json
 ```
 
 An episode's `raw_reward` comes from the task's validator. `reward` is the
@@ -96,7 +96,7 @@ records. Evaluate both when tracking regression coverage.
 import json
 from pathlib import Path
 
-from agentlab import MiniWoBSuite, replay_miniwob
+from webagentbench import MiniWoBSuite, replay_miniwob
 
 manifest = MiniWoBSuite.load(Path("examples/miniwob/suite.json"))
 trace = json.loads(Path("scratch/miniwob-run.json").read_text(encoding="utf-8"))
@@ -112,7 +112,7 @@ The stable identity includes observations, actions, case outcomes, and asset
 digests. The runtime records Chromium separately from the Python packages.
 
 ```sh
-agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/miniwob-run.json \
+webagentbench benchmark miniwob-replay examples/miniwob/suite.json scratch/miniwob-run.json \
   --assets "$MINIWOB_HTML" --rerun
 ```
 
@@ -124,9 +124,9 @@ uses the selected case's original task, seed, policy, time budget, action
 budget, and pinned assets.
 
 ```sh
-agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/miniwob-run.json \
+webagentbench benchmark miniwob-replay examples/miniwob/suite.json scratch/miniwob-run.json \
   --case text-failure
-agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/miniwob-run.json \
+webagentbench benchmark miniwob-replay examples/miniwob/suite.json scratch/miniwob-run.json \
   --case text-failure --assets "$MINIWOB_HTML" --rerun
 ```
 
@@ -140,18 +140,18 @@ development and evaluation split before running the browser.
 ```sh
 mkdir -p scratch/cohorts
 template=examples/miniwob/cohort-template.json
-agentlab benchmark miniwob-compile-cohort "$template" --seed 42 --seed 73 \
+webagentbench benchmark miniwob-compile-cohort "$template" --seed 42 --seed 73 \
   > scratch/cohorts/development.json
-agentlab benchmark miniwob-compile-cohort "$template" --seed 95713 --seed 242531 \
+webagentbench benchmark miniwob-compile-cohort "$template" --seed 95713 --seed 242531 \
   > scratch/cohorts/evaluation.json
-agentlab benchmark miniwob-verify-cohort "$template" scratch/cohorts/evaluation.json \
+webagentbench benchmark miniwob-verify-cohort "$template" scratch/cohorts/evaluation.json \
   --seed 95713 --seed 242531
-agentlab benchmark miniwob-audit-cohorts scratch/cohorts/development.json \
+webagentbench benchmark miniwob-audit-cohorts scratch/cohorts/development.json \
   scratch/cohorts/evaluation.json --details --require-disjoint-task-seeds \
   > scratch/cohorts/audit.json
-agentlab benchmark miniwob-verify-cohort-audit scratch/cohorts/development.json \
+webagentbench benchmark miniwob-verify-cohort-audit scratch/cohorts/development.json \
   scratch/cohorts/evaluation.json scratch/cohorts/audit.json
-agentlab benchmark miniwob scratch/cohorts/evaluation.json --assets "$MINIWOB_HTML" \
+webagentbench benchmark miniwob scratch/cohorts/evaluation.json --assets "$MINIWOB_HTML" \
   > scratch/cohorts/evaluation-run.json
 ```
 
@@ -196,15 +196,15 @@ its Chromium version. Future workers use that same runtime with the sealed
 fixtures in the database.
 
 ```sh
-agentlab benchmark miniwob-init examples/miniwob/suite.json scratch/miniwob.sqlite \
+webagentbench benchmark miniwob-init examples/miniwob/suite.json scratch/miniwob.sqlite \
   --assets "$MINIWOB_HTML"
-agentlab benchmark miniwob-work scratch/miniwob.sqlite --limit 2
-agentlab benchmark miniwob-status scratch/miniwob.sqlite
-agentlab benchmark miniwob-work scratch/miniwob.sqlite
-agentlab benchmark miniwob-verify scratch/miniwob.sqlite
-agentlab benchmark miniwob-export scratch/miniwob.sqlite > scratch/resumed-run.json
-agentlab benchmark miniwob-export scratch/miniwob.sqlite --suite > scratch/sealed-suite.json
-agentlab benchmark miniwob-replay scratch/sealed-suite.json scratch/resumed-run.json
+webagentbench benchmark miniwob-work scratch/miniwob.sqlite --limit 2
+webagentbench benchmark miniwob-status scratch/miniwob.sqlite
+webagentbench benchmark miniwob-work scratch/miniwob.sqlite
+webagentbench benchmark miniwob-verify scratch/miniwob.sqlite
+webagentbench benchmark miniwob-export scratch/miniwob.sqlite > scratch/resumed-run.json
+webagentbench benchmark miniwob-export scratch/miniwob.sqlite --suite > scratch/sealed-suite.json
+webagentbench benchmark miniwob-replay scratch/sealed-suite.json scratch/resumed-run.json
 ```
 
 Each worker uses one Chromium browser with a fresh context for each case.
@@ -232,15 +232,15 @@ the recorded cases against that manifest and gives both the recorded and
 planned episode counts.
 
 ```sh
-agentlab benchmark miniwob-init examples/miniwob/suite.json scratch/handoff.sqlite \
+webagentbench benchmark miniwob-init examples/miniwob/suite.json scratch/handoff.sqlite \
   --assets "$MINIWOB_HTML"
-agentlab benchmark miniwob-work scratch/handoff.sqlite --limit 2
-agentlab benchmark miniwob-export scratch/handoff.sqlite --suite > scratch/planned-suite.json
-agentlab benchmark miniwob-export scratch/handoff.sqlite --allow-partial > scratch/checkpoint.json
-agentlab benchmark miniwob-replay scratch/planned-suite.json scratch/checkpoint.json --allow-partial
-agentlab benchmark miniwob-init scratch/planned-suite.json scratch/replacement.sqlite --assets "$MINIWOB_HTML"
-agentlab benchmark miniwob-import scratch/replacement.sqlite scratch/checkpoint.json
-agentlab benchmark miniwob-work scratch/replacement.sqlite
+webagentbench benchmark miniwob-work scratch/handoff.sqlite --limit 2
+webagentbench benchmark miniwob-export scratch/handoff.sqlite --suite > scratch/planned-suite.json
+webagentbench benchmark miniwob-export scratch/handoff.sqlite --allow-partial > scratch/checkpoint.json
+webagentbench benchmark miniwob-replay scratch/planned-suite.json scratch/checkpoint.json --allow-partial
+webagentbench benchmark miniwob-init scratch/planned-suite.json scratch/replacement.sqlite --assets "$MINIWOB_HTML"
+webagentbench benchmark miniwob-import scratch/replacement.sqlite scratch/checkpoint.json
+webagentbench benchmark miniwob-work scratch/replacement.sqlite
 ```
 
 Import and replay use the original case contracts and recorded runtime. After
@@ -255,12 +255,12 @@ sealed suite and official fixture bytes. It clears copied claims so the
 new queue can resume them immediately.
 
 ```sh
-agentlab benchmark miniwob-checkpoint scratch/handoff.sqlite scratch/checkpoint.sqlite \
+webagentbench benchmark miniwob-checkpoint scratch/handoff.sqlite scratch/checkpoint.sqlite \
   > scratch/checkpoint-receipt.json
-agentlab benchmark miniwob-verify-checkpoint scratch/checkpoint.sqlite scratch/checkpoint-receipt.json
-agentlab benchmark miniwob-work scratch/checkpoint.sqlite --worker-timeout 30
-agentlab benchmark miniwob-export scratch/checkpoint.sqlite > scratch/checkpoint-run.json
-agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/checkpoint-run.json
+webagentbench benchmark miniwob-verify-checkpoint scratch/checkpoint.sqlite scratch/checkpoint-receipt.json
+webagentbench benchmark miniwob-work scratch/checkpoint.sqlite --worker-timeout 30
+webagentbench benchmark miniwob-export scratch/checkpoint.sqlite > scratch/checkpoint-run.json
+webagentbench benchmark miniwob-replay examples/miniwob/suite.json scratch/checkpoint-run.json
 ```
 
 The source queue stays active. The command verifies the copied database
@@ -278,12 +278,12 @@ to another local execution directory. Transfer a verified trace separately
 if completed cases should carry over.
 
 ```sh
-agentlab benchmark miniwob-pack scratch/miniwob.sqlite scratch/official.workload.json
-agentlab benchmark miniwob-unpack scratch/official.workload.json scratch/portable.sqlite
-agentlab benchmark miniwob-work scratch/portable.sqlite --dry-run
-agentlab benchmark miniwob-work scratch/portable.sqlite --worker-timeout 30
-agentlab benchmark miniwob-export scratch/portable.sqlite > scratch/portable-run.json
-agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/portable-run.json
+webagentbench benchmark miniwob-pack scratch/miniwob.sqlite scratch/official.workload.json
+webagentbench benchmark miniwob-unpack scratch/official.workload.json scratch/portable.sqlite
+webagentbench benchmark miniwob-work scratch/portable.sqlite --dry-run
+webagentbench benchmark miniwob-work scratch/portable.sqlite --worker-timeout 30
+webagentbench benchmark miniwob-export scratch/portable.sqlite > scratch/portable-run.json
+webagentbench benchmark miniwob-replay examples/miniwob/suite.json scratch/portable-run.json
 ```
 
 Packing, unpacking, and structural replay require the Python standard
@@ -305,8 +305,8 @@ official task's action and time budgets. Choose a deadline that allows the
 task's full budget plus browser overhead.
 
 ```sh
-agentlab benchmark miniwob-work scratch/handoff.sqlite --worker-timeout 30
-agentlab benchmark miniwob-status scratch/handoff.sqlite
+webagentbench benchmark miniwob-work scratch/handoff.sqlite --worker-timeout 30
+webagentbench benchmark miniwob-status scratch/handoff.sqlite
 ```
 
 The same option is available through `MiniWoBRunStore.run(worker_timeout=30)`.
@@ -317,10 +317,10 @@ the same replay commands for either backend.
 ## Preview and bound a MiniWoB batch
 
 ```sh
-agentlab benchmark miniwob-work scratch/handoff.sqlite --limit 3 --dry-run
-agentlab benchmark miniwob-work scratch/handoff.sqlite --run-timeout 60 --worker-timeout 20
-agentlab benchmark miniwob-work scratch/handoff.sqlite --retry-order fewest-failures --limit 3 --dry-run
-agentlab benchmark miniwob-work scratch/handoff.sqlite --retry-order fewest-failures --worker-timeout 20
+webagentbench benchmark miniwob-work scratch/handoff.sqlite --limit 3 --dry-run
+webagentbench benchmark miniwob-work scratch/handoff.sqlite --run-timeout 60 --worker-timeout 20
+webagentbench benchmark miniwob-work scratch/handoff.sqlite --retry-order fewest-failures --limit 3 --dry-run
+webagentbench benchmark miniwob-work scratch/handoff.sqlite --retry-order fewest-failures --worker-timeout 20
 ```
 
 The dry run reports the current eligible cases, in claim order, from the
@@ -360,8 +360,8 @@ partial exports contain the verified episodes completed so far.
 ## Measure local execution attempts
 
 ```sh
-agentlab benchmark miniwob-execution-report scratch/handoff.sqlite --details > scratch/miniwob-timing.json
-agentlab benchmark miniwob-verify-execution-report scratch/handoff.sqlite scratch/miniwob-timing.json
+webagentbench benchmark miniwob-execution-report scratch/handoff.sqlite --details > scratch/miniwob-timing.json
+webagentbench benchmark miniwob-verify-execution-report scratch/handoff.sqlite scratch/miniwob-timing.json
 ```
 
 The report groups actual elapsed microseconds by official task. Completed
@@ -381,13 +381,13 @@ measured attempt durations. Use the same Chromium version and run the
 workers sequentially under comparable local load.
 
 ```sh
-agentlab benchmark miniwob-unpack scratch/official.workload.json scratch/timing-baseline.sqlite
-agentlab benchmark miniwob-unpack scratch/official.workload.json scratch/timing-candidate.sqlite
-agentlab benchmark miniwob-work scratch/timing-baseline.sqlite --worker-timeout 30
-agentlab benchmark miniwob-work scratch/timing-candidate.sqlite --worker-timeout 30
-agentlab benchmark miniwob-compare-execution scratch/timing-baseline.sqlite \
+webagentbench benchmark miniwob-unpack scratch/official.workload.json scratch/timing-baseline.sqlite
+webagentbench benchmark miniwob-unpack scratch/official.workload.json scratch/timing-candidate.sqlite
+webagentbench benchmark miniwob-work scratch/timing-baseline.sqlite --worker-timeout 30
+webagentbench benchmark miniwob-work scratch/timing-candidate.sqlite --worker-timeout 30
+webagentbench benchmark miniwob-compare-execution scratch/timing-baseline.sqlite \
   scratch/timing-candidate.sqlite --details > scratch/timing-comparison.json
-agentlab benchmark miniwob-verify-execution-comparison scratch/timing-baseline.sqlite \
+webagentbench benchmark miniwob-verify-execution-comparison scratch/timing-baseline.sqlite \
   scratch/timing-candidate.sqlite scratch/timing-comparison.json
 ```
 
@@ -411,8 +411,8 @@ outcome. The supported state filters are `queued`, `leased`, `expired`, and
 `completed`.
 
 ```sh
-agentlab benchmark miniwob-jobs scratch/miniwob.sqlite --state queued
-agentlab benchmark miniwob-jobs scratch/miniwob.sqlite --state completed
+webagentbench benchmark miniwob-jobs scratch/miniwob.sqlite --state queued
+webagentbench benchmark miniwob-jobs scratch/miniwob.sqlite --state completed
 ```
 
 For a supervised deadline or process exit, `worker_failure` stores the count,
@@ -438,15 +438,15 @@ and the same runtime versions to each worker.
 mkdir -p scratch/miniwob-shards
 for index in 0 1; do
   shard="scratch/miniwob-shards/part-$index"
-  agentlab benchmark miniwob-shard examples/miniwob/suite.json "$index/2" > "$shard.json"
-  agentlab benchmark miniwob-init "$shard.json" "$shard.sqlite" --assets "$MINIWOB_HTML"
-  agentlab benchmark miniwob-work "$shard.sqlite" --limit 2
-  agentlab benchmark miniwob-work "$shard.sqlite"
-  agentlab benchmark miniwob-export "$shard.sqlite" > "$shard.trace.json"
+  webagentbench benchmark miniwob-shard examples/miniwob/suite.json "$index/2" > "$shard.json"
+  webagentbench benchmark miniwob-init "$shard.json" "$shard.sqlite" --assets "$MINIWOB_HTML"
+  webagentbench benchmark miniwob-work "$shard.sqlite" --limit 2
+  webagentbench benchmark miniwob-work "$shard.sqlite"
+  webagentbench benchmark miniwob-export "$shard.sqlite" > "$shard.trace.json"
 done
-agentlab benchmark miniwob-merge examples/miniwob/suite.json scratch/merged-miniwob.json \
+webagentbench benchmark miniwob-merge examples/miniwob/suite.json scratch/merged-miniwob.json \
   scratch/miniwob-shards/part-1.trace.json scratch/miniwob-shards/part-0.trace.json
-agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/merged-miniwob.json
+webagentbench benchmark miniwob-replay examples/miniwob/suite.json scratch/merged-miniwob.json
 ```
 
 After database initialization, a replacement worker can resume from the
@@ -469,12 +469,12 @@ full manifest for merging.
 mkdir -p scratch/miniwob-shards
 for index in 0 1; do
   shard="scratch/miniwob-shards/portable-$index"
-  agentlab benchmark miniwob-pack scratch/miniwob.sqlite "$shard.workload.json" --shard "$index/2"
-  agentlab benchmark miniwob-unpack "$shard.workload.json" "$shard.sqlite"
-  agentlab benchmark miniwob-work "$shard.sqlite"
-  agentlab benchmark miniwob-export "$shard.sqlite" > "$shard.trace.json"
+  webagentbench benchmark miniwob-pack scratch/miniwob.sqlite "$shard.workload.json" --shard "$index/2"
+  webagentbench benchmark miniwob-unpack "$shard.workload.json" "$shard.sqlite"
+  webagentbench benchmark miniwob-work "$shard.sqlite"
+  webagentbench benchmark miniwob-export "$shard.sqlite" > "$shard.trace.json"
 done
-agentlab benchmark miniwob-merge examples/miniwob/suite.json scratch/merged-portable.json \
+webagentbench benchmark miniwob-merge examples/miniwob/suite.json scratch/merged-portable.json \
   scratch/miniwob-shards/portable-1.trace.json scratch/miniwob-shards/portable-0.trace.json
 ```
 
@@ -488,12 +488,12 @@ Identical results already in the queue are counted separately. Use the normal
 worker command to claim the outstanding cases.
 
 ```sh
-agentlab benchmark miniwob-init examples/miniwob/suite.json scratch/recover.sqlite \
+webagentbench benchmark miniwob-init examples/miniwob/suite.json scratch/recover.sqlite \
   --assets "$MINIWOB_HTML"
-agentlab benchmark miniwob-import scratch/recover.sqlite scratch/miniwob-shards/part-0.trace.json
-agentlab benchmark miniwob-work scratch/recover.sqlite
-agentlab benchmark miniwob-export scratch/recover.sqlite > scratch/recovered-miniwob.json
-agentlab benchmark miniwob-replay examples/miniwob/suite.json scratch/recovered-miniwob.json
+webagentbench benchmark miniwob-import scratch/recover.sqlite scratch/miniwob-shards/part-0.trace.json
+webagentbench benchmark miniwob-work scratch/recover.sqlite
+webagentbench benchmark miniwob-export scratch/recover.sqlite > scratch/recovered-miniwob.json
+webagentbench benchmark miniwob-replay examples/miniwob/suite.json scratch/recovered-miniwob.json
 ```
 
 After initialization, import and export can run with the Python standard
@@ -508,12 +508,12 @@ its shard for the whole run. Each invocation's claim limit applies to the
 selected shard.
 
 ```sh
-agentlab benchmark miniwob-init examples/miniwob/suite.json scratch/shared.sqlite --assets "$MINIWOB_HTML"
-agentlab benchmark miniwob-work scratch/shared.sqlite --shard 0/2 --worker-timeout 30
-agentlab benchmark miniwob-work scratch/shared.sqlite --shard 1/2 --worker-timeout 30
-agentlab benchmark miniwob-export scratch/shared.sqlite --shard 0/2 > scratch/shared-part-0.json
-agentlab benchmark miniwob-export scratch/shared.sqlite --shard 1/2 > scratch/shared-part-1.json
-agentlab benchmark miniwob-merge examples/miniwob/suite.json scratch/shared-result.json \
+webagentbench benchmark miniwob-init examples/miniwob/suite.json scratch/shared.sqlite --assets "$MINIWOB_HTML"
+webagentbench benchmark miniwob-work scratch/shared.sqlite --shard 0/2 --worker-timeout 30
+webagentbench benchmark miniwob-work scratch/shared.sqlite --shard 1/2 --worker-timeout 30
+webagentbench benchmark miniwob-export scratch/shared.sqlite --shard 0/2 > scratch/shared-part-0.json
+webagentbench benchmark miniwob-export scratch/shared.sqlite --shard 1/2 > scratch/shared-part-1.json
+webagentbench benchmark miniwob-merge examples/miniwob/suite.json scratch/shared-result.json \
   scratch/shared-part-0.json scratch/shared-part-1.json
 ```
 
@@ -538,9 +538,9 @@ count. Pending rows carry `null` rewards and action counts. Use
 the planned manifest.
 
 ```sh
-agentlab benchmark miniwob-cases scratch/planned-suite.json scratch/checkpoint.json \
+webagentbench benchmark miniwob-cases scratch/planned-suite.json scratch/checkpoint.json \
   scratch/miniwob-cases.jsonl --allow-partial
-agentlab benchmark miniwob-verify-cases scratch/planned-suite.json scratch/checkpoint.json \
+webagentbench benchmark miniwob-verify-cases scratch/planned-suite.json scratch/checkpoint.json \
   scratch/miniwob-cases.jsonl --allow-partial
 ```
 
@@ -557,9 +557,9 @@ the action, the preceding observation's hash, and the resulting observation
 with its raw reward. The final row records the episode's reason for stopping.
 
 ```sh
-agentlab benchmark miniwob-steps examples/miniwob/suite.json scratch/miniwob-run.json \
+webagentbench benchmark miniwob-steps examples/miniwob/suite.json scratch/miniwob-run.json \
   scratch/text-failure-steps.jsonl --case text-failure
-agentlab benchmark miniwob-verify-steps examples/miniwob/suite.json scratch/miniwob-run.json \
+webagentbench benchmark miniwob-verify-steps examples/miniwob/suite.json scratch/miniwob-run.json \
   scratch/text-failure-steps.jsonl --case text-failure
 ```
 
@@ -579,14 +579,14 @@ field is empty and submits when the field matches. [Decision suite](../examples/
 ```sh
 mkdir -p scratch/decisions
 suite=examples/miniwob/decision-suite.json
-agentlab benchmark miniwob "$suite" --assets "$MINIWOB_HTML" > scratch/decisions/run.json
-agentlab benchmark miniwob-explain-decision "$suite" scratch/decisions/run.json \
+webagentbench benchmark miniwob "$suite" --assets "$MINIWOB_HTML" > scratch/decisions/run.json
+webagentbench benchmark miniwob-explain-decision "$suite" scratch/decisions/run.json \
   rule-enter 1 > scratch/decisions/submit.json
-agentlab benchmark miniwob-verify-decision "$suite" scratch/decisions/run.json \
+webagentbench benchmark miniwob-verify-decision "$suite" scratch/decisions/run.json \
   scratch/decisions/submit.json
-agentlab benchmark miniwob-steps "$suite" scratch/decisions/run.json \
+webagentbench benchmark miniwob-steps "$suite" scratch/decisions/run.json \
   scratch/decisions/steps.jsonl --decisions
-agentlab benchmark miniwob-verify-steps "$suite" scratch/decisions/run.json \
+webagentbench benchmark miniwob-verify-steps "$suite" scratch/decisions/run.json \
   scratch/decisions/steps.jsonl --decisions
 ```
 
@@ -604,11 +604,11 @@ following example compares the direct run with the resumed queue. Structural
 replay verifies each trace from disk before the comparison.
 
 ```sh
-agentlab benchmark miniwob-compare \
+webagentbench benchmark miniwob-compare \
   examples/miniwob/suite.json scratch/miniwob-run.json \
   scratch/sealed-suite.json scratch/resumed-run.json \
   --details > scratch/miniwob-comparison.json
-agentlab benchmark miniwob-compare-verify \
+webagentbench benchmark miniwob-compare-verify \
   examples/miniwob/suite.json scratch/miniwob-run.json \
   scratch/sealed-suite.json scratch/resumed-run.json \
   scratch/miniwob-comparison.json
@@ -652,10 +652,10 @@ the verified observations and outcomes at each seed. It reports changes to
 the reset separately from outcome and trajectory changes at a shared reset.
 
 ```sh
-agentlab benchmark miniwob "$suite" --assets "$MINIWOB_HTML" > scratch/decisions/repeat.json
-agentlab benchmark miniwob-audit-repeats "$suite" scratch/decisions/run.json \
+webagentbench benchmark miniwob "$suite" --assets "$MINIWOB_HTML" > scratch/decisions/repeat.json
+webagentbench benchmark miniwob-audit-repeats "$suite" scratch/decisions/run.json \
   scratch/decisions/repeat.json --details > scratch/decisions/repeat-audit.json
-agentlab benchmark miniwob-verify-repeat-audit "$suite" scratch/decisions/repeat-audit.json \
+webagentbench benchmark miniwob-verify-repeat-audit "$suite" scratch/decisions/repeat-audit.json \
   scratch/decisions/repeat.json scratch/decisions/run.json
 ```
 
@@ -674,11 +674,11 @@ the first changed field, and the reward at that step. It also describes
 a changed reset separately when the case cannot be paired.
 
 ```sh
-agentlab benchmark miniwob-diagnose \
+webagentbench benchmark miniwob-diagnose \
   examples/miniwob/suite.json scratch/miniwob-run.json \
   scratch/sealed-suite.json scratch/resumed-run.json \
   --task enter-text > scratch/miniwob-diagnostics.json
-agentlab benchmark miniwob-verify-diagnostics \
+webagentbench benchmark miniwob-verify-diagnostics \
   examples/miniwob/suite.json scratch/miniwob-run.json \
   scratch/sealed-suite.json scratch/resumed-run.json scratch/miniwob-diagnostics.json
 ```
@@ -695,7 +695,7 @@ change or the differing reset. The receipt gives the report ID and the
 HTML file checksum.
 
 ```sh
-agentlab benchmark miniwob-diagnostics-html \
+webagentbench benchmark miniwob-diagnostics-html \
   examples/miniwob/suite.json scratch/miniwob-run.json \
   scratch/sealed-suite.json scratch/resumed-run.json scratch/trajectory-review.html \
   --case text-failure
@@ -710,11 +710,11 @@ Its task-specific limits retain the coverage for the deliberate budget
 cutoff and incorrect text submission. [Example criteria](../examples/miniwob/quality.json)
 
 ```sh
-agentlab benchmark miniwob-assess-quality examples/miniwob/quality.json \
+webagentbench benchmark miniwob-assess-quality examples/miniwob/quality.json \
   examples/miniwob/suite.json scratch/miniwob-run.json \
   scratch/sealed-suite.json scratch/resumed-run.json \
   --details --enforce > scratch/miniwob-quality.json
-agentlab benchmark miniwob-verify-quality examples/miniwob/quality.json \
+webagentbench benchmark miniwob-verify-quality examples/miniwob/quality.json \
   examples/miniwob/suite.json scratch/miniwob-run.json \
   scratch/sealed-suite.json scratch/resumed-run.json scratch/miniwob-quality.json
 ```

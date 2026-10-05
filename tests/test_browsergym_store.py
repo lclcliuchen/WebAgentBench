@@ -12,13 +12,13 @@ from unittest.mock import patch
 
 from test_browsergym import _FIXTURE, _cutoff_trace, _inputs
 
-from agentlab import BrowserGymRunStore, BrowserGymTrace
-from agentlab.browser_worker import _WorkerStopped
-from agentlab.browsergym import _case_evidence, _identity, _Images
-from agentlab.browsergym_runtime import _BrowserGymCaseError
-from agentlab.browsergym_store import _evidence_id
-from agentlab.cli import main
-from agentlab.model import fingerprint, json_text
+from webagentbench import BrowserGymRunStore, BrowserGymTrace
+from webagentbench.browser_worker import _WorkerStopped
+from webagentbench.browsergym import _case_evidence, _identity, _Images
+from webagentbench.browsergym_runtime import _BrowserGymCaseError
+from webagentbench.browsergym_store import _evidence_id
+from webagentbench.cli import main
+from webagentbench.model import fingerprint, json_text
 
 
 class BrowserGymStoreTests(unittest.TestCase):
@@ -35,12 +35,12 @@ class BrowserGymStoreTests(unittest.TestCase):
         )
         self.enterContext(
             patch(
-                "agentlab.browsergym_store._check_dependencies",
+                "webagentbench.browsergym_store._check_dependencies",
                 return_value=self.report["runtime"]["packages"],
             )
         )
         self.started, self.executed = [], []
-        self.enterContext(patch("agentlab.browsergym_store._open_browsergym", self.browser_session))
+        self.enterContext(patch("webagentbench.browsergym_store._open_browsergym", self.browser_session))
 
     def initialize(self):
         return self.store.initialize(self.trace.dataset, self.trace.plan, self.suite)
@@ -101,11 +101,11 @@ class BrowserGymStoreTests(unittest.TestCase):
         runtime = self.store._bind_chromium(
             self.store.status()["workload_id"], self.report["runtime"]["chromium"]
         )
-        with patch("agentlab.browsergym_store._now_ms", return_value=1_000):
+        with patch("webagentbench.browsergym_store._now_ms", return_value=1_000):
             first = self.store._claim_next(self.suite, 1)
             self.assertEqual(self.store.status()["leased"], 1)
         with (
-            patch("agentlab.browsergym_store._now_ms", return_value=2_000),
+            patch("webagentbench.browsergym_store._now_ms", return_value=2_000),
             BrowserGymRunStore(self.path) as resumed,
         ):
             self.assertEqual(resumed.status()["expired"], 1)
@@ -273,13 +273,13 @@ class BrowserGymStoreTests(unittest.TestCase):
         ):
             self.assertEqual(self.store.run(limit=1)["failed"], 1)
         self.store.cancel(self.store.jobs()["jobs"][1]["job_id"])
-        with patch("agentlab.browsergym_store._now_ms", return_value=1000):
+        with patch("webagentbench.browsergym_store._now_ms", return_value=1000):
             self.store._claim_next(self.suite, 90, shard=(2, 4))
             self.store._claim_next(self.suite, 1, shard=(3, 4))
         prior = self.path.read_bytes()
         options = {"retry_failed": True, "retry_order": "fewest-failures"}
         with (
-            patch("agentlab.browsergym_store._now_ms", return_value=2000),
+            patch("webagentbench.browsergym_store._now_ms", return_value=2000),
             BrowserGymRunStore(self.path, readonly=True) as reader,
         ):
             selection = reader.preview(limit=1, **options)
@@ -372,7 +372,7 @@ class BrowserGymStoreTests(unittest.TestCase):
     def test_timing_tracks_durable_failure_and_retry_without_changing_the_trace(self):
         self.initialize()
         elapsed = patch(
-            "agentlab.browsergym_store.monotonic_ns", side_effect=[1000, 42000, 50000, 139000]
+            "webagentbench.browsergym_store.monotonic_ns", side_effect=[1000, 42000, 50000, 139000]
         )
         with elapsed:
             with patch.object(
@@ -397,7 +397,7 @@ class BrowserGymStoreTests(unittest.TestCase):
     def test_timing_write_and_outcome_publish_share_one_transaction(self):
         self.initialize()
         with (
-            patch("agentlab.browsergym_store._save_timing", side_effect=ValueError("disk write")),
+            patch("webagentbench.browsergym_store._save_timing", side_effect=ValueError("disk write")),
             self.assertRaisesRegex(ValueError, "disk write"),
         ):
             self.store.run(limit=1)
@@ -412,7 +412,7 @@ class BrowserGymStoreTests(unittest.TestCase):
         self.initialize()
         self.store.import_trace(self.trace)
         with patch(
-            "agentlab.browsergym_store.monotonic_ns", side_effect=[0, 33_000, 33_000, 121_000]
+            "webagentbench.browsergym_store.monotonic_ns", side_effect=[0, 33_000, 33_000, 121_000]
         ):
             with patch.object(
                 self, "execute", side_effect=_BrowserGymCaseError("deadline", "Browser deadline")
@@ -493,7 +493,7 @@ class BrowserGymStoreTests(unittest.TestCase):
         self.store.import_trace(self.trace)
         self.store.cancel(self.store.jobs()["jobs"][2]["job_id"])
         with patch(
-            "agentlab.browsergym_store.monotonic_ns", side_effect=[0, 33_000, 33_000, 121_000]
+            "webagentbench.browsergym_store.monotonic_ns", side_effect=[0, 33_000, 33_000, 121_000]
         ):
             with patch.object(
                 self, "execute", side_effect=_BrowserGymCaseError("deadline", "timeout")
@@ -580,7 +580,7 @@ class BrowserGymStoreTests(unittest.TestCase):
             self.assertEqual(seconds, 60)
             yield SimpleNamespace(version="test-core", execute=execute)
 
-        with patch("agentlab.browsergym_store._BrowserGymWorker", worker):
+        with patch("webagentbench.browsergym_store._BrowserGymWorker", worker):
             receipt = self.store.run(workers=2, limit=2, shard=(0, 2))
         self.assertEqual(receipt, {"claimed": 2, "completed": 2, "discarded": 0})
         self.assertCountEqual(self.executed, [case.case_id for case in self.suite.cases[::2]])
@@ -633,7 +633,7 @@ class BrowserGymStoreTests(unittest.TestCase):
             yield SimpleNamespace(version="test-core", execute=execute)
 
         with (
-            patch("agentlab.browsergym_store._BrowserGymWorker", worker),
+            patch("webagentbench.browsergym_store._BrowserGymWorker", worker),
             patch.object(BrowserGymRunStore, "_record_failure", record_failure),
         ):
             receipt = self.store.run(workers=2, retry_failed=True, retry_order="fewest-failures")
@@ -646,7 +646,7 @@ class BrowserGymStoreTests(unittest.TestCase):
         self.initialize()
         both_claimed = Barrier(2)
         clock_advanced = Barrier(2)
-        deadline_clock = patch("agentlab.browsergym_coordinator.monotonic", return_value=10)
+        deadline_clock = patch("webagentbench.browsergym_coordinator.monotonic", return_value=10)
         with deadline_clock as clock:
 
             @contextmanager
@@ -663,7 +663,7 @@ class BrowserGymStoreTests(unittest.TestCase):
 
                 yield SimpleNamespace(version="test-core", execute=execute)
 
-            with patch("agentlab.browsergym_store._BrowserGymWorker", worker):
+            with patch("webagentbench.browsergym_store._BrowserGymWorker", worker):
                 receipt = self.store.run(workers=2, run_timeout=2)
         self.assertEqual(
             receipt, {"claimed": 2, "completed": 0, "discarded": 2, "run_deadline_reached": True}
@@ -753,7 +753,7 @@ class BrowserGymStoreTests(unittest.TestCase):
         self.assertEqual(self.started, [])
 
 
-@unittest.skipUnless(os.environ.get("AGENTLAB_TEST_BROWSERGYM") == "1", "requires BrowserGym")
+@unittest.skipUnless(os.environ.get("WEBAGENTBENCH_TEST_BROWSERGYM") == "1", "requires BrowserGym")
 class BrowserGymStoreLiveTests(unittest.TestCase):
     def test_browser_deadline_and_native_step_limit_are_recorded_separately(self):
         dataset, plan, suite = _inputs()

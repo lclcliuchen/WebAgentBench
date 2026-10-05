@@ -11,9 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from agentlab import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
-from agentlab.cli import main
-from agentlab.miniwob import (
+from webagentbench import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
+from webagentbench.cli import main
+from webagentbench.miniwob import (
     _FIXED_DEPENDENCIES,
     _ORIGIN,
     TASKS,
@@ -24,7 +24,7 @@ from agentlab.miniwob import (
     _report,
     _route_fixtures,
 )
-from agentlab.model import fingerprint
+from webagentbench.model import fingerprint
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "miniwob" / "suite.json"
 OBSERVATION_EXAMPLE = EXAMPLE.with_name("observation-suite.json")
@@ -242,7 +242,7 @@ class MiniWoBTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "has no case 'unlisted'"):
             replay_miniwob(suite, trace, case_id="unlisted")
         _, targeted = _sample_trace(_case(id="other", seed=73))
-        with patch("agentlab.miniwob.run_miniwob", return_value=targeted) as run:
+        with patch("webagentbench.miniwob.run_miniwob", return_value=targeted) as run:
             repeated = replay_miniwob(
                 suite, trace, case_id="other", rerun=True, assets=Path("html")
             )
@@ -344,12 +344,12 @@ class MiniWoBTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB asset root is opt-in"
+    os.environ.get("WEBAGENTBENCH_MINIWOB_ASSETS"), "pinned MiniWoB asset root is opt-in"
 )
 class OfficialMiniWoBTests(unittest.TestCase):
     def test_actual_six_tasks_record_success_terminal_failure_and_budget(self):
         suite = MiniWoBSuite.load(EXAMPLE)
-        assets = Path(os.environ["AGENTLAB_MINIWOB_ASSETS"])
+        assets = Path(os.environ["WEBAGENTBENCH_MINIWOB_ASSETS"])
         trace = run_miniwob(suite, assets)
         self.assertEqual(
             trace["metrics"],
@@ -375,7 +375,7 @@ class OfficialMiniWoBTests(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "agentlab",
+                    "webagentbench",
                     "benchmark",
                     "miniwob-replay",
                     str(EXAMPLE),
@@ -390,7 +390,7 @@ class OfficialMiniWoBTests(unittest.TestCase):
 
     def test_observation_suite_matches_official_rewards_and_live_replay(self):
         suite = MiniWoBSuite.load(OBSERVATION_EXAMPLE)
-        assets = Path(os.environ["AGENTLAB_MINIWOB_ASSETS"])
+        assets = Path(os.environ["WEBAGENTBENCH_MINIWOB_ASSETS"])
         trace = run_miniwob(suite, assets)
         self.assertEqual(trace["metrics"]["successes"], 7)
         self.assertEqual(trace["metrics"]["terminated"], 8)

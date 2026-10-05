@@ -7,11 +7,11 @@ from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from agentlab import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
-from agentlab._miniwob_canvas import _polygon_sides
-from agentlab._miniwob_views import _read_context, _read_labels
-from agentlab.browser import _TaskError
-from agentlab.miniwob import (
+from webagentbench import MiniWoBAction, MiniWoBSuite, replay_miniwob, run_miniwob
+from webagentbench._miniwob_canvas import _polygon_sides
+from webagentbench._miniwob_views import _read_context, _read_labels
+from webagentbench.browser import _TaskError
+from webagentbench.miniwob import (
     _FIXED_DEPENDENCIES,
     TASKS,
     _act,
@@ -19,7 +19,7 @@ from agentlab.miniwob import (
     _Frame,
     _report,
 )
-from agentlab.model import fingerprint
+from webagentbench.model import fingerprint
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "miniwob" / "exploration-suite.json"
 RUNTIME = {**_FIXED_DEPENDENCIES, "numpy": "2.5.5", "chromium": "160.0.8195.19"}
@@ -120,7 +120,7 @@ class ExplorationStateTests(unittest.TestCase):
                     self.assertEqual(_polygon_sides(rows), sides)
 
     @unittest.skipUnless(
-        os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"
+        os.environ.get("WEBAGENTBENCH_MINIWOB_ASSETS"), "pinned MiniWoB assets unavailable"
     )
     def test_official_rotated_triangle_retains_correct_and_wrong_raw_rewards(self):
         document = _single("count-sides").to_dict()
@@ -128,7 +128,7 @@ class ExplorationStateTests(unittest.TestCase):
         wrong = {"type": "script", "actions": [{"type": "click", "label": "4"}]}
         document["cases"] = [case, {**case, "id": "count-sides-wrong", "policy": wrong}]
         suite = MiniWoBSuite.from_dict(document)
-        trace = run_miniwob(suite, Path(os.environ["AGENTLAB_MINIWOB_ASSETS"]))
+        trace = run_miniwob(suite, Path(os.environ["WEBAGENTBENCH_MINIWOB_ASSETS"]))
         correct, incorrect = trace["episodes"]
         self.assertEqual(correct["initial"]["context"], ["3"])
         self.assertEqual(correct["steps"][0]["action"], {"type": "click", "label": "3"})
@@ -403,12 +403,12 @@ class ExplorationStateTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("AGENTLAB_MINIWOB_ASSETS"), "pinned MiniWoB asset root is opt-in"
+    os.environ.get("WEBAGENTBENCH_MINIWOB_ASSETS"), "pinned MiniWoB asset root is opt-in"
 )
 class OfficialExplorationTests(unittest.TestCase):
     def test_native_exploration_records_real_rewards_and_deterministic_steps(self):
         suite = MiniWoBSuite.load(EXAMPLE)
-        assets = Path(os.environ["AGENTLAB_MINIWOB_ASSETS"])
+        assets = Path(os.environ["WEBAGENTBENCH_MINIWOB_ASSETS"])
         trace = run_miniwob(suite, assets)
         negative = {"count-wrong", "form-wrong", "highlight-wrong"}
         budgets = {"calendar-budget", "menu-budget"}
