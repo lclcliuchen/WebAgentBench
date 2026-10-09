@@ -124,7 +124,7 @@ class BrowserGymProtocolStore(_LeasedStore):
 
     def _load(self):
         if self._format() != (_APPLICATION_ID, _SCHEMA_VERSION):
-            raise ValueError("File is not an WebAgentBench BrowserGym protocol catalog")
+            raise ValueError("File is not a WebAgentBench BrowserGym protocol catalog")
         row = self.connection.execute(
             "SELECT workspace_id, CASE WHEN LENGTH(CAST(definition AS BLOB)) <= ? "
             "THEN definition END AS definition FROM protocol_queue WHERE id = 1",

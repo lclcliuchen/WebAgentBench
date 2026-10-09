@@ -156,7 +156,7 @@ class BrowserGymSuite:
 
     @classmethod
     def load(cls, path: Path):
-        """Load an WebAgentBench BrowserGym suite from local JSON."""
+        """Load a WebAgentBench BrowserGym suite from local JSON."""
         return cls.from_dict(_read_json(path))
 
     @classmethod

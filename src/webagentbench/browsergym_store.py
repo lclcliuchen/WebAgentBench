@@ -330,7 +330,7 @@ class BrowserGymRunStore(_LeasedStore):
 
     def _load_snapshot(self):
         if self._format() not in _FORMATS:
-            raise ValueError("File is not an WebAgentBench BrowserGym store")
+            raise ValueError("File is not a WebAgentBench BrowserGym store")
         row = self.connection.execute(
             "SELECT CASE WHEN LENGTH(CAST(definition AS BLOB)) <= ? THEN definition END AS definition, "
             "workload_id, chromium, runtime_id FROM workload WHERE id = 1",

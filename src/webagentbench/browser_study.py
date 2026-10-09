@@ -534,7 +534,7 @@ class BrowserStudyStore(_LeasedStore):
 
     def _load(self):
         if self._format() != (_APPLICATION_ID, _SCHEMA_VERSION):
-            raise ValueError("File is not an WebAgentBench browser study catalog")
+            raise ValueError("File is not a WebAgentBench browser study catalog")
         row = self.connection.execute(
             "SELECT study_id, CASE WHEN LENGTH(CAST(definition AS BLOB)) <= ? "
             "THEN definition END AS definition FROM study WHERE id = 1",

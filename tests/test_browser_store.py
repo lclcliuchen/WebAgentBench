@@ -74,7 +74,7 @@ class BrowserRunStoreTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "pending tasks"):
                 store.export()
         with ExperimentStore(self.path, readonly=True) as numeric:
-            with self.assertRaisesRegex(ValueError, "not an WebAgentBench v2 store"):
+            with self.assertRaisesRegex(ValueError, "not a WebAgentBench v2 store"):
                 numeric.load_plan()
 
     def test_store_reconstructs_fixture_bytes_after_source_removal(self):

@@ -1,4 +1,4 @@
-"""WebAgentBench v2 command-line interface."""
+"""WebAgentBench command-line interface."""
 
 import argparse
 import os

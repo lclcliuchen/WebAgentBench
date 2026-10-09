@@ -201,7 +201,7 @@ class BrowserRunStore(_LeasedStore):
 
     def _load_snapshot(self):
         if self._format() != (_APPLICATION_ID, _STORE_VERSION):
-            raise ValueError("File is not an WebAgentBench browser store")
+            raise ValueError("File is not a WebAgentBench browser store")
         row = self.connection.execute("SELECT * FROM benchmark WHERE id = 1").fetchone()
         if row is None:
             raise ValueError("Browser store has no run definition")

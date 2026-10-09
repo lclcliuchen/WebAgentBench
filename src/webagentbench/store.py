@@ -267,7 +267,7 @@ class ExperimentStore(_LeasedStore):
 
     def load_plan(self) -> Plan:
         if self._format() != (_APPLICATION_ID, SCHEMA_VERSION):
-            raise ValueError("File is not an WebAgentBench v2 store")
+            raise ValueError("File is not a WebAgentBench v2 store")
         row = self.connection.execute("SELECT plan, plan_id FROM metadata WHERE id = 1").fetchone()
         if row is None:
             raise ValueError("Store has no experiment plan")
