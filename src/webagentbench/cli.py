@@ -240,6 +240,13 @@ def _nonnegative(text):
     return number
 
 
+def _positive(text):
+    number = _nonnegative(text)
+    if number < 1:
+        raise argparse.ArgumentTypeError("expected a positive integer")
+    return number
+
+
 def _configuration(text):
     try:
         value = load_json(text)
@@ -275,6 +282,12 @@ def _parser():
     run.add_argument("store", type=Path)
     run.add_argument("--limit", type=_nonnegative)
     run.add_argument("--retry-failed", action="store_true")
+    run.add_argument(
+        "--batch",
+        type=_positive,
+        default=1,
+        help="claim and commit this many trials per transaction (default: 1)",
+    )
     run.add_argument(
         "--lease-seconds",
         type=_nonnegative,
@@ -2647,6 +2660,7 @@ def main(argv=None):
                         limit=args.limit,
                         retry_failed=args.retry_failed,
                         lease_seconds=args.lease_seconds,
+                        batch_size=args.batch,
                     )
                 elif args.command == "schedule":
                     output = store.schedule()

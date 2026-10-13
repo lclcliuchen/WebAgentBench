@@ -286,11 +286,13 @@ class ExperimentStore(_LeasedStore):
         ):
             raise ValueError(f"Stored trial at position {row['position']} does not match the plan")
 
-    def run(self, *, limit=None, retry_failed=False, lease_seconds=60):
+    def run(self, *, limit=None, retry_failed=False, lease_seconds=60, batch_size=1):
         if limit is not None and (type(limit) is not int or limit < 0):
             raise ValueError("Run limit must be a nonnegative integer")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 86_400:
             raise ValueError("Lease duration must be an integer from 1 to 86400 seconds")
+        if type(batch_size) is not int or batch_size < 1:
+            raise ValueError("Batch size must be a positive integer")
         plan = self.load_plan()
         counts = {"processed": 0, "completed": 0, "failed": 0}
         if limit == 0:
@@ -307,20 +309,68 @@ class ExperimentStore(_LeasedStore):
                     "WHERE state = 'failed'"
                 )
         while limit is None or counts["processed"] < limit:
-            claim = self._claim_next(plan, lease_seconds)
-            if claim is None:
+            take = (
+                batch_size
+                if limit is None
+                else min(batch_size, limit - counts["processed"])
+            )
+            claims = self._claim_batch(plan, lease_seconds, take)
+            if not claims:
                 break
-            trial, token, attempts = claim
             try:
-                state, outcome, passed = _evaluate(plan, trial)
-                committed = self._commit_claim(trial, token, attempts, state, outcome, passed)
+                done = []
+                for trial, token, attempts in claims:
+                    state, outcome, passed = _evaluate(plan, trial)
+                    done.append((trial, token, attempts, state, outcome, passed))
             except BaseException:
-                self._release_claim(trial.position, token)
+                for trial, token, _ in claims:
+                    self._release_claim(trial.position, token)
                 raise
-            if committed:
-                counts["processed"] += 1
-                counts[state] += 1
+            for committed, entry in zip(self._commit_batch(done), done):
+                if committed:
+                    counts["processed"] += 1
+                    counts[entry[3]] += 1
         return counts
+
+    def _claim_batch(self, plan, lease_seconds, count):
+        with self._transaction(write=True):
+            now = _now_ms()
+            rows = self.connection.execute(
+                "SELECT trials.* FROM trials LEFT JOIN worker_leases USING (position) "
+                "WHERE state = 'pending' AND (expires_at_ms IS NULL OR expires_at_ms <= ?) "
+                "ORDER BY position LIMIT ?",
+                (now, count),
+            ).fetchall()
+            claims = []
+            for row in rows:
+                trial = plan.trial_at(row["position"])
+                self._validate_trial(row, trial)
+                token = self._lease_position(trial.position, now + lease_seconds * 1000)
+                claims.append((trial, token, row["attempts"] + 1))
+        return claims
+
+    def _commit_batch(self, done):
+        committed = []
+        with self._transaction(write=True):
+            for trial, token, attempts, state, outcome, passed in done:
+                if not self._delete_claim(trial.position, token):
+                    committed.append(False)
+                    continue
+                updated = self.connection.execute(
+                    "UPDATE trials SET state = ?, attempts = ?, outcome = ?, outcome_hash = ?, passed = ? "
+                    "WHERE position = ? AND state = 'pending' AND attempts = ?",
+                    (
+                        state,
+                        attempts,
+                        json_text(outcome),
+                        _outcome_hash(trial.id, state, attempts, outcome),
+                        passed,
+                        trial.position,
+                        attempts - 1,
+                    ),
+                )
+                committed.append(updated.rowcount == 1)
+        return committed
 
     def _claim_next(self, plan, lease_seconds):
         with self._transaction(write=True):
