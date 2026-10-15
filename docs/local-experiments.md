@@ -27,6 +27,8 @@ Use `webagentbench schedule experiment.sqlite` to inspect counts of pending tria
 
 `run --retry-failed` puts failed executions back in the queue and retains their attempt counts. Older WebAgentBench v2 stores continue to work. Their first new `run` creates the table for worker leases.
 
+`run --batch N` claims up to N pending trials in one write transaction and commits their outcomes together. The default is 1, which keeps one transaction per trial. Larger batches cut commit overhead on local stores while keeping the same lease rules: a trial is still claimed before it is evaluated, and the whole batch is released if an evaluation stops early.
+
 ## Manifest and output
 
 Experiment manifests declare `schema_version: 2`, a name, an evaluator, a matrix, and samples. Each sample has a unique ID, nonempty values, and an expected output. Matrix entries are lists and expand as a Cartesian product. Axis names are sorted. Options and samples retain the order in the manifest.
