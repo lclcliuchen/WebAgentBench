@@ -115,6 +115,28 @@ class StoreTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Outcome checksum"):
                 store.verify()
 
+    def test_repeated_plan_loads_reuse_the_validated_plan(self):
+        with ExperimentStore(self.path, create=True) as store:
+            store.initialize(self.plan)
+            first = store.load_plan()
+            self.assertIs(store.load_plan(), first)
+            original = store.connection.execute(
+                "SELECT plan, plan_id FROM metadata WHERE id = 1"
+            ).fetchone()
+            tampered = json.loads(original["plan"])
+            tampered["name"] = "changed"
+            store.connection.execute(
+                "UPDATE metadata SET plan = ? WHERE id = 1",
+                (json.dumps(tampered, separators=(",", ":")),),
+            )
+            with self.assertRaisesRegex(ValueError, "Stored plan checksum"):
+                store.load_plan()
+            store.connection.execute(
+                "UPDATE metadata SET plan = ?, plan_id = ? WHERE id = 1",
+                (original["plan"], original["plan_id"]),
+            )
+            self.assertIs(store.load_plan(), first)
+
     def test_initialization_is_idempotent_and_guards_foreign_databases(self):
         with ExperimentStore(self.path, create=True) as store:
             self.assertTrue(store.initialize(self.plan))

@@ -3,7 +3,7 @@
 import sqlite3
 import time
 from contextlib import closing, contextmanager, suppress
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 from itertools import zip_longest
 from os import fstat, link
 from os.path import lexists
@@ -271,9 +271,18 @@ class ExperimentStore(_LeasedStore):
         row = self.connection.execute("SELECT plan, plan_id FROM metadata WHERE id = 1").fetchone()
         if row is None:
             raise ValueError("Store has no experiment plan")
+        cached = getattr(self, "_plan_cache", None)
+        if cached is not None:
+            cached_id, cached_plan = cached
+            if (
+                cached_id == row["plan_id"]
+                and sha256(row["plan"].encode("utf-8")).hexdigest() == cached_id
+            ):
+                return cached_plan
         plan = Plan.from_dict(load_json(row["plan"]))
         if row["plan_id"] != plan.id:
             raise ValueError("Stored plan checksum does not match its contents")
+        self._plan_cache = (row["plan_id"], plan)
         return plan
 
     @staticmethod

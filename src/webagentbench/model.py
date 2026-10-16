@@ -5,6 +5,7 @@ import json
 import math
 import statistics
 from dataclasses import dataclass
+from functools import cached_property
 from itertools import product
 from pathlib import Path
 
@@ -172,7 +173,7 @@ class Plan:
             "samples": [sample.to_dict() for sample in self.samples],
         }
 
-    @property
+    @cached_property
     def id(self):
         return fingerprint(self.to_dict())
 

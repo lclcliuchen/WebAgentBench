@@ -54,7 +54,8 @@ webagentbench query experiment.sqlite --sample pair --limit 2 --after-position 2
 
 Python callers can pass `after_position=page[-1]["position"]` to `store.query`
 after each nonempty page. Keep the filters and database the same. Each page
-reads the current database. If workers are still running, an earlier trial can
+reads the current database, and a store instance validates its plan once for
+repeated page reads. If workers are still running, an earlier trial can
 change state after you have passed its position. For a complete export by state,
 query after the run finishes.
 
