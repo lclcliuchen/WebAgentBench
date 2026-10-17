@@ -469,12 +469,18 @@ class ExperimentStore(_LeasedStore):
                 limit if limit is not None else -1,
             ),
         )
+        configurations = {}
         for row in rows:
+            encoded = row["configuration"]
+            configuration = configurations.get(encoded)
+            if configuration is None:
+                configuration = load_json(encoded)
+                configurations[encoded] = configuration
             yield {
                 "position": row["position"],
                 "id": row["id"],
                 "sample_id": row["sample_id"],
-                "configuration": load_json(row["configuration"]),
+                "configuration": configuration.copy(),
                 "state": row["state"],
                 "attempts": row["attempts"],
                 "outcome": None if row["outcome"] is None else load_json(row["outcome"]),

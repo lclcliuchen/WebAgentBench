@@ -137,6 +137,15 @@ class StoreTests(unittest.TestCase):
             )
             self.assertIs(store.load_plan(), first)
 
+    def test_query_returns_independent_configuration_copies(self):
+        with ExperimentStore(self.path, create=True) as store:
+            store.initialize(self.plan)
+            rows = list(store.query())
+            self.assertIsNot(rows[0]["configuration"], rows[1]["configuration"])
+            original = rows[1]["configuration"].copy()
+            rows[0]["configuration"]["method"] = "changed"
+            self.assertEqual(rows[1]["configuration"], original)
+
     def test_initialization_is_idempotent_and_guards_foreign_databases(self):
         with ExperimentStore(self.path, create=True) as store:
             self.assertTrue(store.initialize(self.plan))
