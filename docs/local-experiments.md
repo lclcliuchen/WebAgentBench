@@ -50,7 +50,13 @@ completed numeric example, these commands return positions 0 and 2, then 4 and 6
 ```sh
 webagentbench query experiment.sqlite --sample pair --limit 2
 webagentbench query experiment.sqlite --sample pair --limit 2 --after-position 2
+webagentbench query experiment.sqlite --config '{"method":"sum","scale":2}'
 ```
+
+The `--config` selector follows the same rules as a comparison selector:
+specify each axis with more than one choice. Other filters and position
+paging still apply to the selected configuration cell. Python callers pass
+the dictionary as `store.query(configuration=...)`.
 
 Python callers can pass `after_position=page[-1]["position"]` to `store.query`
 after each nonempty page. Keep the filters and database the same. Each page

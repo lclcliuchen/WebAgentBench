@@ -66,6 +66,35 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(list(store.query(after_position=0, limit=0)), [])
             self.assertEqual(list(store.query(after_position=2**63 - 1)), [])
 
+    def test_query_filters_one_configuration_cell(self):
+        with ExperimentStore(self.path, create=True) as store:
+            store.initialize(self.plan)
+            selector = {"method": "sum", "scale": 2}
+            rows = list(store.query(configuration=selector))
+            self.assertEqual([row["position"] for row in rows], [2, 3])
+            self.assertTrue(
+                all(
+                    row["configuration"]["method"] == "sum"
+                    and row["configuration"]["scale"] == 2
+                    for row in rows
+                )
+            )
+            self.assertEqual(
+                [row["position"] for row in store.query(configuration=selector, after_position=2)],
+                [3],
+            )
+            self.assertEqual(
+                [
+                    row["position"]
+                    for row in store.query(configuration=selector, sample_id="pair")
+                ],
+                [2],
+            )
+            with self.assertRaisesRegex(ValueError, "ambiguous"):
+                list(store.query(configuration={"method": "sum"}))
+            with self.assertRaisesRegex(ValueError, "Unknown configuration"):
+                list(store.query(configuration={"unknown": 1}))
+
     def test_invalid_query_bounds_are_rejected_before_sqlite_binding(self):
         with ExperimentStore(self.path, create=True) as store:
             store.initialize(self.plan)
@@ -181,6 +210,16 @@ class StoreTests(unittest.TestCase):
         self.assertEqual([json.loads(line)["position"] for line in lines.splitlines()], [0, 2])
         page = cli("query", self.path, "--sample", "pair", "--after-position", "2", "--limit", "2")
         self.assertEqual([json.loads(line)["position"] for line in page.splitlines()], [4, 6])
+        selected = cli(
+            "query",
+            self.path,
+            "--config",
+            json.dumps({"method": "sum", "scale": 2}, separators=(",", ":")),
+        )
+        self.assertEqual(
+            [json.loads(line)["position"] for line in selected.splitlines()],
+            [2, 3],
+        )
         report = json.loads(cli("report", self.path))
         self.assertEqual((report["total"], report["completed"], report["passed"]), (8, 8, 3))
         self.assertTrue(json.loads(cli("verify", self.path, "--recompute"))["recomputed"])

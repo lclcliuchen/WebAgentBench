@@ -302,6 +302,12 @@ def _parser():
     query.add_argument("store", type=Path)
     query.add_argument("--state", choices=STATES)
     query.add_argument("--sample")
+    query.add_argument(
+        "--config",
+        type=_configuration,
+        metavar="JSON",
+        help="restrict to one configuration selector",
+    )
     query.add_argument("--limit", type=_nonnegative)
     query.add_argument(
         "--after-position",
@@ -2668,6 +2674,7 @@ def main(argv=None):
                     for row in store.query(
                         state=args.state,
                         sample_id=args.sample,
+                        configuration=args.config,
                         limit=args.limit,
                         after_position=args.after_position,
                     ):

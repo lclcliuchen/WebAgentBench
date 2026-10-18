@@ -448,20 +448,34 @@ class ExperimentStore(_LeasedStore):
             "expired": expired,
         }
 
-    def query(self, *, state=None, sample_id=None, limit=None, after_position=None):
+    def query(
+        self,
+        *,
+        state=None,
+        sample_id=None,
+        configuration=None,
+        limit=None,
+        after_position=None,
+    ):
         """Yield matching trials strictly after the last position read, in plan order."""
-        self.load_plan()
+        plan = self.load_plan()
         if state is not None and state not in STATES:
             raise ValueError("Unknown trial state")
         for name, value in (("limit", limit), ("after_position", after_position)):
             if value is not None and (type(value) is not int or not 0 <= value < 2**63):
                 raise ValueError(f"Query {name} must be a nonnegative integer below 2^63")
+        start, stop = 0, plan.size
+        if configuration is not None:
+            _, positions = plan.select_configuration(configuration)
+            start, stop = positions.start, positions.stop
         rows = self.connection.execute(
-            "SELECT * FROM trials WHERE position > ? "
+            "SELECT * FROM trials WHERE position > ? AND position >= ? AND position < ? "
             "AND (? IS NULL OR state = ?) AND (? IS NULL OR sample_id = ?) "
             "ORDER BY position LIMIT ?",
             (
                 after_position if after_position is not None else -1,
+                start,
+                stop,
                 state,
                 state,
                 sample_id,
