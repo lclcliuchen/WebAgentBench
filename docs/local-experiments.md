@@ -65,6 +65,23 @@ repeated page reads. If workers are still running, an earlier trial can
 change state after you have passed its position. For a complete export by state,
 query after the run finishes.
 
+## Detach a verified copy
+
+Use `checkpoint` to copy an experiment database while workers may be active.
+The copy is verified, has no worker leases, and is written as a standalone
+SQLite file. The printed receipt records the database SHA-256, byte length,
+plan identity, trial count and cleared lease count. Keep the receipt with the
+detached copy.
+
+```sh
+webagentbench checkpoint experiment.sqlite snapshot.sqlite > receipt.json
+webagentbench verify-checkpoint snapshot.sqlite receipt.json
+```
+
+`verify-checkpoint` rejects an active lease, a changed database file, or a
+receipt whose inventory differs from the verified store. In Python call
+`store.checkpoint(path)` and `store.verify_checkpoint(receipt)`.
+
 ## Compare configurations
 
 Compare two configurations from one store or from separate stores with the same evaluator and sample definitions. A configuration selector is a JSON object. Specify a value for each axis with more than one choice. Sample order can differ between stores.

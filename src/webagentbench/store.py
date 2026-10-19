@@ -167,8 +167,11 @@ def _verify_store_checkpoint(store, source, receipt):
         with type(store)(source, readonly=True) as inspector:
             verified = {**inspector.verify(), **actual}
     recorded = {field: value for field, value in receipt.items() if field != "cleared_leases"}
-    if not 0 <= receipt["cleared_leases"] <= verified["cases"] or json_text(recorded) != json_text(
-        verified
+    count = verified.get("cases", verified.get("trials"))
+    if (
+        type(count) is not int
+        or not 0 <= receipt["cleared_leases"] <= count
+        or json_text(recorded) != json_text(verified)
     ):
         raise ValueError("Queue checkpoint receipt differs from the verified database")
     return verified
@@ -232,6 +235,10 @@ class _LeasedStore:
 
 
 class ExperimentStore(_LeasedStore):
+    def __init__(self, path: Path, *, readonly=False, create=False):
+        self._path = Path(path).resolve()
+        super().__init__(self._path, readonly=readonly, create=create)
+
     def initialize(self, plan: Plan) -> bool:
         """Create the plan and all pending trials in a single transaction."""
         with self._transaction(write=True):
@@ -284,6 +291,14 @@ class ExperimentStore(_LeasedStore):
             raise ValueError("Stored plan checksum does not match its contents")
         self._plan_cache = (row["plan_id"], plan)
         return plan
+
+    def checkpoint(self, path: Path) -> dict:
+        """Copy a verified detached store and clear active worker leases."""
+        return _checkpoint_store(ExperimentStore, self._path, path)
+
+    def verify_checkpoint(self, receipt: dict) -> dict:
+        """Verify a detached store against its recorded receipt and inventory."""
+        return _verify_store_checkpoint(self, self._path, receipt)
 
     @staticmethod
     def _validate_trial(row, trial):

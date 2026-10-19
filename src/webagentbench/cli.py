@@ -323,6 +323,16 @@ def _parser():
     )
     verify.add_argument("store", type=Path)
     verify.add_argument("--recompute", action="store_true")
+    checkpoint = commands.add_parser(
+        "checkpoint", help="copy a verified experiment store without active worker leases"
+    )
+    checkpoint.add_argument("store", type=Path)
+    checkpoint.add_argument("output", type=Path)
+    verify_checkpoint = commands.add_parser(
+        "verify-checkpoint", help="verify a detached experiment store and its receipt"
+    )
+    verify_checkpoint.add_argument("store", type=Path)
+    verify_checkpoint.add_argument("receipt", type=Path)
     compare = commands.add_parser("compare", help="compare two configurations on matched samples")
     compare.add_argument("baseline", type=Path)
     compare.add_argument("candidate", type=Path)
@@ -2680,6 +2690,12 @@ def main(argv=None):
                     ):
                         print(json_text(row))
                     return 0
+                elif args.command == "checkpoint":
+                    output = store.checkpoint(args.output)
+                elif args.command == "verify-checkpoint":
+                    output = store.verify_checkpoint(
+                        _read_json(args.receipt, _CHECKPOINT_RECEIPT_BYTES)
+                    )
                 elif args.command == "report":
                     output = store.report()
                 else:

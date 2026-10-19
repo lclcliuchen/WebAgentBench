@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
 
@@ -94,6 +95,29 @@ class StoreTests(unittest.TestCase):
                 list(store.query(configuration={"method": "sum"}))
             with self.assertRaisesRegex(ValueError, "Unknown configuration"):
                 list(store.query(configuration={"unknown": 1}))
+
+    def test_checkpoint_detaches_store_and_verifies_its_receipt(self):
+        output = self.path.with_name("snapshot.sqlite")
+        with ExperimentStore(self.path, create=True) as store:
+            store.initialize(self.plan)
+            store.run(limit=4)
+            store._claim_batch(store.load_plan(), 60, 1)
+            receipt = store.checkpoint(output)
+            self.assertEqual(receipt["trials"], 8)
+            self.assertEqual(receipt["cleared_leases"], 1)
+            self.assertEqual(
+                receipt["database_sha256"], sha256(output.read_bytes()).hexdigest()
+            )
+            self.assertEqual(store.schedule()["leased"], 1)
+        with ExperimentStore(output) as restored:
+            self.assertEqual(restored.schedule()["leased"], 0)
+            verified = restored.verify_checkpoint(receipt)
+            self.assertEqual(verified["plan_id"], self.plan.id)
+            with self.assertRaisesRegex(ValueError, "receipt differs from the verified database"):
+                restored.verify_checkpoint(dict(receipt, trials=7))
+            self.assertEqual(restored.run()["processed"], 4)
+            with self.assertRaisesRegex(ValueError, "checksum differs from the saved database"):
+                restored.verify_checkpoint(receipt)
 
     def test_invalid_query_bounds_are_rejected_before_sqlite_binding(self):
         with ExperimentStore(self.path, create=True) as store:
@@ -223,3 +247,10 @@ class StoreTests(unittest.TestCase):
         report = json.loads(cli("report", self.path))
         self.assertEqual((report["total"], report["completed"], report["passed"]), (8, 8, 3))
         self.assertTrue(json.loads(cli("verify", self.path, "--recompute"))["recomputed"])
+        snapshot = self.path.with_name("cli-checkpoint.sqlite")
+        receipt = json.loads(cli("checkpoint", self.path, snapshot))
+        receipt_path = self.path.with_name("cli-receipt.json")
+        receipt_path.write_text(json.dumps(receipt))
+        verified = json.loads(cli("verify-checkpoint", snapshot, receipt_path))
+        self.assertEqual(verified["database_sha256"], receipt["database_sha256"])
+        self.assertEqual(verified["trials"], 8)
