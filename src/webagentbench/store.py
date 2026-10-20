@@ -11,7 +11,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from .model import SCHEMA_VERSION, Plan, evaluate, fingerprint, json_text, load_json
+from .model import (
+    SCHEMA_VERSION,
+    Plan,
+    configuration_text,
+    evaluate,
+    fingerprint,
+    json_text,
+    load_json,
+)
 
 _APPLICATION_ID = 0x414C5632  # ALV2
 STATES = ("pending", "completed", "failed")
@@ -304,7 +312,7 @@ class ExperimentStore(_LeasedStore):
     def _validate_trial(row, trial):
         if (row["id"], row["configuration"], row["sample_id"], row["position"]) != (
             trial.id,
-            json_text(trial.configuration),
+            configuration_text(trial.configuration),
             trial.sample.id,
             trial.position,
         ):

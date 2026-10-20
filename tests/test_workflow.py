@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from webagentbench import ExperimentStore, Plan
-from webagentbench.model import evaluate, load_json
+from webagentbench.model import evaluate, fingerprint, load_json
 
 ROOT = Path(__file__).resolve().parents[1]
 NUMERIC = ROOT / "examples" / "numeric.json"
@@ -29,6 +29,20 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(len({trial.id for trial in trials}), plan.size)
         self.assertEqual(trials, list(equivalent.trials()))
         self.assertEqual(trials, [plan.trial_at(index) for index in range(plan.size)])
+
+    def test_trial_identity_matches_canonical_fingerprint(self):
+        for path in (NUMERIC, LABELS):
+            plan = Plan.load(path)
+            for trial in plan.trials():
+                expected = fingerprint(
+                    {
+                        "schema_version": 2,
+                        "evaluator": plan.evaluator,
+                        "configuration": trial.configuration,
+                        "sample": trial.sample.to_dict(),
+                    }
+                )
+                self.assertEqual(trial.id, expected)
 
     def test_validation_rejects_ambiguous_axis_values_and_json_keys(self):
         data = Plan.load(NUMERIC).to_dict()

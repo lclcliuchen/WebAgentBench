@@ -5,7 +5,7 @@ import json
 import math
 import statistics
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, lru_cache
 from itertools import product
 from pathlib import Path
 
@@ -110,6 +110,23 @@ class Trial:
         }
 
 
+@lru_cache(maxsize=4096)
+def _configuration_json(items):
+    return json_text(dict(items))
+
+
+@lru_cache(maxsize=65536)
+def _sample_json(sample):
+    return json_text(sample.to_dict())
+
+
+def configuration_text(configuration):
+    try:
+        return _configuration_json(tuple(configuration.items()))
+    except TypeError:
+        return json_text(configuration)
+
+
 @dataclass(frozen=True)
 class Plan:
     name: str
@@ -177,6 +194,10 @@ class Plan:
     def id(self):
         return fingerprint(self.to_dict())
 
+    @cached_property
+    def _evaluator_json(self):
+        return json_text(self.evaluator)
+
     @property
     def size(self):
         return math.prod(len(values) for _, values in self.matrix) * len(self.samples)
@@ -191,14 +212,18 @@ class Plan:
                 position += 1
 
     def make_trial(self, position, configuration, sample):
-        trial_id = fingerprint(
-            {
-                "schema_version": SCHEMA_VERSION,
-                "evaluator": self.evaluator,
-                "configuration": configuration,
-                "sample": sample.to_dict(),
-            }
+        payload = (
+            '{"configuration":'
+            + configuration_text(configuration)
+            + ',"evaluator":'
+            + self._evaluator_json
+            + ',"sample":'
+            + _sample_json(sample)
+            + ',"schema_version":'
+            + str(SCHEMA_VERSION)
+            + "}"
         )
+        trial_id = hashlib.sha256(payload.encode("ascii")).hexdigest()
         return Trial(position, trial_id, configuration.copy(), sample)
 
     def trial_at(self, position):
