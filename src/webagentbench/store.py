@@ -5,11 +5,10 @@ import time
 from contextlib import closing, contextmanager, suppress
 from hashlib import file_digest, sha256
 from itertools import zip_longest
-from os import fstat, link
+from os import fstat, link, urandom
 from os.path import lexists
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from uuid import uuid4
 
 from .model import (
     SCHEMA_VERSION,
@@ -219,7 +218,7 @@ class _LeasedStore:
         return app_id, version
 
     def _lease_position(self, position, expires_at_ms):
-        token = uuid4().hex
+        token = urandom(16).hex()
         self.connection.execute(
             "INSERT INTO worker_leases (position, token, expires_at_ms) VALUES (?, ?, ?) "
             "ON CONFLICT (position) DO UPDATE SET token = excluded.token, "
@@ -377,8 +376,17 @@ class ExperimentStore(_LeasedStore):
             for row in rows:
                 trial = plan.trial_at(row["position"])
                 self._validate_trial(row, trial)
-                token = self._lease_position(trial.position, now + lease_seconds * 1000)
-                claims.append((trial, token, row["attempts"] + 1))
+                claims.append((trial, urandom(16).hex(), row["attempts"] + 1))
+            expires_at_ms = now + lease_seconds * 1000
+            self.connection.executemany(
+                "INSERT INTO worker_leases (position, token, expires_at_ms) VALUES (?, ?, ?) "
+                "ON CONFLICT (position) DO UPDATE SET token = excluded.token, "
+                "expires_at_ms = excluded.expires_at_ms",
+                (
+                    (trial.position, token, expires_at_ms)
+                    for trial, token, _ in claims
+                ),
+            )
         return claims
 
     def _commit_batch(self, done):
