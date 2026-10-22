@@ -44,6 +44,15 @@ class PlanTests(unittest.TestCase):
                 )
                 self.assertEqual(trial.id, expected)
 
+    def test_trial_at_returns_independent_configuration_copies(self):
+        plan = Plan.load(NUMERIC)
+        first = plan.trial_at(0)
+        second = plan.trial_at(1)
+        self.assertIsNot(first.configuration, second.configuration)
+        first.configuration["method"] = "changed"
+        self.assertNotEqual(second.configuration["method"], "changed")
+        self.assertEqual(plan.trial_at(0).configuration, second.configuration)
+
     def test_validation_rejects_ambiguous_axis_values_and_json_keys(self):
         data = Plan.load(NUMERIC).to_dict()
         data["matrix"]["scale"] = [1, 1.0]

@@ -198,7 +198,7 @@ class Plan:
     def _evaluator_json(self):
         return json_text(self.evaluator)
 
-    @property
+    @cached_property
     def size(self):
         return math.prod(len(values) for _, values in self.matrix) * len(self.samples)
 
@@ -230,10 +230,16 @@ class Plan:
         if not 0 <= position < self.size:
             raise ValueError(f"Trial position {position} is outside the plan")
         grid, sample = divmod(position, len(self.samples))
-        configuration = {}
-        for name, values in reversed(self.matrix):
-            grid, index = divmod(grid, len(values))
-            configuration[name] = values[index]
+        cached = self.__dict__.get("_trial_configuration")
+        if cached is not None and cached[0] == grid:
+            configuration = cached[1]
+        else:
+            remaining = grid
+            configuration = {}
+            for name, values in reversed(self.matrix):
+                remaining, index = divmod(remaining, len(values))
+                configuration[name] = values[index]
+            self.__dict__["_trial_configuration"] = (grid, configuration)
         return self.make_trial(position, configuration, self.samples[sample])
 
     def select_configuration(self, selector=None):
