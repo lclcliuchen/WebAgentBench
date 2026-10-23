@@ -485,6 +485,7 @@ class ExperimentStore(_LeasedStore):
         state=None,
         sample_id=None,
         configuration=None,
+        passed=None,
         limit=None,
         after_position=None,
     ):
@@ -492,6 +493,8 @@ class ExperimentStore(_LeasedStore):
         plan = self.load_plan()
         if state is not None and state not in STATES:
             raise ValueError("Unknown trial state")
+        if passed is not None and type(passed) is not bool:
+            raise ValueError("Query passed must be a boolean")
         for name, value in (("limit", limit), ("after_position", after_position)):
             if value is not None and (type(value) is not int or not 0 <= value < 2**63):
                 raise ValueError(f"Query {name} must be a nonnegative integer below 2^63")
@@ -499,9 +502,11 @@ class ExperimentStore(_LeasedStore):
         if configuration is not None:
             _, positions = plan.select_configuration(configuration)
             start, stop = positions.start, positions.stop
+        passed_value = None if passed is None else int(passed)
         rows = self.connection.execute(
             "SELECT * FROM trials WHERE position > ? AND position >= ? AND position < ? "
             "AND (? IS NULL OR state = ?) AND (? IS NULL OR sample_id = ?) "
+            "AND (? IS NULL OR passed = ?) "
             "ORDER BY position LIMIT ?",
             (
                 after_position if after_position is not None else -1,
@@ -511,6 +516,8 @@ class ExperimentStore(_LeasedStore):
                 state,
                 sample_id,
                 sample_id,
+                passed_value,
+                passed_value,
                 limit if limit is not None else -1,
             ),
         )

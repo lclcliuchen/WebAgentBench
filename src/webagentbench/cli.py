@@ -247,6 +247,14 @@ def _positive(text):
     return number
 
 
+def _boolean(text):
+    if text == "true":
+        return True
+    if text == "false":
+        return False
+    raise argparse.ArgumentTypeError("expected true or false")
+
+
 def _configuration(text):
     try:
         value = load_json(text)
@@ -302,6 +310,12 @@ def _parser():
     query.add_argument("store", type=Path)
     query.add_argument("--state", choices=STATES)
     query.add_argument("--sample")
+    query.add_argument(
+        "--passed",
+        type=_boolean,
+        metavar="true|false",
+        help="restrict completed trials by pass outcome",
+    )
     query.add_argument(
         "--config",
         type=_configuration,
@@ -2685,6 +2699,7 @@ def main(argv=None):
                         state=args.state,
                         sample_id=args.sample,
                         configuration=args.config,
+                        passed=args.passed,
                         limit=args.limit,
                         after_position=args.after_position,
                     ):

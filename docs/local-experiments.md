@@ -58,6 +58,10 @@ specify each axis with more than one choice. Other filters and position
 paging still apply to the selected configuration cell. Python callers pass
 the dictionary as `store.query(configuration=...)`.
 
+Use `--passed true` or `--passed false` to select completed outcomes by their
+stored pass flag; pending trials are excluded. Python callers pass
+`passed=True` or `passed=False` to `store.query`.
+
 Python callers can pass `after_position=page[-1]["position"]` to `store.query`
 after each nonempty page. Keep the filters and database the same. Each page
 reads the current database, and a store instance validates its plan once for

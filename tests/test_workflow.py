@@ -119,6 +119,36 @@ class StoreTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unknown configuration"):
                 list(store.query(configuration={"unknown": 1}))
 
+    def test_query_filters_completed_outcomes_by_pass_flag(self):
+        with ExperimentStore(self.path, create=True) as store:
+            store.initialize(self.plan)
+            store.run()
+            passed = list(store.query(passed=True))
+            failed = list(store.query(passed=False))
+            self.assertEqual((len(passed), len(failed)), (3, 5))
+            self.assertTrue(
+                all(
+                    row["state"] == "completed" and row["outcome"]["passed"] is True
+                    for row in passed
+                )
+            )
+            self.assertTrue(
+                all(
+                    row["state"] == "completed" and row["outcome"]["passed"] is False
+                    for row in failed
+                )
+            )
+            self.assertEqual(
+                [row["position"] for row in store.query(passed=True, sample_id="pair")],
+                [row["position"] for row in passed if row["sample_id"] == "pair"],
+            )
+            for value in (0, 1, "true"):
+                with (
+                    self.subTest(value=value),
+                    self.assertRaisesRegex(ValueError, "passed"),
+                ):
+                    list(store.query(passed=value))
+
     def test_checkpoint_detaches_store_and_verifies_its_receipt(self):
         output = self.path.with_name("snapshot.sqlite")
         with ExperimentStore(self.path, create=True) as store:
@@ -267,6 +297,17 @@ class StoreTests(unittest.TestCase):
             [json.loads(line)["position"] for line in selected.splitlines()],
             [2, 3],
         )
+        passed = [
+            json.loads(line)
+            for line in cli("query", self.path, "--passed", "true").splitlines()
+        ]
+        failed = [
+            json.loads(line)
+            for line in cli("query", self.path, "--passed", "false").splitlines()
+        ]
+        self.assertEqual((len(passed), len(failed)), (3, 5))
+        self.assertTrue(all(row["outcome"]["passed"] is True for row in passed))
+        self.assertTrue(all(row["outcome"]["passed"] is False for row in failed))
         report = json.loads(cli("report", self.path))
         self.assertEqual((report["total"], report["completed"], report["passed"]), (8, 8, 3))
         self.assertTrue(json.loads(cli("verify", self.path, "--recompute"))["recomputed"])
