@@ -563,6 +563,18 @@ class ExperimentStore(_LeasedStore):
             for metric in ("total", "pending", "completed", "failed", "passed"):
                 report[metric] += summary[metric]
             report["groups"].append(summary)
+        failures = {}
+        for (encoded,) in self.connection.execute(
+            "SELECT outcome FROM trials WHERE state = 'failed'"
+        ):
+            error = load_json(encoded)["error"]
+            failures[error] = failures.get(error, 0) + 1
+        report["failed_errors"] = [
+            {"error": error, "count": count}
+            for error, count in sorted(
+                failures.items(), key=lambda item: (-item[1], item[0])
+            )
+        ]
         return report
 
     def verify(self, *, recompute=False):

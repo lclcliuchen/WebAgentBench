@@ -208,6 +208,29 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(next(store.query(state="failed"))["attempts"], 2)
             store.verify(recompute=True)
 
+    def test_report_groups_failed_outcomes_by_error(self):
+        with ExperimentStore(self.path, create=True) as store:
+            store.initialize(self.plan)
+            outcomes = [
+                ("failed", {"error": "boom"}, None),
+                ("failed", {"error": "other"}, None),
+                ("failed", {"error": "boom"}, None),
+            ]
+            with patch("webagentbench.store._evaluate", side_effect=outcomes):
+                counts = store.run(limit=3)
+            self.assertEqual(
+                counts, {"processed": 3, "completed": 0, "failed": 3}
+            )
+            report = store.report()
+            self.assertEqual(report["failed"], 3)
+            self.assertEqual(
+                report["failed_errors"],
+                [
+                    {"error": "boom", "count": 2},
+                    {"error": "other", "count": 1},
+                ],
+            )
+
     def test_checksum_verification_rejects_an_edited_outcome(self):
         with ExperimentStore(self.path, create=True) as store:
             store.initialize(self.plan)

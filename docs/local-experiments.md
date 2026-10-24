@@ -40,7 +40,7 @@ Experiment manifests declare `schema_version: 2`, a name, an evaluator, a matrix
 
 The numeric evaluator defaults to `sum` with unit scale and zero absolute tolerance. The label evaluator defaults to case-sensitive majority voting and resolves ties by first appearance. Arithmetic errors produce a failed execution. A valid result that differs from the expected output is completed with `passed: false`.
 
-`query` emits JSON Lines. `report` gives totals and per-configuration counts. `verify` checks SQLite integrity, the saved plan, trial identities, and outcome checksums. The `--recompute` option also runs each completed or failed evaluation again against its stored sample.
+`query` emits JSON Lines. `report` gives totals and per-configuration counts, plus `failed_errors` grouping failed outcomes by error message. `verify` checks SQLite integrity, the saved plan, trial identities, and outcome checksums. The `--recompute` option also runs each completed or failed evaluation again against its stored sample.
 
 ## Resume a query
 
