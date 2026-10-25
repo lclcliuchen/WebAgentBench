@@ -317,6 +317,10 @@ def _parser():
         help="restrict completed trials by pass outcome",
     )
     query.add_argument(
+        "--error",
+        help="restrict failed trials by exact error message",
+    )
+    query.add_argument(
         "--config",
         type=_configuration,
         metavar="JSON",
@@ -2700,6 +2704,7 @@ def main(argv=None):
                         sample_id=args.sample,
                         configuration=args.config,
                         passed=args.passed,
+                        error=args.error,
                         limit=args.limit,
                         after_position=args.after_position,
                     ):

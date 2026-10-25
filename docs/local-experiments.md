@@ -60,7 +60,9 @@ the dictionary as `store.query(configuration=...)`.
 
 Use `--passed true` or `--passed false` to select completed outcomes by their
 stored pass flag; pending trials are excluded. Python callers pass
-`passed=True` or `passed=False` to `store.query`.
+`passed=True` or `passed=False` to `store.query`. Use `--error` with an exact
+error message from `report`'s `failed_errors` to select the failed trials that
+recorded that message; Python callers pass `error="..."` to `store.query`.
 
 Python callers can pass `after_position=page[-1]["position"]` to `store.query`
 after each nonempty page. Keep the filters and database the same. Each page

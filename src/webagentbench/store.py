@@ -486,6 +486,7 @@ class ExperimentStore(_LeasedStore):
         sample_id=None,
         configuration=None,
         passed=None,
+        error=None,
         limit=None,
         after_position=None,
     ):
@@ -495,6 +496,8 @@ class ExperimentStore(_LeasedStore):
             raise ValueError("Unknown trial state")
         if passed is not None and type(passed) is not bool:
             raise ValueError("Query passed must be a boolean")
+        if error is not None and not isinstance(error, str):
+            raise ValueError("Query error must be a string")
         for name, value in (("limit", limit), ("after_position", after_position)):
             if value is not None and (type(value) is not int or not 0 <= value < 2**63):
                 raise ValueError(f"Query {name} must be a nonnegative integer below 2^63")
@@ -503,10 +506,12 @@ class ExperimentStore(_LeasedStore):
             _, positions = plan.select_configuration(configuration)
             start, stop = positions.start, positions.stop
         passed_value = None if passed is None else int(passed)
+        error_output = None if error is None else json_text({"error": error})
         rows = self.connection.execute(
             "SELECT * FROM trials WHERE position > ? AND position >= ? AND position < ? "
             "AND (? IS NULL OR state = ?) AND (? IS NULL OR sample_id = ?) "
             "AND (? IS NULL OR passed = ?) "
+            "AND (? IS NULL OR (state = 'failed' AND outcome = ?)) "
             "ORDER BY position LIMIT ?",
             (
                 after_position if after_position is not None else -1,
@@ -518,6 +523,8 @@ class ExperimentStore(_LeasedStore):
                 sample_id,
                 passed_value,
                 passed_value,
+                error_output,
+                error_output,
                 limit if limit is not None else -1,
             ),
         )
@@ -564,11 +571,11 @@ class ExperimentStore(_LeasedStore):
                 report[metric] += summary[metric]
             report["groups"].append(summary)
         failures = {}
-        for (encoded,) in self.connection.execute(
-            "SELECT outcome FROM trials WHERE state = 'failed'"
+        for encoded, count in self.connection.execute(
+            "SELECT outcome, COUNT(*) FROM trials WHERE state = 'failed' GROUP BY outcome"
         ):
             error = load_json(encoded)["error"]
-            failures[error] = failures.get(error, 0) + 1
+            failures[error] = failures.get(error, 0) + count
         report["failed_errors"] = [
             {"error": error, "count": count}
             for error, count in sorted(

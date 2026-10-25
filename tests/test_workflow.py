@@ -5,11 +5,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 from webagentbench import ExperimentStore, Plan
+from webagentbench.cli import main
 from webagentbench.model import evaluate, fingerprint, load_json
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -148,6 +151,53 @@ class StoreTests(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, "passed"),
                 ):
                     list(store.query(passed=value))
+
+    def test_query_filters_failed_outcomes_by_error(self):
+        outcomes = [
+            ("failed", {"error": "boom"}, None),
+            ("failed", {"error": "other"}, None),
+            ("failed", {"error": "boom"}, None),
+        ]
+        with ExperimentStore(self.path, create=True) as store:
+            store.initialize(self.plan)
+            with patch("webagentbench.store._evaluate", side_effect=outcomes):
+                store.run(limit=3)
+            boom = list(store.query(error="boom"))
+            self.assertEqual([row["position"] for row in boom], [0, 2])
+            self.assertTrue(
+                all(
+                    row["state"] == "failed"
+                    and row["outcome"] == {"error": "boom"}
+                    for row in boom
+                )
+            )
+            self.assertEqual(
+                [row["position"] for row in store.query(error="other")], [1]
+            )
+            self.assertEqual(list(store.query(error="missing")), [])
+            self.assertEqual(list(store.query(state="completed", error="boom")), [])
+            self.assertEqual(
+                [row["position"] for row in store.query(error="boom", limit=1)], [0]
+            )
+            self.assertEqual(
+                [
+                    row["position"]
+                    for row in store.query(error="boom", after_position=0)
+                ],
+                [2],
+            )
+            for value in (0, True, []):
+                with (
+                    self.subTest(value=value),
+                    self.assertRaisesRegex(ValueError, "error"),
+                ):
+                    list(store.query(error=value))
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(main(["query", str(self.path), "--error", "boom"]), 0)
+        self.assertEqual(
+            [json.loads(line)["position"] for line in output.getvalue().splitlines()],
+            [0, 2],
+        )
 
     def test_checkpoint_detaches_store_and_verifies_its_receipt(self):
         output = self.path.with_name("snapshot.sqlite")
