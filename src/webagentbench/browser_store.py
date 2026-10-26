@@ -99,8 +99,14 @@ def _browser_id(configuration_id, version):
     )
 
 
-def _saved_hash(job_id, browser_id, state, attempts, outcome):
-    return _outcome_hash(fingerprint([job_id, browser_id]), state, attempts, outcome)
+def _saved_hash(job_id, browser_id, state, attempts, outcome, *, outcome_text=None):
+    return _outcome_hash(
+        fingerprint([job_id, browser_id]),
+        state,
+        attempts,
+        outcome,
+        outcome_text=outcome_text,
+    )
 
 
 def _validate_shard(shard):
@@ -298,6 +304,7 @@ class BrowserRunStore(_LeasedStore):
         with self._transaction(write=True):
             if not self._delete_claim(claim.position, claim.token):
                 return False
+            outcome_text = json_text(outcome)
             return (
                 self.connection.execute(
                     "UPDATE tasks SET state = ?, attempts = ?, outcome = ?, outcome_hash = ? "
@@ -306,8 +313,15 @@ class BrowserRunStore(_LeasedStore):
                     (
                         state,
                         claim.attempts,
-                        json_text(outcome),
-                        _saved_hash(claim.job_id, browser_id, state, claim.attempts, outcome),
+                        outcome_text,
+                        _saved_hash(
+                            claim.job_id,
+                            browser_id,
+                            state,
+                            claim.attempts,
+                            outcome,
+                            outcome_text=outcome_text,
+                        ),
                         claim.position,
                         claim.job_id,
                         claim.attempts - 1,

@@ -13,7 +13,8 @@ from unittest.mock import patch
 
 from webagentbench import ExperimentStore, Plan
 from webagentbench.cli import main
-from webagentbench.model import evaluate, fingerprint, load_json
+from webagentbench.model import evaluate, fingerprint, json_text, load_json
+from webagentbench.store import _outcome_hash
 
 ROOT = Path(__file__).resolve().parents[1]
 NUMERIC = ROOT / "examples" / "numeric.json"
@@ -280,6 +281,35 @@ class StoreTests(unittest.TestCase):
                     {"error": "other", "count": 1},
                 ],
             )
+
+    def test_outcome_checksum_matches_canonical_payload(self):
+        cases = [
+            ("trial-id", "completed", 1, {"observed": 1.5, "passed": True}),
+            ("trial-id", "failed", 2, {"error": "boom \u00e9"}),
+        ]
+        for trial_id, state, attempts, outcome in cases:
+            expected = fingerprint(
+                {
+                    "trial": trial_id,
+                    "state": state,
+                    "attempts": attempts,
+                    "outcome": outcome,
+                }
+            )
+            with self.subTest(state=state):
+                self.assertEqual(
+                    _outcome_hash(trial_id, state, attempts, outcome), expected
+                )
+                self.assertEqual(
+                    _outcome_hash(
+                        trial_id,
+                        state,
+                        attempts,
+                        outcome,
+                        outcome_text=json_text(outcome),
+                    ),
+                    expected,
+                )
 
     def test_checksum_verification_rejects_an_edited_outcome(self):
         with ExperimentStore(self.path, create=True) as store:

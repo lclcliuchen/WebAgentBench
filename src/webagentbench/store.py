@@ -15,7 +15,6 @@ from .model import (
     Plan,
     configuration_text,
     evaluate,
-    fingerprint,
     json_text,
     load_json,
 )
@@ -71,10 +70,20 @@ def _evaluate(plan, trial):
     return "completed", {"observed": observed, "passed": passed}, int(passed)
 
 
-def _outcome_hash(trial_id, state, attempts, outcome):
-    return fingerprint(
-        {"trial": trial_id, "state": state, "attempts": attempts, "outcome": outcome}
+def _outcome_hash(trial_id, state, attempts, outcome, *, outcome_text=None):
+    encoded = json_text(outcome) if outcome_text is None else outcome_text
+    payload = (
+        '{"attempts":'
+        + str(attempts)
+        + ',"outcome":'
+        + encoded
+        + ',"state":'
+        + json_text(state)
+        + ',"trial":'
+        + json_text(trial_id)
+        + "}"
     )
+    return sha256(payload.encode("ascii")).hexdigest()
 
 
 def _sqlite_files(path):
@@ -396,14 +405,21 @@ class ExperimentStore(_LeasedStore):
                 if not self._delete_claim(trial.position, token):
                     committed.append(False)
                     continue
+                outcome_text = json_text(outcome)
                 updated = self.connection.execute(
                     "UPDATE trials SET state = ?, attempts = ?, outcome = ?, outcome_hash = ?, passed = ? "
                     "WHERE position = ? AND state = 'pending' AND attempts = ?",
                     (
                         state,
                         attempts,
-                        json_text(outcome),
-                        _outcome_hash(trial.id, state, attempts, outcome),
+                        outcome_text,
+                        _outcome_hash(
+                            trial.id,
+                            state,
+                            attempts,
+                            outcome,
+                            outcome_text=outcome_text,
+                        ),
                         passed,
                         trial.position,
                         attempts - 1,
@@ -432,14 +448,21 @@ class ExperimentStore(_LeasedStore):
         with self._transaction(write=True):
             if not self._delete_claim(trial.position, token):
                 return False
+            outcome_text = json_text(outcome)
             updated = self.connection.execute(
                 "UPDATE trials SET state = ?, attempts = ?, outcome = ?, outcome_hash = ?, passed = ? "
                 "WHERE position = ? AND state = 'pending' AND attempts = ?",
                 (
                     state,
                     attempts,
-                    json_text(outcome),
-                    _outcome_hash(trial.id, state, attempts, outcome),
+                    outcome_text,
+                    _outcome_hash(
+                        trial.id,
+                        state,
+                        attempts,
+                        outcome,
+                        outcome_text=outcome_text,
+                    ),
                     passed,
                     trial.position,
                     attempts - 1,
