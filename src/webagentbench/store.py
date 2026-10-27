@@ -296,16 +296,13 @@ class ExperimentStore(_LeasedStore):
             raise ValueError("Store has no experiment plan")
         cached = getattr(self, "_plan_cache", None)
         if cached is not None:
-            cached_id, cached_plan = cached
-            if (
-                cached_id == row["plan_id"]
-                and sha256(row["plan"].encode("utf-8")).hexdigest() == cached_id
-            ):
+            cached_id, cached_text, cached_plan = cached
+            if cached_id == row["plan_id"] and cached_text == row["plan"]:
                 return cached_plan
         plan = Plan.from_dict(load_json(row["plan"]))
         if row["plan_id"] != plan.id:
             raise ValueError("Stored plan checksum does not match its contents")
-        self._plan_cache = (row["plan_id"], plan)
+        self._plan_cache = (row["plan_id"], row["plan"], plan)
         return plan
 
     def checkpoint(self, path: Path) -> dict:
