@@ -207,14 +207,17 @@ class Plan:
         position = 0
         for values in product(*axes):
             configuration = dict(zip(names, values))
+            configuration_json = configuration_text(configuration)
             for sample in self.samples:
-                yield self.make_trial(position, configuration, sample)
+                yield self._make_trial(
+                    position, configuration, configuration_json, sample
+                )
                 position += 1
 
-    def make_trial(self, position, configuration, sample):
+    def _make_trial(self, position, configuration, configuration_json, sample):
         payload = (
             '{"configuration":'
-            + configuration_text(configuration)
+            + configuration_json
             + ',"evaluator":'
             + self._evaluator_json
             + ',"sample":'
@@ -226,21 +229,33 @@ class Plan:
         trial_id = hashlib.sha256(payload.encode("ascii")).hexdigest()
         return Trial(position, trial_id, configuration.copy(), sample)
 
+    def make_trial(self, position, configuration, sample):
+        return self._make_trial(
+            position, configuration, configuration_text(configuration), sample
+        )
+
     def trial_at(self, position):
         if not 0 <= position < self.size:
             raise ValueError(f"Trial position {position} is outside the plan")
         grid, sample = divmod(position, len(self.samples))
         cached = self.__dict__.get("_trial_configuration")
         if cached is not None and cached[0] == grid:
-            configuration = cached[1]
+            configuration, configuration_json = cached[1], cached[2]
         else:
             remaining = grid
             configuration = {}
             for name, values in reversed(self.matrix):
                 remaining, index = divmod(remaining, len(values))
                 configuration[name] = values[index]
-            self.__dict__["_trial_configuration"] = (grid, configuration)
-        return self.make_trial(position, configuration, self.samples[sample])
+            configuration_json = configuration_text(configuration)
+            self.__dict__["_trial_configuration"] = (
+                grid,
+                configuration,
+                configuration_json,
+            )
+        return self._make_trial(
+            position, configuration, configuration_json, self.samples[sample]
+        )
 
     def select_configuration(self, selector=None):
         """Resolve a partial selector to exactly one configuration and its trial positions."""

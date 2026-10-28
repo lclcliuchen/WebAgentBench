@@ -621,7 +621,11 @@ class ExperimentStore(_LeasedStore):
         self._validate_trial(row, trial)
         state = row["state"]
         if state == "pending":
-            if any(row[column] is not None for column in ("outcome", "outcome_hash", "passed")):
+            if (
+                row["outcome"] is not None
+                or row["outcome_hash"] is not None
+                or row["passed"] is not None
+            ):
                 raise ValueError(f"Invalid pending record at position {trial.position}")
             return None
         if state not in STATES:
