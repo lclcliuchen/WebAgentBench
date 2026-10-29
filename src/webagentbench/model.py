@@ -202,17 +202,31 @@ class Plan:
     def size(self):
         return math.prod(len(values) for _, values in self.matrix) * len(self.samples)
 
-    def trials(self):
+    def _trial_records(self):
         names, axes = zip(*self.matrix)
         position = 0
         for values in product(*axes):
             configuration = dict(zip(names, values))
             configuration_json = configuration_text(configuration)
             for sample in self.samples:
-                yield self._make_trial(
-                    position, configuration, configuration_json, sample
+                payload = (
+                    '{"configuration":'
+                    + configuration_json
+                    + ',"evaluator":'
+                    + self._evaluator_json
+                    + ',"sample":'
+                    + _sample_json(sample)
+                    + ',"schema_version":'
+                    + str(SCHEMA_VERSION)
+                    + "}"
                 )
+                trial_id = hashlib.sha256(payload.encode("ascii")).hexdigest()
+                yield position, trial_id, configuration_json, configuration, sample
                 position += 1
+
+    def trials(self):
+        for position, trial_id, _, configuration, sample in self._trial_records():
+            yield Trial(position, trial_id, configuration.copy(), sample)
 
     def _make_trial(self, position, configuration, configuration_json, sample):
         payload = (
