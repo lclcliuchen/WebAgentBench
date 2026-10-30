@@ -205,21 +205,14 @@ class Plan:
     def _trial_records(self):
         names, axes = zip(*self.matrix)
         position = 0
+        evaluator_prefix = ',"evaluator":' + self._evaluator_json + ',"sample":'
+        payload_suffix = ',"schema_version":' + str(SCHEMA_VERSION) + "}"
         for values in product(*axes):
             configuration = dict(zip(names, values))
             configuration_json = configuration_text(configuration)
+            payload_prefix = '{"configuration":' + configuration_json + evaluator_prefix
             for sample in self.samples:
-                payload = (
-                    '{"configuration":'
-                    + configuration_json
-                    + ',"evaluator":'
-                    + self._evaluator_json
-                    + ',"sample":'
-                    + _sample_json(sample)
-                    + ',"schema_version":'
-                    + str(SCHEMA_VERSION)
-                    + "}"
-                )
+                payload = payload_prefix + _sample_json(sample) + payload_suffix
                 trial_id = hashlib.sha256(payload.encode("ascii")).hexdigest()
                 yield position, trial_id, configuration_json, configuration, sample
                 position += 1

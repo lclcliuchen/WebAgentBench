@@ -529,7 +529,8 @@ class ExperimentStore(_LeasedStore):
         passed_value = None if passed is None else int(passed)
         error_output = None if error is None else json_text({"error": error})
         rows = self.connection.execute(
-            "SELECT * FROM trials WHERE position > ? AND position >= ? AND position < ? "
+            "SELECT position, id, configuration, sample_id, state, attempts, outcome "
+            "FROM trials WHERE position > ? AND position >= ? AND position < ? "
             "AND (? IS NULL OR state = ?) AND (? IS NULL OR sample_id = ?) "
             "AND (? IS NULL OR passed = ?) "
             "AND (? IS NULL OR (state = 'failed' AND outcome = ?)) "
@@ -550,20 +551,19 @@ class ExperimentStore(_LeasedStore):
             ),
         )
         configurations = {}
-        for row in rows:
-            encoded = row["configuration"]
+        for position, trial_id, encoded, sample_id_value, state_value, attempts, outcome in rows:
             configuration = configurations.get(encoded)
             if configuration is None:
                 configuration = load_json(encoded)
                 configurations[encoded] = configuration
             yield {
-                "position": row["position"],
-                "id": row["id"],
-                "sample_id": row["sample_id"],
+                "position": position,
+                "id": trial_id,
+                "sample_id": sample_id_value,
                 "configuration": configuration.copy(),
-                "state": row["state"],
-                "attempts": row["attempts"],
-                "outcome": None if row["outcome"] is None else load_json(row["outcome"]),
+                "state": state_value,
+                "attempts": attempts,
+                "outcome": None if outcome is None else load_json(outcome),
             }
 
     def report(self):
@@ -611,25 +611,43 @@ class ExperimentStore(_LeasedStore):
             if results != ["ok"]:
                 raise ValueError("SQLite integrity check failed: " + "; ".join(results))
             plan = self.load_plan()
-            rows = self.connection.execute("SELECT * FROM trials ORDER BY position")
+            rows = self.connection.execute(
+                "SELECT position, id, configuration, sample_id, state, attempts, "
+                "outcome, outcome_hash, passed FROM trials ORDER BY position"
+            )
             for row, expected in zip_longest(rows, plan._trial_records()):
                 if row is None or expected is None:
                     raise ValueError("Trial count does not match the plan")
+                (
+                    row_position,
+                    row_id,
+                    row_configuration,
+                    row_sample_id,
+                    row_state,
+                    row_attempts,
+                    row_outcome,
+                    row_outcome_hash,
+                    row_passed,
+                ) = row
                 position, trial_id, configuration_json, configuration, sample = expected
                 if (
-                    row["id"],
-                    row["configuration"],
-                    row["sample_id"],
-                    row["position"],
+                    row_id,
+                    row_configuration,
+                    row_sample_id,
+                    row_position,
                 ) != (trial_id, configuration_json, sample.id, position):
                     raise ValueError(
-                        f"Stored trial at position {row['position']} does not match the plan"
+                        f"Stored trial at position {row_position} does not match the plan"
                     )
                 self._verify_trial_record(
                     plan,
-                    row,
                     trial_id,
                     position,
+                    row_state,
+                    row_attempts,
+                    row_outcome,
+                    row_outcome_hash,
+                    row_passed,
                     configuration,
                     sample,
                     recompute=recompute,
@@ -640,9 +658,13 @@ class ExperimentStore(_LeasedStore):
         self._validate_trial(row, trial)
         return self._verify_trial_record(
             plan,
-            row,
             trial.id,
             trial.position,
+            row["state"],
+            row["attempts"],
+            row["outcome"],
+            row["outcome_hash"],
+            row["passed"],
             trial.configuration,
             trial.sample,
             recompute=recompute,
@@ -651,46 +673,45 @@ class ExperimentStore(_LeasedStore):
     def _verify_trial_record(
         self,
         plan,
-        row,
         trial_id,
         position,
+        state,
+        attempts,
+        outcome_text,
+        stored_hash,
+        passed,
         configuration,
         sample,
         *,
         recompute=False,
     ):
-        state = row["state"]
         if state == "pending":
-            if (
-                row["outcome"] is not None
-                or row["outcome_hash"] is not None
-                or row["passed"] is not None
-            ):
+            if outcome_text is not None or stored_hash is not None or passed is not None:
                 raise ValueError(f"Invalid pending record at position {position}")
             return None
         if state not in STATES:
             raise ValueError(f"Unknown trial state at position {position}")
-        outcome = load_json(row["outcome"])
-        expected_hash = _outcome_hash(trial_id, state, row["attempts"], outcome)
-        if expected_hash != row["outcome_hash"]:
+        outcome = load_json(outcome_text)
+        expected_hash = _outcome_hash(trial_id, state, attempts, outcome)
+        if expected_hash != stored_hash:
             raise ValueError(f"Outcome checksum failed at position {position}")
-        if not isinstance(outcome, dict) or row["attempts"] < 1:
+        if not isinstance(outcome, dict) or attempts < 1:
             raise ValueError(f"Invalid outcome at position {position}")
         if state == "completed" and (
             outcome.keys() != {"observed", "passed"}
             or type(outcome["passed"]) is not bool
-            or int(outcome["passed"]) != row["passed"]
+            or int(outcome["passed"]) != passed
         ):
             raise ValueError(f"Pass flag does not match the outcome at position {position}")
         if state == "failed" and (
             outcome.keys() != {"error"}
             or not isinstance(outcome["error"], str)
-            or row["passed"] is not None
+            or passed is not None
         ):
             raise ValueError(f"Invalid failure record at position {position}")
         if recompute:
             trial = Trial(position, trial_id, configuration, sample)
-            if (state, outcome, row["passed"]) != _evaluate(plan, trial):
+            if (state, outcome, passed) != _evaluate(plan, trial):
                 raise ValueError(f"Recomputed trial differs at position {position}")
         return outcome
 
