@@ -528,7 +528,9 @@ class ExperimentStore(_LeasedStore):
             start, stop = positions.start, positions.stop
         passed_value = None if passed is None else int(passed)
         error_output = None if error is None else json_text({"error": error})
-        rows = self.connection.execute(
+        cursor = self.connection.cursor()
+        cursor.row_factory = None
+        rows = cursor.execute(
             "SELECT position, id, configuration, sample_id, state, attempts, outcome "
             "FROM trials WHERE position > ? AND position >= ? AND position < ? "
             "AND (? IS NULL OR state = ?) AND (? IS NULL OR sample_id = ?) "
@@ -611,7 +613,9 @@ class ExperimentStore(_LeasedStore):
             if results != ["ok"]:
                 raise ValueError("SQLite integrity check failed: " + "; ".join(results))
             plan = self.load_plan()
-            rows = self.connection.execute(
+            cursor = self.connection.cursor()
+            cursor.row_factory = None
+            rows = cursor.execute(
                 "SELECT position, id, configuration, sample_id, state, attempts, "
                 "outcome, outcome_hash, passed FROM trials ORDER BY position"
             )
