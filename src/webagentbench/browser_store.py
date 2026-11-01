@@ -273,32 +273,37 @@ class BrowserRunStore(_LeasedStore):
         return browser_id, requeued
 
     @staticmethod
-    def _validate_task_row(snapshot, row):
-        position = row["position"]
+    def _validate_task_row(snapshot, position, case_id, job_id, attempts):
         if not 0 <= position < len(snapshot.plan.tasks):
             raise ValueError(f"Browser store has an unexpected task position {position}")
         task = snapshot.plan.tasks[position]
-        if row["case_id"] != task.case_id or row["job_id"] != _job_id(
+        if case_id != task.case_id or job_id != _job_id(
             snapshot.configuration_id, position, task.case_id
         ):
             raise ValueError(f"Browser task at position {position} does not match the plan")
-        if type(row["attempts"]) is not int or row["attempts"] < 0:
+        if type(attempts) is not int or attempts < 0:
             raise ValueError(f"Invalid browser task attempt count for {task.case_id!r}")
         return task
 
     def _claim_next(self, snapshot, index, count, lease_seconds):
         with self._transaction(write=True):
             now = _now_ms()
-            row = self.connection.execute(
-                "SELECT tasks.* " + _READY + "ORDER BY position LIMIT 1",
+            cursor = self.connection.cursor()
+            cursor.row_factory = None
+            row = cursor.execute(
+                "SELECT position, case_id, job_id, attempts "
+                + _READY
+                + "ORDER BY position LIMIT 1",
                 (now, count, index),
             ).fetchone()
             if row is None:
                 return None
-            self._validate_task_row(snapshot, row)
-            position = row["position"]
+            position, case_id, job_id, attempts = row
+            self._validate_task_row(
+                snapshot, position, case_id, job_id, attempts
+            )
             token = self._lease_position(position, now + lease_seconds * 1000)
-        return _Claim(position, row["job_id"], token, row["attempts"] + 1, lease_seconds)
+        return _Claim(position, job_id, token, attempts + 1, lease_seconds)
 
     def _commit_claim(self, claim, browser_id, state, outcome):
         with self._transaction(write=True):
@@ -437,24 +442,31 @@ class BrowserRunStore(_LeasedStore):
         documents = {
             fixture.path for fixture in snapshot.plan.fixtures if fixture.resource[1] == "document"
         }
-        rows = self.connection.execute("SELECT * FROM tasks ORDER BY position")
+        cursor = self.connection.cursor()
+        cursor.row_factory = None
+        rows = cursor.execute(
+            "SELECT position, case_id, job_id, state, attempts, outcome, "
+            "outcome_hash FROM tasks ORDER BY position"
+        )
         outcomes, count = [], 0
         for expected, row in enumerate(rows):
             count += 1
-            if row["position"] != expected:
+            position, case_id, job_id, state, attempts, outcome_text, saved_hash = row
+            if position != expected:
                 raise ValueError("Browser store task positions do not match its plan")
-            task = self._validate_task_row(snapshot, row)
-            state, attempts = row["state"], row["attempts"]
+            task = self._validate_task_row(
+                snapshot, position, case_id, job_id, attempts
+            )
             if state == "pending":
-                if row["outcome"] is not None or row["outcome_hash"] is not None:
+                if outcome_text is not None or saved_hash is not None:
                     raise ValueError(f"Pending browser task {task.case_id!r} contains an outcome")
                 continue
             if state not in ("completed", "failed") or attempts < 1 or snapshot.browser_id is None:
                 raise ValueError(f"Invalid browser task state for {task.case_id!r}")
-            data = load_json(row["outcome"])
+            data = load_json(outcome_text)
             if (
-                _saved_hash(row["job_id"], snapshot.browser_id, state, attempts, data)
-                != row["outcome_hash"]
+                _saved_hash(job_id, snapshot.browser_id, state, attempts, data)
+                != saved_hash
             ):
                 raise ValueError(f"Browser task {task.case_id!r} outcome checksum failed")
             outcome = BrowserOutcome._from_dict(data)
