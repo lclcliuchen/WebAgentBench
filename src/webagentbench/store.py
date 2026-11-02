@@ -643,6 +643,16 @@ class ExperimentStore(_LeasedStore):
                     raise ValueError(
                         f"Stored trial at position {row_position} does not match the plan"
                     )
+                if row_state == "pending":
+                    if (
+                        row_outcome is not None
+                        or row_outcome_hash is not None
+                        or row_passed is not None
+                    ):
+                        raise ValueError(
+                            f"Invalid pending record at position {position}"
+                        )
+                    continue
                 self._verify_trial_record(
                     plan,
                     trial_id,
