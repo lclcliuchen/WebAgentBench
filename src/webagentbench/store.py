@@ -732,15 +732,58 @@ class ExperimentStore(_LeasedStore):
     def _read_cohort(self, plan, selector, *, recompute=False):
         """Read and verify a configuration within the caller's read transaction."""
         configuration, positions = plan.select_configuration(selector)
-        rows = self.connection.execute(
-            "SELECT * FROM trials WHERE position >= ? AND position < ? ORDER BY position",
+        cursor = self.connection.cursor()
+        cursor.row_factory = None
+        rows = cursor.execute(
+            "SELECT position, id, configuration, sample_id, state, attempts, "
+            "outcome, outcome_hash, passed FROM trials "
+            "WHERE position >= ? AND position < ? ORDER BY position",
             (positions.start, positions.stop),
         )
         outcomes = {}
         for row, position in zip_longest(rows, positions):
-            if row is None or position is None or row["position"] != position:
+            if row is None or position is None:
+                raise ValueError("Trial count does not match the selected configuration")
+            (
+                row_position,
+                row_id,
+                row_configuration,
+                row_sample_id,
+                state,
+                attempts,
+                outcome_text,
+                outcome_hash,
+                passed,
+            ) = row
+            if row_position != position:
                 raise ValueError("Trial count does not match the selected configuration")
             trial = plan.trial_at(position)
-            outcome = self._verify_trial(plan, row, trial, recompute=recompute)
-            outcomes[trial.sample.id] = (row["state"], outcome)
+            if (
+                row_id,
+                row_configuration,
+                row_sample_id,
+                row_position,
+            ) != (
+                trial.id,
+                configuration_text(trial.configuration),
+                trial.sample.id,
+                trial.position,
+            ):
+                raise ValueError(
+                    f"Stored trial at position {row_position} does not match the plan"
+                )
+            outcome = self._verify_trial_record(
+                plan,
+                trial.id,
+                position,
+                state,
+                attempts,
+                outcome_text,
+                outcome_hash,
+                passed,
+                trial.configuration,
+                trial.sample,
+                recompute=recompute,
+            )
+            outcomes[trial.sample.id] = (state, outcome)
         return configuration, outcomes
