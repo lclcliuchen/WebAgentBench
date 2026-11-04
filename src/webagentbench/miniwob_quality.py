@@ -1,6 +1,7 @@
 """Explicit paired-outcome requirements for official MiniWoB evaluations."""
 
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 from ._miniwob_tasks import TASKS
@@ -42,7 +43,7 @@ class MiniWoBQualityCriteria:
         """Validate overall limits and limits for known official task families."""
         return cls(*_quality_requirements(document, _LIMITS, "MiniWoB", known_tasks=TASKS.keys()))
 
-    @property
+    @cached_property
     def id(self) -> str:
         """Return the canonical identity of these requirements."""
         return fingerprint(self.to_dict())

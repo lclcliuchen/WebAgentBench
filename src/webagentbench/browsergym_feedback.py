@@ -1,6 +1,7 @@
 """Trace-bound human review and corrected runs for sealed BrowserGym suites."""
 
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
 from .browser import _digest
@@ -189,7 +190,7 @@ class _Label:
             continuation,
         )
 
-    @property
+    @cached_property
     def id(self):
         return fingerprint(self.to_dict())
 
@@ -242,7 +243,7 @@ class BrowserGymFeedback:
             tuple(sorted(labels, key=lambda label: (label.case_id, label.step))),
         )
 
-    @property
+    @cached_property
     def id(self):
         return fingerprint(self.to_dict())
 
@@ -387,7 +388,7 @@ class BrowserGymFeedbackRun:
     corrected: BrowserGymTrace
     _report: str = field(repr=False)
 
-    @property
+    @cached_property
     def id(self):
         return self.to_dict()["feedback_run_id"]
 

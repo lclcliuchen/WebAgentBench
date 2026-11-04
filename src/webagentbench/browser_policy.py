@@ -3,6 +3,7 @@
 from base64 import b64decode, b64encode
 from binascii import Error as Base64Error
 from dataclasses import dataclass, replace
+from functools import cached_property
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Protocol
@@ -164,7 +165,7 @@ class BrowserPolicySpec:
                     f"Browser policy case {case.case_id!r} has an undeclared action source"
                 )
 
-    @property
+    @cached_property
     def id(self):
         return fingerprint(self.to_dict())
 
@@ -212,7 +213,7 @@ class BrowserPolicyRequest:
             payload["image"] = self.image.to_dict()
         return payload
 
-    @property
+    @cached_property
     def id(self):
         return fingerprint(self._payload())
 
@@ -440,7 +441,7 @@ class BrowserPolicyEvidence:
             report["usage"] = self.usage.to_dict()
         return report
 
-    @property
+    @cached_property
     def id(self):
         return fingerprint(self._report())
 

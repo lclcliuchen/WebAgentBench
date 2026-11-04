@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 from .browser_quality import (
@@ -45,7 +46,7 @@ class BrowserGymQualityCriteria:
         """Validate outcome, dataset grade, and action requirements."""
         return cls(*_quality_requirements(document, _LIMITS, "BrowserGym"))
 
-    @property
+    @cached_property
     def id(self) -> str:
         """Return the canonical identity of these requirements."""
         return fingerprint(self.to_dict())

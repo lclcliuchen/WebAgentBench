@@ -1,6 +1,7 @@
 """Compile reproducible development and evaluation cohorts for local BrowserGym tasks."""
 
 from dataclasses import dataclass, replace
+from functools import cached_property
 from pathlib import Path
 
 from .browser import _digest
@@ -141,7 +142,7 @@ class BrowserGymProtocol:
             protocol.studies(phase)
         return protocol
 
-    @property
+    @cached_property
     def id(self):
         return fingerprint(self.to_dict())
 

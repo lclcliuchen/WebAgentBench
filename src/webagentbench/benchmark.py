@@ -5,6 +5,7 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import cached_property
 from pathlib import Path
 
 from .model import _fields, _label, fingerprint, load_json
@@ -112,7 +113,7 @@ class BenchmarkDataset:
             "cases": [case.to_dict() for case in self.cases],
         }
 
-    @property
+    @cached_property
     def id(self):
         return fingerprint(self.to_dict())
 
@@ -174,7 +175,7 @@ class RecordedPredictions:
             "predictions": [{"id": case_id, "value": value} for case_id, value in self.records],
         }
 
-    @property
+    @cached_property
     def id(self):
         return fingerprint(self.to_dict())
 

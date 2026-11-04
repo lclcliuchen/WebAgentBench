@@ -1,6 +1,7 @@
 """Compile matched policy cohorts and compare their verified BrowserGym outcomes."""
 
 from dataclasses import dataclass, replace
+from functools import cached_property
 from pathlib import Path
 
 from .browser_episode import _name
@@ -103,7 +104,7 @@ class BrowserGymStudy:
         study.schedule()
         return study
 
-    @property
+    @cached_property
     def id(self):
         return fingerprint(self.to_dict())
 

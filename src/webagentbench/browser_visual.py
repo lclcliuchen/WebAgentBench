@@ -6,6 +6,7 @@ import struct
 import sys
 import zlib
 from dataclasses import dataclass, field
+from functools import cached_property
 from hashlib import sha256
 from importlib.metadata import version
 from math import isfinite
@@ -464,7 +465,7 @@ class BrowserVisualFrame:
             "targets": [target.to_dict() for target in self.targets],
         }
 
-    @property
+    @cached_property
     def id(self):
         return fingerprint(self._record())
 
@@ -501,7 +502,7 @@ class BrowserVisualEvidence:
             "frames": [frame.to_dict() for frame in self.frames],
         }
 
-    @property
+    @cached_property
     def id(self):
         return fingerprint(self._manifest())
 

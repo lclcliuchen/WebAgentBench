@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 from .browser import _MAX_FILE_BYTES, BrowserPlan, _bounded_read, _digest
@@ -193,7 +194,7 @@ class BrowserGymSuite:
             if case.policy is not None:
                 case.policy.bind(task)
 
-    @property
+    @cached_property
     def id(self):
         return fingerprint(self.to_dict())
 

@@ -1,6 +1,7 @@
 """Portable official MiniWoB suites with their exact pinned fixture bytes."""
 
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
 from .browser import _MAX_FILE_BYTES, _MAX_TOTAL_BYTES
@@ -70,7 +71,7 @@ class MiniWoBWorkload:
         """Access a copy of the official fixture bodies indexed by their pinned paths."""
         return dict(self._fixtures)
 
-    @property
+    @cached_property
     def id(self) -> str:
         """Return the identity used by durable MiniWoB worker queues."""
         return fingerprint(_definition(self.suite, self.packages))

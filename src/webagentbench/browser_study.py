@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
+from functools import cached_property
 from pathlib import Path
 from threading import Event
 
@@ -138,7 +139,7 @@ class BrowserStudyRun:
     def key(self):
         return self.variant, self.seed
 
-    @property
+    @cached_property
     def id(self):
         identity = {
             "variant": self.variant,
@@ -264,7 +265,7 @@ class BrowserStudy:
             "runs": [item.to_dict() for item in self.runs],
         }
 
-    @property
+    @cached_property
     def id(self):
         return fingerprint(self.to_dict())
 

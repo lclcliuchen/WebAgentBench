@@ -5,6 +5,7 @@ from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import cached_property
 from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version
 from math import isfinite
@@ -581,7 +582,7 @@ class MiniWoBSuite:
             "cases": [case.to_dict() for case in self.cases],
         }
 
-    @property
+    @cached_property
     def id(self):
         """Identify the seeds, action budgets, and policies."""
         return fingerprint(self.to_dict())

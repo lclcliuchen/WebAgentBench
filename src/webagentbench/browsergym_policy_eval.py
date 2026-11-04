@@ -1,6 +1,7 @@
 """Matched, portable held-out evaluation of learned BrowserGym policies."""
 
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from pathlib import Path
 
 from .benchmark import BenchmarkDataset
@@ -160,7 +161,7 @@ class BrowserGymPolicyEvaluation:
     learned: BrowserGymTrace
     _report: str = field(repr=False)
 
-    @property
+    @cached_property
     def id(self):
         return self.to_dict()["evaluation_id"]
 

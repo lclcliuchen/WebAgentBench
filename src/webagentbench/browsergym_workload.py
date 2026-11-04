@@ -1,6 +1,7 @@
 """Portable, content-addressed BrowserGym work ready for offline dispatch."""
 
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
 from .benchmark import BenchmarkDataset
@@ -51,7 +52,7 @@ class BrowserGymWorkload:
     def packages(self):
         return dict(self._package_versions)
 
-    @property
+    @cached_property
     def id(self):
         return fingerprint(_definition(self.dataset, self.plan, self.suite, self.packages))
 

@@ -3,6 +3,7 @@
 from collections import Counter
 from contextlib import nullcontext
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 from .benchmark import BenchmarkDataset
@@ -354,7 +355,7 @@ class BrowserGymModelRun:
             report["usage"] = self.usage.to_dict()
         return report
 
-    @property
+    @cached_property
     def id(self):
         return fingerprint(self._report())
 

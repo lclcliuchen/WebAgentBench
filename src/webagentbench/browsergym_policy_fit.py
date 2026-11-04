@@ -1,6 +1,7 @@
 """Fit small, auditable BrowserGym rules from successful reviewed corrections."""
 
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
 from .benchmark import _answer
@@ -303,7 +304,7 @@ class BrowserGymPolicyFit:
             raise ValueError("BrowserGym fit report differs from its verified human evidence")
         return actual
 
-    @property
+    @cached_property
     def id(self):
         return self.to_dict()["fit_id"]
 

@@ -4,6 +4,7 @@ import math
 import re
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import cached_property
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from time import monotonic
@@ -276,7 +277,7 @@ class BrowserPlan:
             "tasks": [task.to_dict() for task in self.tasks],
         }
 
-    @property
+    @cached_property
     def id(self):
         return fingerprint(self.to_dict())
 

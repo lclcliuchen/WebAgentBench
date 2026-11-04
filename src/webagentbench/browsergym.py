@@ -3,6 +3,7 @@
 from base64 import b64decode, b64encode
 from binascii import Error as Base64Error
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -253,7 +254,7 @@ class BrowserGymTrace:
     _report: str = field(repr=False)
     _images: tuple[tuple[str, bytes], ...] = field(repr=False)
 
-    @property
+    @cached_property
     def id(self):
         return self.to_dict()["trace_id"]
 
