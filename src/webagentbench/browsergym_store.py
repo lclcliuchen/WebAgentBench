@@ -338,6 +338,10 @@ class BrowserGymRunStore(_LeasedStore):
         ).fetchone()
         if row is None or row["definition"] is None:
             raise ValueError("BrowserGym store has no bounded workload definition")
+        token = self._snapshot_token()
+        cached = self.__dict__.get("_snapshot_cache")
+        if token is not None and cached is not None and cached[0] == token:
+            return cached[1]
         definition = load_json(row["definition"])
         _fields(definition, {"dataset", "plan", "suite", "packages"}, "BrowserGym store workload")
         dataset = BenchmarkDataset.from_dict(definition["dataset"])
@@ -357,7 +361,12 @@ class BrowserGymRunStore(_LeasedStore):
                 raise ValueError("BrowserGym store Chromium version has an invalid label")
         if runtime_id != (_runtime_id(workload_id, chromium) if chromium is not None else None):
             raise ValueError("BrowserGym store runtime checksum failed")
-        return _Snapshot(dataset, plan, suite, packages, workload_id, chromium, runtime_id)
+        snapshot = _Snapshot(
+            dataset, plan, suite, packages, workload_id, chromium, runtime_id
+        )
+        if token is not None:
+            self.__dict__["_snapshot_cache"] = (token, snapshot)
+        return snapshot
 
     def _check_queue(self, suite):
         items = [

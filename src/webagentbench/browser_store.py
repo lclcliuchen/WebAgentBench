@@ -211,6 +211,10 @@ class BrowserRunStore(_LeasedStore):
         row = self.connection.execute("SELECT * FROM benchmark WHERE id = 1").fetchone()
         if row is None:
             raise ValueError("Browser store has no run definition")
+        token = self._snapshot_token()
+        cached = self.__dict__.get("_snapshot_cache")
+        if token is not None and cached is not None and cached[0] == token:
+            return cached[1]
         sizes = self.connection.execute(
             "SELECT COUNT(*), COALESCE(SUM(LENGTH(content)), 0), COALESCE(MAX(LENGTH(content)), 0) FROM fixtures"
         ).fetchone()
@@ -243,7 +247,12 @@ class BrowserRunStore(_LeasedStore):
                 raise ValueError("Browser store runtime checksum failed")
         elif not version or browser_id != _browser_id(configuration_id, version):
             raise ValueError("Browser store runtime checksum failed")
-        return _Snapshot(dataset, plan, timeout_ms, configuration_id, version, browser_id)
+        snapshot = _Snapshot(
+            dataset, plan, timeout_ms, configuration_id, version, browser_id
+        )
+        if token is not None:
+            self.__dict__["_snapshot_cache"] = (token, snapshot)
+        return snapshot
 
     def _bind_browser(self, configuration_id, version, *, retry_shard=None):
         browser_id = _browser_id(configuration_id, version)

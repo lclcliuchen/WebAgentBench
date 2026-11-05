@@ -217,6 +217,10 @@ class MiniWoBRunStore(_LeasedStore):
         ).fetchone()
         if row is None or row["definition"] is None:
             raise ValueError("MiniWoB store has no bounded workload definition")
+        token = self._snapshot_token()
+        cached = self.__dict__.get("_snapshot_cache")
+        if token is not None and cached is not None and cached[0] == token:
+            return cached[1]
         definition = load_json(row["definition"])
         _fields(definition, {"suite", "miniwob_revision", "assets", "packages"}, "MiniWoB workload")
         suite = MiniWoBSuite.from_dict(definition["suite"])
@@ -230,7 +234,10 @@ class MiniWoBRunStore(_LeasedStore):
             _validate_recorded_runtime({**packages, "chromium": chromium})
         if runtime_id != (_runtime_id(workload_id, chromium) if chromium is not None else None):
             raise ValueError("MiniWoB store runtime checksum failed")
-        return _Snapshot(suite, packages, workload_id, chromium, runtime_id)
+        snapshot = _Snapshot(suite, packages, workload_id, chromium, runtime_id)
+        if token is not None:
+            self.__dict__["_snapshot_cache"] = (token, snapshot)
+        return snapshot
 
     def load_suite(self) -> MiniWoBSuite:
         """Retrieve the original suite manifest from the sealed queue."""

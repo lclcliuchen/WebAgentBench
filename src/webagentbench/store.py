@@ -222,6 +222,16 @@ class _LeasedStore:
             self.connection.rollback()
             raise
 
+    def _snapshot_token(self):
+        """Identify the current SQLite snapshot for immutable metadata caching."""
+        if not self.connection.in_transaction:
+            return None
+        return (
+            self.connection.execute("PRAGMA data_version").fetchone()[0],
+            self.connection.execute("PRAGMA schema_version").fetchone()[0],
+            self.connection.total_changes,
+        )
+
     def _format(self):
         app_id = self.connection.execute("PRAGMA application_id").fetchone()[0]
         version = self.connection.execute("PRAGMA user_version").fetchone()[0]
