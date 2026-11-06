@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 from .model import _fields
 
@@ -25,8 +26,12 @@ _ELEMENT_KEYS = {
     "ArrowRight",
 }
 _OBSERVATIONS = {"text", "value", "number", "checked"}
+_ACTION_FIELDS = frozenset({"type", "target"})
+_ACTION_VALUE_FIELDS = frozenset({"type", "target", "value"})
+_OBSERVATION_FIELDS = frozenset({"type", "target"})
 
 
+@lru_cache(maxsize=8192)
 def _target(value):
     if not isinstance(value, str) or not _TEST_ID.fullmatch(value):
         raise ValueError("Target must be a plain data-testid of up to 128 characters")
@@ -44,12 +49,10 @@ class _Action:
         kind = data.get("type") if isinstance(data, dict) else None
         if not isinstance(kind, str) or kind not in _ACTIONS:
             raise ValueError("Browser action must be click, fill, select, check, uncheck or press")
-        expected = {"type", "target"}
+        has_value = kind in _ACTION_VALUES
+        _fields(data, _ACTION_VALUE_FIELDS if has_value else _ACTION_FIELDS, "Browser action")
         value = None
-        if kind in _ACTION_VALUES:
-            expected.add("value")
-        _fields(data, expected, "Browser action")
-        if "value" in expected:
+        if has_value:
             value = data["value"]
             if not isinstance(value, str) or len(value) > _MAX_TEXT:
                 raise ValueError(
@@ -73,7 +76,7 @@ class _Observation:
 
     @classmethod
     def from_dict(cls, data):
-        _fields(data, {"type", "target"}, "Browser observation")
+        _fields(data, _OBSERVATION_FIELDS, "Browser observation")
         kind = data["type"]
         if not isinstance(kind, str) or kind not in _OBSERVATIONS:
             raise ValueError("Browser observation must be text, value, number or checked")

@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import cached_property
 from hashlib import sha256
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from time import monotonic
 
 from .benchmark import Answer, BenchmarkDataset, RecordedPredictions, _answer
@@ -32,6 +32,9 @@ _MAX_TRACE_BYTES = 72 << 20
 _ORIGIN = "https://webagentbench-fixtures.invalid"
 _PATH = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)*[A-Za-z0-9][A-Za-z0-9_.-]*")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
+_PLAN_FIELDS = frozenset({"schema_version", "dataset_id", "fixtures", "tasks"})
+_FIXTURE_FIELDS = frozenset({"path", "sha256"})
+_TASK_FIELDS = frozenset({"id", "page", "actions", "observation"})
 _RESOURCES = {
     ".html": ("text/html; charset=utf-8", "document"),
     ".htm": ("text/html; charset=utf-8", "document"),
@@ -82,10 +85,16 @@ def _digest(value, field_name):
     return value
 
 
+def _fixture_suffix(value):
+    name = value.rsplit("/", 1)[-1]
+    dot = name.rfind(".")
+    return name[dot:].lower() if dot > 0 else ""
+
+
 def _fixture_path(value):
     if not isinstance(value, str) or len(value) > 256 or not _PATH.fullmatch(value):
         raise ValueError("Fixture path must be a relative path with plain filename segments")
-    if PurePosixPath(value).suffix.lower() not in _RESOURCES:
+    if _fixture_suffix(value) not in _RESOURCES:
         raise ValueError(f"Unsupported fixture file type {value!r}")
     return value
 
@@ -96,13 +105,13 @@ class _Fixture:
     digest: str
     body: bytes = field(repr=False)
 
-    @property
+    @cached_property
     def resource(self):
-        return _RESOURCES[PurePosixPath(self.path).suffix.lower()]
+        return _RESOURCES[_fixture_suffix(self.path)]
 
     @classmethod
     def load(cls, data, read_fixture):
-        _fields(data, {"path", "sha256"}, "Browser fixture")
+        _fields(data, _FIXTURE_FIELDS, "Browser fixture")
         path = _fixture_path(data["path"])
         digest = _digest(data["sha256"], f"Digest of fixture {path!r}")
         body = read_fixture(path)
@@ -125,7 +134,7 @@ class _Task:
 
     @classmethod
     def from_dict(cls, data):
-        _fields(data, {"id", "page", "actions", "observation"}, "Browser task")
+        _fields(data, _TASK_FIELDS, "Browser task")
         case_id = _label(data["id"], "Browser task ID")
         actions = data["actions"]
         if len(case_id) > 256:
@@ -223,7 +232,7 @@ class BrowserPlan:
 
     @classmethod
     def _from_manifest(cls, data, read_fixture):
-        _fields(data, {"schema_version", "dataset_id", "fixtures", "tasks"}, "Browser plan")
+        _fields(data, _PLAN_FIELDS, "Browser plan")
         version = data["schema_version"]
         if type(version) is not int or version not in (
             BROWSER_SCHEMA_VERSION,
