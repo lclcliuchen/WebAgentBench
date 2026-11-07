@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from functools import lru_cache
 from operator import eq, ge, gt, le, lt, ne
 
 from .benchmark import Answer, _answer
@@ -40,8 +41,25 @@ _RUNTIME_ERRORS = _TRANSPORT_ERRORS | {
     "trace_limit",
 }
 _EPISODE_ERRORS = _TERMINALS | _POLICY_ERRORS | _RUNTIME_ERRORS
+_CONDITION_OPS = frozenset((*_COMPARISONS, "contains", "present", "missing"))
+_OBSERVATION_FIELDS = frozenset({"name", "type", "target"})
+_OBSERVATION_OPTIONAL_FIELDS = _OBSERVATION_FIELDS | {"optional"}
+_CONDITION_FIELDS = frozenset({"observation", "op"})
+_CONDITION_VALUE_FIELDS = _CONDITION_FIELDS | {"value"}
+_ACTION_SOURCE_FIELDS = frozenset({"type", "target", "value_from"})
+_RULE_FIELDS = frozenset({"when", "action", "next_state"})
+_TRANSITION_FIELDS = frozenset({"rule", "action", "next_state"})
+_POLICY_FIELDS = frozenset({"initial_state", "states"})
+_POLICY_STATE_FIELDS = frozenset({"name", "rules"})
+_EPISODE_REQUIRED_FIELDS = frozenset(
+    {"id", "page", "observations", "result", "success", "max_steps", "policy"}
+)
+_EPISODE_FIELDS = _EPISODE_REQUIRED_FIELDS | {"failure"}
+_STEP_FIELDS = frozenset({"page", "state", "observations", "decision"})
+_TRACE_FIELDS = frozenset({"reason", "steps", "terminated", "truncated", "reward"})
 
 
+@lru_cache(maxsize=8192)
 def _name(value, context):
     if not isinstance(value, str) or not _NAME.fullmatch(value):
         raise ValueError(f"{context} must be a letter-led identifier of up to 64 characters")
@@ -80,7 +98,7 @@ class _NamedObservation:
         optional = data.get("optional", False)
         _fields(
             data,
-            {"name", "type", "target"} | ({"optional"} & data.keys()),
+            _OBSERVATION_OPTIONAL_FIELDS if "optional" in data else _OBSERVATION_FIELDS,
             "Episode observation",
         )
         if type(optional) is not bool:
@@ -110,17 +128,12 @@ class _Condition:
         if not isinstance(data, dict):
             raise ValueError("Episode condition must be an object")
         op = data.get("op")
-        if not isinstance(op, str) or op not in {
-            *_COMPARISONS,
-            "contains",
-            "present",
-            "missing",
-        }:
+        if not isinstance(op, str) or op not in _CONDITION_OPS:
             raise ValueError("Episode condition has an unknown comparison")
-        compares = op not in ("present", "missing")
+        compares = op != "present" and op != "missing"
         _fields(
             data,
-            {"observation", "op"} | ({"value"} if compares else set()),
+            _CONDITION_VALUE_FIELDS if compares else _CONDITION_FIELDS,
             "Episode condition",
         )
         name = _name(data["observation"], "Condition observation")
@@ -171,8 +184,8 @@ class _PolicyAction:
     def from_dict(cls, data, observations):
         if not isinstance(data, dict) or "value_from" not in data:
             return cls(_Action.from_dict(data))
-        _fields(data, {"type", "target", "value_from"}, "Observation-based action")
-        if data["type"] not in tuple(_ACTION_VALUES):
+        _fields(data, _ACTION_SOURCE_FIELDS, "Observation-based action")
+        if not isinstance(data["type"], str) or data["type"] not in _ACTION_VALUES:
             raise ValueError("Only fill or select may read a value from an observation")
         source = _name(data["value_from"], "Action source")
         if source not in observations:
@@ -211,7 +224,7 @@ class _Rule:
 
     @classmethod
     def from_dict(cls, data, observations):
-        _fields(data, {"when", "action", "next_state"}, "Policy rule")
+        _fields(data, _RULE_FIELDS, "Policy rule")
         return cls(
             _conditions(data["when"], observations, "Policy rule conditions"),
             _PolicyAction.from_dict(data["action"], observations),
@@ -234,7 +247,7 @@ class _Transition:
 
     @classmethod
     def from_dict(cls, data):
-        _fields(data, {"rule", "action", "next_state"}, "Episode decision")
+        _fields(data, _TRANSITION_FIELDS, "Episode decision")
         index = data["rule"]
         if type(index) is not int or not 0 <= index < _MAX_RULES:
             raise ValueError("Episode decision has an invalid rule index")
@@ -261,11 +274,11 @@ class EpisodePolicy:
 
     @classmethod
     def _from_dict(cls, data, observations):
-        _fields(data, {"initial_state", "states"}, "Browser episode policy")
+        _fields(data, _POLICY_FIELDS, "Browser episode policy")
         initial = _name(data["initial_state"], "Initial policy state")
         states = {}
         for entry in _list(data["states"], 1, _MAX_STATES, "Policy states"):
-            _fields(entry, {"name", "rules"}, "Policy state")
+            _fields(entry, _POLICY_STATE_FIELDS, "Policy state")
             name = _name(entry["name"], "Policy state name")
             if name in states:
                 raise ValueError(f"Duplicate policy state {name!r}")
@@ -319,16 +332,11 @@ class EpisodeTask:
 
     @classmethod
     def from_dict(cls, data):
-        required = {
-            "id",
-            "page",
-            "observations",
-            "result",
-            "success",
-            "max_steps",
-            "policy",
-        }
-        fields = required | ({"failure"} if isinstance(data, dict) and "failure" in data else set())
+        fields = (
+            _EPISODE_FIELDS
+            if isinstance(data, dict) and "failure" in data
+            else _EPISODE_REQUIRED_FIELDS
+        )
         _fields(data, fields, "Browser episode")
         case_id = _label(data["id"], "Browser task ID")
         max_steps = data["max_steps"]
@@ -401,7 +409,7 @@ class EpisodeStep:
 
     @classmethod
     def _from_dict(cls, data):
-        _fields(data, {"page", "state", "observations", "decision"}, "Episode step")
+        _fields(data, _STEP_FIELDS, "Episode step")
         values = data["observations"]
         if (
             not isinstance(values, dict)
@@ -454,11 +462,7 @@ class EpisodeTrace:
 
     @classmethod
     def _from_dict(cls, data):
-        _fields(
-            data,
-            {"reason", "steps", "terminated", "truncated", "reward"},
-            "Episode trace",
-        )
+        _fields(data, _TRACE_FIELDS, "Episode trace")
         reason = data["reason"]
         if not isinstance(reason, str) or reason not in _EPISODE_ERRORS:
             raise ValueError("Episode trace has an unknown terminal reason")
