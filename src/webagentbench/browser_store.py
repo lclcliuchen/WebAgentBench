@@ -448,6 +448,15 @@ class BrowserRunStore(_LeasedStore):
         return counts
 
     def _validated_outcomes(self, snapshot):
+        token = self._snapshot_token()
+        cached = self.__dict__.get("_outcomes_cache")
+        if (
+            token is not None
+            and cached is not None
+            and cached[0] == token
+            and cached[1] is snapshot
+        ):
+            return cached[2]
         documents = {
             fixture.path for fixture in snapshot.plan.fixtures if fixture.resource[1] == "document"
         }
@@ -487,7 +496,10 @@ class BrowserRunStore(_LeasedStore):
             outcomes.append(outcome)
         if count != len(snapshot.plan.tasks):
             raise ValueError("Browser store task count does not match its plan")
-        return tuple(outcomes)
+        outcomes = tuple(outcomes)
+        if token is not None:
+            self.__dict__["_outcomes_cache"] = (token, snapshot, outcomes)
+        return outcomes
 
     def status(self):
         """Describe work and read-only lease state from a consistent snapshot."""
