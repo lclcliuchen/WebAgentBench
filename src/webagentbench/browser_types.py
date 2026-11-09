@@ -69,6 +69,12 @@ class _Action:
         return result
 
 
+def _observation(kind, target):
+    if not isinstance(kind, str) or kind not in _OBSERVATIONS:
+        raise ValueError("Browser observation must be text, value, number or checked")
+    return _Observation(kind, _target(target))
+
+
 @dataclass(frozen=True)
 class _Observation:
     kind: str
@@ -77,10 +83,7 @@ class _Observation:
     @classmethod
     def from_dict(cls, data):
         _fields(data, _OBSERVATION_FIELDS, "Browser observation")
-        kind = data["type"]
-        if not isinstance(kind, str) or kind not in _OBSERVATIONS:
-            raise ValueError("Browser observation must be text, value, number or checked")
-        return cls(kind, _target(data["target"]))
+        return _observation(data["type"], data["target"])
 
     def to_dict(self):
         return {"type": self.kind, "target": self.target}

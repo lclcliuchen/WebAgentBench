@@ -13,6 +13,7 @@ from .browser_types import (
     _MAX_TEXT,
     _Action,
     _Observation,
+    _observation,
 )
 from .model import _fields, _label, json_text
 
@@ -96,16 +97,16 @@ class _NamedObservation:
         if not isinstance(data, dict):
             raise ValueError("Episode observation must be an object")
         optional = data.get("optional", False)
-        _fields(
-            data,
-            _OBSERVATION_OPTIONAL_FIELDS if "optional" in data else _OBSERVATION_FIELDS,
-            "Episode observation",
+        expected = (
+            _OBSERVATION_OPTIONAL_FIELDS if "optional" in data else _OBSERVATION_FIELDS
         )
+        if data.keys() != expected:
+            _fields(data, expected, "Episode observation")
         if type(optional) is not bool:
             raise ValueError("Episode observation optional must be boolean")
         return cls(
             _name(data["name"], "Observation name"),
-            _Observation.from_dict({"type": data["type"], "target": data["target"]}),
+            _observation(data["type"], data["target"]),
             optional,
         )
 
@@ -131,11 +132,9 @@ class _Condition:
         if not isinstance(op, str) or op not in _CONDITION_OPS:
             raise ValueError("Episode condition has an unknown comparison")
         compares = op != "present" and op != "missing"
-        _fields(
-            data,
-            _CONDITION_VALUE_FIELDS if compares else _CONDITION_FIELDS,
-            "Episode condition",
-        )
+        expected = _CONDITION_VALUE_FIELDS if compares else _CONDITION_FIELDS
+        if data.keys() != expected:
+            _fields(data, expected, "Episode condition")
         name = _name(data["observation"], "Condition observation")
         if name not in observations:
             raise ValueError(f"Condition refers to undeclared observation {name!r}")
@@ -184,7 +183,8 @@ class _PolicyAction:
     def from_dict(cls, data, observations):
         if not isinstance(data, dict) or "value_from" not in data:
             return cls(_Action.from_dict(data))
-        _fields(data, _ACTION_SOURCE_FIELDS, "Observation-based action")
+        if data.keys() != _ACTION_SOURCE_FIELDS:
+            _fields(data, _ACTION_SOURCE_FIELDS, "Observation-based action")
         if not isinstance(data["type"], str) or data["type"] not in _ACTION_VALUES:
             raise ValueError("Only fill or select may read a value from an observation")
         source = _name(data["value_from"], "Action source")
@@ -224,7 +224,8 @@ class _Rule:
 
     @classmethod
     def from_dict(cls, data, observations):
-        _fields(data, _RULE_FIELDS, "Policy rule")
+        if data.keys() != _RULE_FIELDS:
+            _fields(data, _RULE_FIELDS, "Policy rule")
         return cls(
             _conditions(data["when"], observations, "Policy rule conditions"),
             _PolicyAction.from_dict(data["action"], observations),
@@ -247,7 +248,8 @@ class _Transition:
 
     @classmethod
     def from_dict(cls, data):
-        _fields(data, _TRANSITION_FIELDS, "Episode decision")
+        if data.keys() != _TRANSITION_FIELDS:
+            _fields(data, _TRANSITION_FIELDS, "Episode decision")
         index = data["rule"]
         if type(index) is not int or not 0 <= index < _MAX_RULES:
             raise ValueError("Episode decision has an invalid rule index")
@@ -274,11 +276,13 @@ class EpisodePolicy:
 
     @classmethod
     def _from_dict(cls, data, observations):
-        _fields(data, _POLICY_FIELDS, "Browser episode policy")
+        if data.keys() != _POLICY_FIELDS:
+            _fields(data, _POLICY_FIELDS, "Browser episode policy")
         initial = _name(data["initial_state"], "Initial policy state")
         states = {}
         for entry in _list(data["states"], 1, _MAX_STATES, "Policy states"):
-            _fields(entry, _POLICY_STATE_FIELDS, "Policy state")
+            if entry.keys() != _POLICY_STATE_FIELDS:
+                _fields(entry, _POLICY_STATE_FIELDS, "Policy state")
             name = _name(entry["name"], "Policy state name")
             if name in states:
                 raise ValueError(f"Duplicate policy state {name!r}")
@@ -337,7 +341,8 @@ class EpisodeTask:
             if isinstance(data, dict) and "failure" in data
             else _EPISODE_REQUIRED_FIELDS
         )
-        _fields(data, fields, "Browser episode")
+        if not isinstance(data, dict) or data.keys() != fields:
+            _fields(data, fields, "Browser episode")
         case_id = _label(data["id"], "Browser task ID")
         max_steps = data["max_steps"]
         if len(case_id) > 256:
@@ -409,7 +414,8 @@ class EpisodeStep:
 
     @classmethod
     def _from_dict(cls, data):
-        _fields(data, _STEP_FIELDS, "Episode step")
+        if data.keys() != _STEP_FIELDS:
+            _fields(data, _STEP_FIELDS, "Episode step")
         values = data["observations"]
         if (
             not isinstance(values, dict)
@@ -462,7 +468,8 @@ class EpisodeTrace:
 
     @classmethod
     def _from_dict(cls, data):
-        _fields(data, _TRACE_FIELDS, "Episode trace")
+        if not isinstance(data, dict) or data.keys() != _TRACE_FIELDS:
+            _fields(data, _TRACE_FIELDS, "Episode trace")
         reason = data["reason"]
         if not isinstance(reason, str) or reason not in _EPISODE_ERRORS:
             raise ValueError("Episode trace has an unknown terminal reason")
