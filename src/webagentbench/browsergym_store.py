@@ -963,6 +963,15 @@ class BrowserGymRunStore(_LeasedStore):
         }
 
     def _verified_trace(self, snapshot):
+        token = self._snapshot_token()
+        cached = self.__dict__.get("_trace_cache")
+        if (
+            token is not None
+            and cached is not None
+            and cached[0] == token
+            and cached[1] is snapshot
+        ):
+            return cached[2]
         self._check_queue(snapshot.suite)
         self._image_count()
         images = _Images()
@@ -991,10 +1000,18 @@ class BrowserGymRunStore(_LeasedStore):
         if not cases:
             if images.pngs:
                 raise ValueError("BrowserGym store has images without completed cases")
-            return None
-        completed = replace(snapshot.suite, cases=tuple(cases))
-        report = _identity(snapshot.dataset, snapshot.plan, completed, snapshot.runtime, records)
-        return _verify_trace(snapshot.dataset, snapshot.plan, completed, report, images)
+            trace = None
+        else:
+            completed = replace(snapshot.suite, cases=tuple(cases))
+            report = _identity(
+                snapshot.dataset, snapshot.plan, completed, snapshot.runtime, records
+            )
+            trace = _verify_trace(
+                snapshot.dataset, snapshot.plan, completed, report, images
+            )
+        if token is not None:
+            self.__dict__["_trace_cache"] = (token, snapshot, trace)
+        return trace
 
     def verify(self):
         """Validate the stored workload, PNG inventory, and recorded outcomes."""

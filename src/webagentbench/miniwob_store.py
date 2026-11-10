@@ -264,7 +264,21 @@ class MiniWoBRunStore(_LeasedStore):
         return contents
 
     def _fixtures(self, suite):
-        return _fixture_routes(suite, self._fixture_contents(suite).__getitem__)
+        token = self._snapshot_token()
+        cached = self.__dict__.get("_fixtures_cache")
+        if (
+            token is not None
+            and cached is not None
+            and cached[0] == token
+            and cached[1] is suite
+        ):
+            return dict(cached[2])
+        fixtures = _fixture_routes(
+            suite, self._fixture_contents(suite).__getitem__
+        )
+        if token is not None:
+            self.__dict__["_fixtures_cache"] = (token, suite, fixtures)
+        return fixtures
 
     def _check_queue(self, suite):
         actual = [
@@ -782,6 +796,16 @@ class MiniWoBRunStore(_LeasedStore):
 
     def _verified_episodes(self, snapshot, *, shard=(0, 1)):
         index, count = shard
+        token = self._snapshot_token()
+        cached = self.__dict__.get("_episodes_cache")
+        if (
+            token is not None
+            and cached is not None
+            and cached[0] == token
+            and cached[1] is snapshot
+            and cached[2] == shard
+        ):
+            return list(cached[3])
         self._check_queue(snapshot.suite)
         self._check_episode_size(shard)
         verified = []
@@ -798,6 +822,13 @@ class MiniWoBRunStore(_LeasedStore):
                 raise ValueError(f"MiniWoB case at position {position} episode checksum failed")
             _verify_episode(snapshot.suite.cases[position], episode)
             verified.append(episode)
+        if token is not None:
+            self.__dict__["_episodes_cache"] = (
+                token,
+                snapshot,
+                shard,
+                tuple(verified),
+            )
         return verified
 
     def verify(self):
