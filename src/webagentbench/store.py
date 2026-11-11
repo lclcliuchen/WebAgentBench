@@ -622,6 +622,15 @@ class ExperimentStore(_LeasedStore):
             results = [row[0] for row in self.connection.execute("PRAGMA quick_check")]
             if results != ["ok"]:
                 raise ValueError("SQLite integrity check failed: " + "; ".join(results))
+            token = self._snapshot_token()
+            cached = self.__dict__.get("_verify_cache")
+            if (
+                token is not None
+                and cached is not None
+                and cached[0] == token
+                and cached[1] == recompute
+            ):
+                return dict(cached[2])
             plan = self.load_plan()
             cursor = self.connection.cursor()
             cursor.row_factory = None
@@ -676,7 +685,14 @@ class ExperimentStore(_LeasedStore):
                     sample,
                     recompute=recompute,
                 )
-        return {"plan_id": plan.id, "trials": plan.size, "recomputed": recompute}
+            report = {
+                "plan_id": plan.id,
+                "trials": plan.size,
+                "recomputed": recompute,
+            }
+            if token is not None:
+                self.__dict__["_verify_cache"] = (token, recompute, report)
+        return dict(report)
 
     def _verify_trial(self, plan, row, trial, *, recompute=False):
         self._validate_trial(row, trial)
