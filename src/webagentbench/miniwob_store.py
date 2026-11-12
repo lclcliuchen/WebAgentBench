@@ -373,7 +373,21 @@ class MiniWoBRunStore(_LeasedStore):
         )
 
     def _controls(self, snapshot):
-        return self._control_ledger(snapshot).read(enabled=self._format()[1] >= _CONTROL_VERSION)
+        token = self._snapshot_token()
+        cached = self.__dict__.get("_controls_cache")
+        if (
+            token is not None
+            and cached is not None
+            and cached[0] == token
+            and cached[1] is snapshot
+        ):
+            return {position: dict(entry) for position, entry in cached[2].items()}
+        controls = self._control_ledger(snapshot).read(
+            enabled=self._format()[1] >= _CONTROL_VERSION
+        )
+        if token is not None:
+            self.__dict__["_controls_cache"] = (token, snapshot, controls)
+        return {position: dict(entry) for position, entry in controls.items()}
 
     def _control(self, job_id, transition):
         with self._transaction(write=True):
@@ -426,6 +440,15 @@ class MiniWoBRunStore(_LeasedStore):
     def _worker_failures(self, snapshot):
         if self._format() == (_APPLICATION_ID, 1):
             return {}
+        token = self._snapshot_token()
+        cached = self.__dict__.get("_failures_cache")
+        if (
+            token is not None
+            and cached is not None
+            and cached[0] == token
+            and cached[1] is snapshot
+        ):
+            return dict(cached[2])
         failures = {}
         for position, count, kind, recorded_at, identifier in self.connection.execute(
             "SELECT position, count, kind, recorded_at_ms, failure_id FROM worker_failures"
@@ -445,7 +468,9 @@ class MiniWoBRunStore(_LeasedStore):
                     "MiniWoB worker failure record has an invalid contract or checksum"
                 )
             failures[position] = failure
-        return failures
+        if token is not None:
+            self.__dict__["_failures_cache"] = (token, snapshot, failures)
+        return dict(failures)
 
     def _record_worker_failure(self, claim, runtime_id, kind, *, elapsed_us=None):
         if kind not in _WORKER_FAILURE_KINDS:
@@ -868,7 +893,25 @@ class MiniWoBRunStore(_LeasedStore):
     def _timings(self, snapshot, failures):
         if self._format()[1] < _TIMING_VERSION:
             return []
-        return _read_timings(self.connection, snapshot, failures)
+        token = self._snapshot_token()
+        cached = self.__dict__.get("_timings_cache")
+        if (
+            token is not None
+            and cached is not None
+            and cached[0] == token
+            and cached[1] is snapshot
+            and cached[2] == failures
+        ):
+            return [dict(row) for row in cached[3]]
+        timings = _read_timings(self.connection, snapshot, failures)
+        if token is not None:
+            self.__dict__["_timings_cache"] = (
+                token,
+                snapshot,
+                failures,
+                timings,
+            )
+        return [dict(row) for row in timings]
 
     def execution_report(self, *, shard=(0, 1), details=False, include_cases=False) -> dict:
         """Summarize verified local attempt durations and timing coverage by official task.

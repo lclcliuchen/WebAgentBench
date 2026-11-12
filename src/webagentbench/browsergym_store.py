@@ -390,6 +390,15 @@ class BrowserGymRunStore(_LeasedStore):
         latest = {}
         if self._format() == (_APPLICATION_ID, 1):
             return latest
+        token = self._snapshot_token()
+        cached = self.__dict__.get("_failures_cache")
+        if (
+            token is not None
+            and cached is not None
+            and cached[0] == token
+            and cached[1] is snapshot
+        ):
+            return dict(cached[2])
         for position, attempt, kind, checksum in self.connection.execute(
             "SELECT position, attempt, kind, failure_id FROM case_failures ORDER BY position, attempt"
         ):
@@ -409,7 +418,9 @@ class BrowserGymRunStore(_LeasedStore):
                 "attempt": attempt,
                 "kind": kind,
             }
-        return latest
+        if token is not None:
+            self.__dict__["_failures_cache"] = (token, snapshot, latest)
+        return dict(latest)
 
     def _control_ledger(self, snapshot):
         return _CaseControls(
@@ -422,7 +433,21 @@ class BrowserGymRunStore(_LeasedStore):
         )
 
     def _controls(self, snapshot):
-        return self._control_ledger(snapshot).read(enabled=self._format()[1] >= _CONTROL_VERSION)
+        token = self._snapshot_token()
+        cached = self.__dict__.get("_controls_cache")
+        if (
+            token is not None
+            and cached is not None
+            and cached[0] == token
+            and cached[1] is snapshot
+        ):
+            return {position: dict(entry) for position, entry in cached[2].items()}
+        controls = self._control_ledger(snapshot).read(
+            enabled=self._format()[1] >= _CONTROL_VERSION
+        )
+        if token is not None:
+            self.__dict__["_controls_cache"] = (token, snapshot, controls)
+        return {position: dict(entry) for position, entry in controls.items()}
 
     def _control(self, job_id, transition):
         with self._transaction(write=True):
@@ -1035,7 +1060,16 @@ class BrowserGymRunStore(_LeasedStore):
         }
 
     def _timings(self):
-        return _read_timings(self.connection) if self._format()[1] >= _TIMING_VERSION else []
+        if self._format()[1] < _TIMING_VERSION:
+            return []
+        token = self._snapshot_token()
+        cached = self.__dict__.get("_timings_cache")
+        if token is not None and cached is not None and cached[0] == token:
+            return [dict(row) for row in cached[1]]
+        timings = _read_timings(self.connection)
+        if token is not None:
+            self.__dict__["_timings_cache"] = (token, tuple(timings))
+        return timings
 
     def checkpoint(self, path: Path) -> dict:
         """Create a verified BrowserGym queue copy that can resume local work immediately.
