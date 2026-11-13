@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from operator import eq, ge, gt, le, lt, ne
 
 from .benchmark import Answer, _answer
@@ -302,8 +302,12 @@ class EpisodePolicy:
                     )
         return cls(initial, tuple(sorted(states.items())))
 
+    @cached_property
+    def _state_map(self):
+        return dict(self.states)
+
     def _choose(self, state, values):
-        for index, rule in enumerate(dict(self.states)[state]):
+        for index, rule in enumerate(self._state_map[state]):
             if all(condition.matches(values) for condition in rule.when):
                 action = rule.action.resolve(values)
                 if action is None:
@@ -393,9 +397,12 @@ class EpisodeTask:
         decision, reason = self.policy._choose(state, values)
         return decision, reason, None
 
+    @cached_property
+    def _observation_names(self):
+        return tuple(item.name for item in self.observations)
+
     def _validate_frame(self, frame):
-        names = tuple(name for name, _ in frame)
-        if names != tuple(item.name for item in self.observations):
+        if tuple(name for name, _ in frame) != self._observation_names:
             raise ValueError("Episode observed values do not match its declared signals")
         for (_, value), item in zip(frame, self.observations):
             if value is None and item.optional:
