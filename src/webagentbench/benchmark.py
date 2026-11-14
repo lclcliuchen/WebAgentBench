@@ -67,6 +67,14 @@ class _Case:
             result["tolerance"] = self.tolerance
         return result
 
+    @cached_property
+    def _expected_fraction(self):
+        return Fraction(str(self.expected))
+
+    @cached_property
+    def _tolerance_fraction(self):
+        return Fraction(str(self.tolerance))
+
     def score(self, observed: Answer):
         if isinstance(observed, str) != isinstance(self.expected, str):
             return "invalid"
@@ -76,8 +84,8 @@ class _Case:
             else:
                 matches = observed == self.expected
         else:
-            difference = abs(Fraction(str(observed)) - Fraction(str(self.expected)))
-            matches = difference <= Fraction(str(self.tolerance))
+            difference = abs(Fraction(str(observed)) - self._expected_fraction)
+            matches = difference <= self._tolerance_fraction
         return "passed" if matches else "incorrect"
 
 
@@ -116,6 +124,10 @@ class BenchmarkDataset:
     @cached_property
     def id(self):
         return fingerprint(self.to_dict())
+
+    @cached_property
+    def _case_ids(self):
+        return frozenset(case.id for case in self.cases)
 
     def describe(self):
         return {
@@ -211,16 +223,17 @@ def evaluate_predictions(
     if predictions.dataset_id != dataset_id:
         raise ValueError(f"Prediction dataset_id does not match benchmark dataset {dataset_id}")
     values = dict(predictions.records)
-    unknown = values.keys() - {case.id for case in dataset.cases}
+    unknown = values.keys() - dataset._case_ids
     if unknown:
         raise ValueError(f"Prediction for unknown case {min(unknown)!r} ({len(unknown)} unknown)")
 
     counts = Counter()
     groups = defaultdict(Counter)
     rows = []
+    missing = object()
     for case in dataset.cases:
-        observed = values.get(case.id)
-        if case.id not in values:
+        observed = values.get(case.id, missing)
+        if observed is missing:
             status = "missing"
         elif observed is None:
             status = "abstained"
