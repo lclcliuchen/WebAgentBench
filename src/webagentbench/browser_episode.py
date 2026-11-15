@@ -146,6 +146,10 @@ class _Condition:
         value = _typed_answer(data["value"], kind, "Comparison value") if compares else None
         return cls(name, op, value)
 
+    @cached_property
+    def _value_fraction(self):
+        return Fraction(str(self.value))
+
     def matches(self, values):
         observed = values[self.observation]
         if self.op == "present":
@@ -158,7 +162,9 @@ class _Condition:
             return self.value in observed
         if isinstance(observed, str):
             return _COMPARISONS[self.op](observed, self.value)
-        return _COMPARISONS[self.op](Fraction(str(observed)), Fraction(str(self.value)))
+        return _COMPARISONS[self.op](
+            Fraction(str(observed)), self._value_fraction
+        )
 
     def to_dict(self):
         result = {"observation": self.observation, "op": self.op}
