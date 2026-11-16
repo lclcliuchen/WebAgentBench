@@ -28,11 +28,13 @@ def fingerprint(value) -> str:
 
 
 def _object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate JSON key {key!r}")
-        result[key] = value
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        seen = set()
+        for key, _ in pairs:
+            if key in seen:
+                raise ValueError(f"Duplicate JSON key {key!r}")
+            seen.add(key)
     return result
 
 
