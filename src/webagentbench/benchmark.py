@@ -83,6 +83,8 @@ class _Case:
                 matches = observed.casefold() == self.expected.casefold()
             else:
                 matches = observed == self.expected
+        elif type(observed) is int and type(self.expected) is int:
+            matches = abs(observed - self.expected) <= self.tolerance
         else:
             difference = abs(Fraction(str(observed)) - self._expected_fraction)
             matches = difference <= self._tolerance_fraction
