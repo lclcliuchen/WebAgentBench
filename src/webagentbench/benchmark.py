@@ -5,13 +5,18 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from fractions import Fraction
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 from .model import _fields, _label, fingerprint, load_json
 
 BENCHMARK_VERSION = 1
 Answer = int | float | str
+
+
+@lru_cache(maxsize=4096)
+def _fraction(value):
+    return Fraction(str(value))
 
 
 def _check_version(data, fields, name):
@@ -69,11 +74,11 @@ class _Case:
 
     @cached_property
     def _expected_fraction(self):
-        return Fraction(str(self.expected))
+        return _fraction(self.expected)
 
     @cached_property
     def _tolerance_fraction(self):
-        return Fraction(str(self.tolerance))
+        return _fraction(self.tolerance)
 
     def score(self, observed: Answer):
         if isinstance(observed, str) != isinstance(self.expected, str):
@@ -86,7 +91,7 @@ class _Case:
         elif type(observed) is int and type(self.expected) is int:
             matches = abs(observed - self.expected) <= self.tolerance
         else:
-            difference = abs(Fraction(str(observed)) - self._expected_fraction)
+            difference = abs(_fraction(observed) - self._expected_fraction)
             matches = difference <= self._tolerance_fraction
         return "passed" if matches else "incorrect"
 
