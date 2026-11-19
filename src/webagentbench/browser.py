@@ -394,13 +394,14 @@ class BrowserRun:
 
     def to_dict(self):
         predictions = self.predictions
+        prediction_data = predictions.to_dict()
         report = {
             "schema_version": self.schema_version,
             "plan_id": self.plan_id,
             "browser": {"engine": "chromium", "version": self.browser_version},
             "timeout_ms": self.timeout_ms,
-            "prediction_id": predictions.id,
-            "predictions": predictions.to_dict(),
+            "prediction_id": fingerprint(prediction_data),
+            "predictions": prediction_data,
             "outcomes": [outcome.to_dict() for outcome in self.outcomes],
         }
         return {**report, "run_id": fingerprint(report)}
