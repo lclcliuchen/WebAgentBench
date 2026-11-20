@@ -1041,7 +1041,7 @@ class BrowserGymRunStore(_LeasedStore):
     def verify(self):
         """Validate the stored workload, PNG inventory, and recorded outcomes."""
         with self._transaction():
-            if [row[0] for row in self.connection.execute("PRAGMA quick_check")] != ["ok"]:
+            if self._quick_check() != ["ok"]:
                 raise ValueError("BrowserGym store SQLite integrity check failed")
             snapshot = self._load_snapshot()
             failures = self._failures(snapshot)

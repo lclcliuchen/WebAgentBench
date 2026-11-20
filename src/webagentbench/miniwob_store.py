@@ -859,7 +859,7 @@ class MiniWoBRunStore(_LeasedStore):
     def verify(self):
         """Check SQLite integrity, fixture hashes, episodes, and local execution timings."""
         with self._transaction():
-            if [row[0] for row in self.connection.execute("PRAGMA quick_check")] != ["ok"]:
+            if self._quick_check() != ["ok"]:
                 raise ValueError("MiniWoB store SQLite integrity check failed")
             snapshot = self._load_snapshot()
             fixtures = self._fixtures(snapshot.suite)

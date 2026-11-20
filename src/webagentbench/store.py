@@ -232,6 +232,16 @@ class _LeasedStore:
             self.connection.total_changes,
         )
 
+    def _quick_check(self):
+        token = self._snapshot_token()
+        cached = self.__dict__.get("_quick_check_cache")
+        if token is not None and cached is not None and cached[0] == token:
+            return list(cached[1])
+        results = [row[0] for row in self.connection.execute("PRAGMA quick_check")]
+        if results == ["ok"] and token is not None:
+            self.__dict__["_quick_check_cache"] = (token, tuple(results))
+        return results
+
     def _format(self):
         app_id = self.connection.execute("PRAGMA application_id").fetchone()[0]
         version = self.connection.execute("PRAGMA user_version").fetchone()[0]
@@ -619,7 +629,7 @@ class ExperimentStore(_LeasedStore):
 
     def verify(self, *, recompute=False):
         with self._transaction():
-            results = [row[0] for row in self.connection.execute("PRAGMA quick_check")]
+            results = self._quick_check()
             if results != ["ok"]:
                 raise ValueError("SQLite integrity check failed: " + "; ".join(results))
             token = self._snapshot_token()

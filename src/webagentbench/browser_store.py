@@ -528,7 +528,7 @@ class BrowserRunStore(_LeasedStore):
     def verify(self):
         """Check SQLite integrity, fixture hashes, ordered tasks, and all saved results."""
         with self._transaction():
-            checks = [row[0] for row in self.connection.execute("PRAGMA quick_check")]
+            checks = self._quick_check()
             if checks != ["ok"]:
                 raise ValueError(f"SQLite integrity check failed. {'. '.join(checks)}")
             snapshot = self._load_snapshot()
