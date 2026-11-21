@@ -150,6 +150,10 @@ class _Condition:
     def _value_fraction(self):
         return Fraction(str(self.value))
 
+    @cached_property
+    def _comparison(self):
+        return _COMPARISONS[self.op]
+
     def matches(self, values):
         observed = values[self.observation]
         if self.op == "present":
@@ -160,11 +164,10 @@ class _Condition:
             return False
         if self.op == "contains":
             return self.value in observed
+        compare = self._comparison
         if isinstance(observed, str):
-            return _COMPARISONS[self.op](observed, self.value)
-        return _COMPARISONS[self.op](
-            Fraction(str(observed)), self._value_fraction
-        )
+            return compare(observed, self.value)
+        return compare(Fraction(str(observed)), self._value_fraction)
 
     def to_dict(self):
         result = {"observation": self.observation, "op": self.op}
