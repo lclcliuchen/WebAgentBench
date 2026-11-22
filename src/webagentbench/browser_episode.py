@@ -60,6 +60,11 @@ _STEP_FIELDS = frozenset({"page", "state", "observations", "decision"})
 _TRACE_FIELDS = frozenset({"reason", "steps", "terminated", "truncated", "reward"})
 
 
+@lru_cache(maxsize=4096)
+def _fraction(value):
+    return Fraction(str(value))
+
+
 @lru_cache(maxsize=8192)
 def _name(value, context):
     if not isinstance(value, str) or not _NAME.fullmatch(value):
@@ -148,7 +153,7 @@ class _Condition:
 
     @cached_property
     def _value_fraction(self):
-        return Fraction(str(self.value))
+        return _fraction(self.value)
 
     @cached_property
     def _comparison(self):
@@ -167,7 +172,7 @@ class _Condition:
         compare = self._comparison
         if isinstance(observed, str):
             return compare(observed, self.value)
-        return compare(Fraction(str(observed)), self._value_fraction)
+        return compare(_fraction(observed), self._value_fraction)
 
     def to_dict(self):
         result = {"observation": self.observation, "op": self.op}
