@@ -399,8 +399,7 @@ class EpisodeTask:
             "policy": self.policy.to_dict(),
         }
 
-    def _evaluate(self, state, frame, completed_actions):
-        values = dict(frame)
+    def _evaluate_values(self, state, values, completed_actions):
         if self.failure and all(condition.matches(values) for condition in self.failure):
             return None, "terminal_failure", None
         if all(condition.matches(values) for condition in self.success):
@@ -410,6 +409,21 @@ class EpisodeTask:
             return None, "step_limit", None
         decision, reason = self.policy._choose(state, values)
         return decision, reason, None
+
+    def _evaluate(self, state, frame, completed_actions):
+        return self._evaluate_values(state, dict(frame), completed_actions)
+
+    def _evaluate_checked(self, state, frame, completed_actions):
+        if tuple(name for name, _ in frame) != self._observation_names:
+            raise ValueError("Episode observed values do not match its declared signals")
+        values = {}
+        for (name, value), item in zip(frame, self.observations):
+            if value is None and item.optional:
+                values[name] = None
+                continue
+            _typed_answer(value, item.observation.kind, f"Observation {item.name!r}")
+            values[name] = value
+        return self._evaluate_values(state, values, completed_actions)
 
     @cached_property
     def _observation_names(self):
@@ -534,8 +548,9 @@ def _verify_episode(task, outcome, documents):
     for index, step in enumerate(trace.steps):
         if terminal is not None or state != step.state or step.page not in documents:
             raise ValueError("Episode trace has an invalid step state or fixture")
-        task._validate_frame(step.observations)
-        decision, terminal, final_value = task._evaluate(state, step.observations, index)
+        decision, terminal, final_value = task._evaluate_checked(
+            state, step.observations, index
+        )
         if decision != step.decision:
             raise ValueError(f"Episode policy decision differs at step {index}")
         trace_bytes += len(json_text(step.to_dict()))

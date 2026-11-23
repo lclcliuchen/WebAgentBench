@@ -327,8 +327,7 @@ class _Decisions:
         self.cases = {case.case_id: case for case in spec.cases}
 
     def decide(self, task, page, state, frame, index, *, deadline=None, browser_page=None):
-        task._validate_frame(frame)
-        decision, reason, result = task._evaluate(state, frame, index)
+        decision, reason, result = task._evaluate_checked(state, frame, index)
         if reason != "no_matching_rule":
             return decision, reason, result
 
