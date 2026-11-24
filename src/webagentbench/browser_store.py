@@ -532,6 +532,15 @@ class BrowserRunStore(_LeasedStore):
             if checks != ["ok"]:
                 raise ValueError(f"SQLite integrity check failed. {'. '.join(checks)}")
             snapshot = self._load_snapshot()
+            token = self._snapshot_token()
+            cached = self.__dict__.get("_verify_cache")
+            if (
+                token is not None
+                and cached is not None
+                and cached[0] == token
+                and cached[1] is snapshot
+            ):
+                return dict(cached[2])
             outcomes = self._validated_outcomes(snapshot)
             unexpected = self.connection.execute(
                 "SELECT 1 FROM worker_leases LEFT JOIN tasks USING (position) "
@@ -539,12 +548,15 @@ class BrowserRunStore(_LeasedStore):
             ).fetchone()
             if unexpected is not None:
                 raise ValueError("Browser store has a lease outside the pending tasks")
-        return {
-            "dataset_id": snapshot.dataset.id,
-            "plan_id": snapshot.plan.id,
-            "tasks": len(snapshot.plan.tasks),
-            "outcomes": len(outcomes),
-        }
+            report = {
+                "dataset_id": snapshot.dataset.id,
+                "plan_id": snapshot.plan.id,
+                "tasks": len(snapshot.plan.tasks),
+                "outcomes": len(outcomes),
+            }
+            if token is not None:
+                self.__dict__["_verify_cache"] = (token, snapshot, report)
+        return dict(report)
 
     def _export(self, snapshot, allow_partial):
         outcomes = self._validated_outcomes(snapshot)

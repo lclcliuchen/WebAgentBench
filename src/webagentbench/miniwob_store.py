@@ -862,18 +862,30 @@ class MiniWoBRunStore(_LeasedStore):
             if self._quick_check() != ["ok"]:
                 raise ValueError("MiniWoB store SQLite integrity check failed")
             snapshot = self._load_snapshot()
+            token = self._snapshot_token()
+            cached = self.__dict__.get("_verify_cache")
+            if (
+                token is not None
+                and cached is not None
+                and cached[0] == token
+                and cached[1] is snapshot
+            ):
+                return dict(cached[2])
             fixtures = self._fixtures(snapshot.suite)
             episodes = self._verified_episodes(snapshot)
             failures = self._worker_failures(snapshot)
             self._controls(snapshot)
             self._timings(snapshot, failures)
-        return {
-            "suite_id": snapshot.suite.id,
-            "workload_id": snapshot.workload_id,
-            "cases": len(snapshot.suite.cases),
-            "fixtures": len(fixtures),
-            "completed": len(episodes),
-        }
+            report = {
+                "suite_id": snapshot.suite.id,
+                "workload_id": snapshot.workload_id,
+                "cases": len(snapshot.suite.cases),
+                "fixtures": len(fixtures),
+                "completed": len(episodes),
+            }
+            if token is not None:
+                self.__dict__["_verify_cache"] = (token, snapshot, report)
+        return dict(report)
 
     def checkpoint(self, path: Path) -> dict:
         """Create a verified MiniWoB queue copy that can resume local work immediately.

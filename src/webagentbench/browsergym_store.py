@@ -1044,20 +1044,32 @@ class BrowserGymRunStore(_LeasedStore):
             if self._quick_check() != ["ok"]:
                 raise ValueError("BrowserGym store SQLite integrity check failed")
             snapshot = self._load_snapshot()
+            token = self._snapshot_token()
+            cached = self.__dict__.get("_verify_cache")
+            if (
+                token is not None
+                and cached is not None
+                and cached[0] == token
+                and cached[1] is snapshot
+            ):
+                return dict(cached[2])
             failures = self._failures(snapshot)
             controls = self._controls(snapshot)
             trace = self._verified_trace(snapshot)
             timings = self._timings()
-        return {
-            "suite_id": snapshot.suite.id,
-            "workload_id": snapshot.workload_id,
-            "cases": len(snapshot.suite.cases),
-            "completed": len(trace.suite.cases) if trace is not None else 0,
-            "images": len(trace._images) if trace is not None else 0,
-            "failure_records": sum(entry["attempt"] for entry in failures.values()),
-            "control_events": sum(entry["sequence"] for entry in controls.values()),
-            "timing_records": len(timings),
-        }
+            report = {
+                "suite_id": snapshot.suite.id,
+                "workload_id": snapshot.workload_id,
+                "cases": len(snapshot.suite.cases),
+                "completed": len(trace.suite.cases) if trace is not None else 0,
+                "images": len(trace._images) if trace is not None else 0,
+                "failure_records": sum(entry["attempt"] for entry in failures.values()),
+                "control_events": sum(entry["sequence"] for entry in controls.values()),
+                "timing_records": len(timings),
+            }
+            if token is not None:
+                self.__dict__["_verify_cache"] = (token, snapshot, report)
+        return dict(report)
 
     def _timings(self):
         if self._format()[1] < _TIMING_VERSION:
