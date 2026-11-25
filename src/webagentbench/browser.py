@@ -35,6 +35,22 @@ _DIGEST = re.compile(r"[0-9a-f]{64}")
 _PLAN_FIELDS = frozenset({"schema_version", "dataset_id", "fixtures", "tasks"})
 _FIXTURE_FIELDS = frozenset({"path", "sha256"})
 _TASK_FIELDS = frozenset({"id", "page", "actions", "observation"})
+_OUTCOME_FIELDS = frozenset(
+    {"id", "page", "completed_actions", "value", "status"}
+)
+_OUTCOME_EPISODE_FIELDS = _OUTCOME_FIELDS | {"episode"}
+_OUTCOME_ABSTAINED_FIELDS = _OUTCOME_FIELDS | {"error", "stage"}
+_OUTCOME_ABSTAINED_EPISODE_FIELDS = _OUTCOME_EPISODE_FIELDS | {"error", "stage"}
+_OUTCOME_STAGES = ("navigation", "action", "observation")
+_OUTCOME_STAGES_POLICY = (*_OUTCOME_STAGES, "policy")
+_OUTCOME_ERRORS = (
+    "timeout",
+    "browser_error",
+    "outside_fixture",
+    "observation_too_long",
+    "invalid_number",
+)
+_OUTCOME_ERRORS_EPISODE = tuple(_EPISODE_ERRORS - {"success"})
 _RESOURCES = {
     ".html": ("text/html; charset=utf-8", "document"),
     ".htm": ("text/html; charset=utf-8", "document"),
@@ -315,30 +331,39 @@ class BrowserOutcome:
 
     @classmethod
     def _from_dict(cls, data):
-        base = {"id", "page", "completed_actions", "value", "status"}
         status = data.get("status") if isinstance(data, dict) else None
         episode = None
         if isinstance(data, dict) and "episode" in data:
-            base.add("episode")
             episode = EpisodeTrace._from_dict(data["episode"])
         if status == "recorded":
-            _fields(data, base, "Recorded browser outcome")
+            _fields(
+                data,
+                _OUTCOME_EPISODE_FIELDS
+                if episode is not None
+                else _OUTCOME_FIELDS,
+                "Recorded browser outcome",
+            )
             value = _answer(data["value"], "Observed browser value")
             error = stage = None
         elif status == "abstained":
-            _fields(data, base | {"error", "stage"}, "Abstained browser outcome")
-            error, stage = data["error"], data["stage"]
-            stages = ("navigation", "action", "observation")
-            errors = (
-                "timeout",
-                "browser_error",
-                "outside_fixture",
-                "observation_too_long",
-                "invalid_number",
+            _fields(
+                data,
+                _OUTCOME_ABSTAINED_EPISODE_FIELDS
+                if episode is not None
+                else _OUTCOME_ABSTAINED_FIELDS,
+                "Abstained browser outcome",
             )
-            if episode is not None:
-                stages = (*stages, "policy")
-                errors = tuple(_EPISODE_ERRORS - {"success"})
+            error, stage = data["error"], data["stage"]
+            stages = (
+                _OUTCOME_STAGES_POLICY
+                if episode is not None
+                else _OUTCOME_STAGES
+            )
+            errors = (
+                _OUTCOME_ERRORS_EPISODE
+                if episode is not None
+                else _OUTCOME_ERRORS
+            )
             if data["value"] is not None or stage not in stages or error not in errors:
                 raise ValueError("Invalid abstained browser outcome")
             value = None
