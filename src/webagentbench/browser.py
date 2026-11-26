@@ -141,7 +141,7 @@ class _Fixture:
         return {"path": self.path, "sha256": self.digest}
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _Task:
     case_id: str
     page: str
@@ -317,7 +317,7 @@ class BrowserPlan:
             raise ValueError(f"Browser task refers to unknown case {min(unknown)!r}")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class BrowserOutcome:
     """One observed value or an abstention with the stage and reason for failure."""
 
@@ -397,7 +397,7 @@ class BrowserOutcome:
         return result
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class BrowserRun:
     """A set of browser outcomes that can be scored with the standard benchmark."""
 

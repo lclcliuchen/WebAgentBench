@@ -438,7 +438,7 @@ class EpisodeTask:
             _typed_answer(value, item.observation.kind, f"Observation {item.name!r}")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class EpisodeStep:
     """A snapshot of the declared observations and the decision they produced."""
 
@@ -482,7 +482,7 @@ class EpisodeStep:
         }
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class EpisodeTrace:
     """The ordered steps, terminal reason, and reward of a browser episode."""
 
