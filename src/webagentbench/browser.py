@@ -306,13 +306,17 @@ class BrowserPlan:
     def id(self):
         return fingerprint(self.to_dict())
 
+    @cached_property
+    def _task_ids(self):
+        return frozenset(task.case_id for task in self.tasks)
+
     def require_dataset(self, dataset: BenchmarkDataset) -> None:
         dataset_id = dataset.id
         if self.dataset_id != dataset_id:
             raise ValueError(
                 f"Browser plan dataset_id does not match benchmark dataset {dataset_id}"
             )
-        unknown = {task.case_id for task in self.tasks} - {case.id for case in dataset.cases}
+        unknown = self._task_ids - dataset._case_ids
         if unknown:
             raise ValueError(f"Browser task refers to unknown case {min(unknown)!r}")
 

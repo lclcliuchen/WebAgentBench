@@ -91,7 +91,7 @@ def _typed_answer(value, kind, context):
     return value
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _NamedObservation:
     name: str
     observation: _Observation
@@ -188,7 +188,7 @@ def _conditions(data, observations, context, *, minimum=0):
     )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _PolicyAction:
     action: _Action
     source: str | None = None
@@ -230,7 +230,7 @@ class _PolicyAction:
         }
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _Rule:
     when: tuple[_Condition, ...]
     action: _PolicyAction
@@ -254,7 +254,7 @@ class _Rule:
         }
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _Transition:
     rule: int
     action: _Action

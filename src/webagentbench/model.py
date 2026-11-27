@@ -86,7 +86,7 @@ def _option(evaluator, name, value):
     return result
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Sample:
     id: str
     values: tuple
@@ -96,7 +96,7 @@ class Sample:
         return {"id": self.id, "values": list(self.values), "expected": self.expected}
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Trial:
     position: int
     id: str

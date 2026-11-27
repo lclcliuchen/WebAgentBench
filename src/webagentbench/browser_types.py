@@ -38,7 +38,7 @@ def _target(value):
     return value
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _Action:
     kind: str
     target: str
@@ -75,7 +75,7 @@ def _observation(kind, target):
     return _Observation(kind, _target(target))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _Observation:
     kind: str
     target: str
