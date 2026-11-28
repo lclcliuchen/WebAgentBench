@@ -18,9 +18,7 @@ _METHODS = {"numeric": {"sum", "mean", "median"}, "label": {"first", "majority"}
 
 
 def json_text(value) -> str:
-    return json.dumps(
-        value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False
-    )
+    return _ENCODER.encode(value)
 
 
 def fingerprint(value) -> str:
@@ -42,8 +40,24 @@ def _invalid_constant(value):
     raise ValueError(f"JSON does not permit {value}")
 
 
+_ENCODER = json.JSONEncoder(
+    ensure_ascii=True,
+    sort_keys=True,
+    separators=(",", ":"),
+    allow_nan=False,
+)
+_DECODER = json.JSONDecoder(
+    object_pairs_hook=_object,
+    parse_constant=_invalid_constant,
+)
+
+
 def load_json(text: str):
-    return json.loads(text, object_pairs_hook=_object, parse_constant=_invalid_constant)
+    if type(text) is str:
+        return _DECODER.decode(text)
+    return json.loads(
+        text, object_pairs_hook=_object, parse_constant=_invalid_constant
+    )
 
 
 def _fields(value, expected, context):
