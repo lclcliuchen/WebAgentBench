@@ -29,6 +29,12 @@ _RECORDED = frozenset({"passed", "incorrect", "invalid"})
 
 
 def _validated_plan(dataset, plan):
+    if (
+        type(plan) is BrowserPlan
+        and plan.__dict__.get("_manifest_validated") is True
+    ):
+        plan.require_dataset(dataset)
+        return plan
     bodies = {fixture.path: fixture.body for fixture in plan.fixtures}
     verified = BrowserPlan._from_manifest(plan.to_dict(), bodies.__getitem__)
     verified.require_dataset(dataset)
@@ -36,6 +42,11 @@ def _validated_plan(dataset, plan):
 
 
 def _read_run(plan, trace, *, role, allow_partial):
+    if type(trace) is BrowserRun and trace._validated_plan_id == plan.id and (
+        allow_partial or len(trace.outcomes) == len(plan.tasks)
+    ):
+        outcomes = {item.case_id: item for item in trace.outcomes}
+        return trace, trace.to_dict()["run_id"], outcomes
     if isinstance(trace, BrowserRun):
         trace = trace.to_dict()
     _fields(trace, _TRACE_FIELDS, f"{role} browser run trace")
@@ -81,6 +92,7 @@ def _read_run(plan, trace, *, role, allow_partial):
     )
     if json_text(run.to_dict()) != json_text(trace):
         raise ValueError(f"{role} trace predictions or checksums differ from its outcomes")
+    run._mark_validated(plan.id)
     return run, trace["run_id"], outcomes
 
 

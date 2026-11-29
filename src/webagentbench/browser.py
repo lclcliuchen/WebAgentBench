@@ -287,12 +287,16 @@ class BrowserPlan:
                     f"Browser task page must reference a declared HTML fixture: {task.page!r}"
                 )
             tasks[task.case_id] = task
-        return cls(
+        plan = cls(
             dataset_id,
             tuple(fixtures[path] for path in sorted(fixtures)),
             tuple(tasks[key] for key in sorted(tasks)),
             version,
         )
+        if type(plan) is BrowserPlan:
+            # The manifest parser has already checked every nested field.
+            plan.__dict__["_manifest_validated"] = True
+        return plan
 
     def to_dict(self):
         return {
@@ -411,6 +415,13 @@ class BrowserRun:
     timeout_ms: int
     outcomes: tuple[BrowserOutcome, ...]
     schema_version: int = BROWSER_SCHEMA_VERSION
+    _validated_plan_id: str | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+
+    def _mark_validated(self, plan_id):
+        object.__setattr__(self, "_validated_plan_id", plan_id)
+        return self
 
     @property
     def predictions(self):

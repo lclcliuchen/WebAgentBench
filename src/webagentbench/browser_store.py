@@ -572,7 +572,7 @@ class BrowserRunStore(_LeasedStore):
             snapshot.timeout_ms,
             outcomes,
             snapshot.plan.schema_version,
-        )
+        )._mark_validated(snapshot.plan.id)
 
     def export(self, *, allow_partial=False) -> BrowserRun:
         """Merge all verified results in canonical task order."""

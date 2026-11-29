@@ -8,11 +8,16 @@ from dataclasses import replace
 from hashlib import sha256
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from webagentbench import BenchmarkDataset, BrowserOutcome, BrowserPlan, BrowserRun
 from webagentbench.browser_episode import EpisodeStep, EpisodeTrace
 from webagentbench.browser_html import write_browser_report
-from webagentbench.browser_report import compare_browser_runs
+from webagentbench.browser_report import (
+    _read_run,
+    _validated_plan,
+    compare_browser_runs,
+)
 from webagentbench.model import fingerprint
 
 _HTML = b'<output data-testid="reward">1</output>'
@@ -153,6 +158,39 @@ class BrowserReportTests(unittest.TestCase):
             allow_partial=True,
             **kwargs,
         )
+
+    def test_reuses_parsed_plan_validation_but_validates_constructed_plans(self):
+        plan = _plan(self.dataset, range(1, 12))
+        self.assertIs(_validated_plan(self.dataset, plan), plan)
+        direct = BrowserPlan(
+            plan.dataset_id, plan.fixtures, plan.tasks, plan.schema_version
+        )
+        verified = _validated_plan(self.dataset, direct)
+        self.assertIsNot(verified, direct)
+        self.assertEqual(verified.id, plan.id)
+        with self.assertRaisesRegex(ValueError, "dataset_id"):
+            _validated_plan(_dataset(3), plan)
+
+    def test_reuses_validated_runs_without_skipping_completeness(self):
+        plan = self.baseline_plan
+        run, run_id, outcomes = _read_run(
+            plan, self.baseline, role="Baseline", allow_partial=True
+        )
+        self.assertEqual(run, self.baseline)
+        self.assertEqual(run_id, self.baseline.to_dict()["run_id"])
+        self.assertEqual(set(outcomes), {item.case_id for item in self.baseline.outcomes})
+        with patch(
+            "webagentbench.browser_report._verify_outcome",
+            side_effect=AssertionError("validated outcomes were checked again"),
+        ):
+            again, actual_id, actual_outcomes = _read_run(
+                plan, run, role="Baseline", allow_partial=True
+            )
+        self.assertIs(again, run)
+        self.assertEqual(actual_id, run_id)
+        self.assertEqual(actual_outcomes, outcomes)
+        with self.assertRaisesRegex(ValueError, "missing planned outcomes"):
+            _read_run(plan, run, role="Baseline", allow_partial=False)
 
     def test_distinct_policies_share_exact_paired_statistics_and_full_run_identities(self):
         report = self.compare_fixture(details=True)
