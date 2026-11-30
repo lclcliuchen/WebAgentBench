@@ -88,7 +88,11 @@ def _source_snapshot(source):
             {task.case_id: task for task in item.plan.tasks},
             outcomes,
         )
-    return study, views, _study_report(study, verified, gates)["report_id"]
+    if isinstance(source, BrowserStudyArchive):
+        report_id = source._report_id()
+    else:
+        report_id = _study_report(study, verified, gates)["report_id"]
+    return study, views, report_id
 
 
 def _confidence(value):

@@ -162,13 +162,24 @@ class BrowserStudyArchive:
                     raise ValueError("Browser study archive has records outside its inventory")
         except BadZipFile as error:
             raise ValueError("Invalid browser study archive container") from error
-        _study_report(study, captures, document["gates"])
-        return cls(
+        report = _study_report(study, captures, document["gates"])
+        archive = cls(
             document["archive_id"],
             study,
             MappingProxyType(captures),
             MappingProxyType(document["gates"]),
         )
+        archive.__dict__["_study_report_id"] = report["report_id"]
+        return archive
+
+    def _report_id(self):
+        cached = self.__dict__.get("_study_report_id")
+        if cached is None:
+            cached = _study_report(
+                self.study, self._captures, self._gates
+            )["report_id"]
+            self.__dict__["_study_report_id"] = cached
+        return cached
 
     def report(self, *, details=False):
         """Recompute the report captured from the original study."""

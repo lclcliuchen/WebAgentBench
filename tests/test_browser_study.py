@@ -136,6 +136,18 @@ class BrowserStudyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "differs from the study"):
                 store.report()
 
+    def test_reuses_catalog_snapshot_and_invalidates_on_catalog_change(self):
+        self.initialize()
+        with BrowserStudyStore(self.directory) as store:
+            with store._transaction():
+                first = store._load()
+                self.assertIs(store._load(), first)
+            store.connection.execute(
+                "UPDATE assets SET contents = ?", (b"different bytes",)
+            )
+            with self.assertRaisesRegex(ValueError, "Fixture checksum mismatch"):
+                store.report()
+
     def test_interrupted_member_preparation_does_not_publish_a_partial_store(self):
         self.initialize()
         with BrowserStudyStore(self.directory) as store:

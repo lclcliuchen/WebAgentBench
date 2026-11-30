@@ -534,6 +534,10 @@ class BrowserStudyStore(_LeasedStore):
             raise ValueError("Cannot modify a read-only study store")
 
     def _load(self):
+        token = self._snapshot_token()
+        cached = self.__dict__.get("_study_cache")
+        if token is not None and cached is not None and cached[0] == token:
+            return cached[1]
         if self._format() != (_APPLICATION_ID, _SCHEMA_VERSION):
             raise ValueError("File is not a WebAgentBench browser study catalog")
         row = self.connection.execute(
@@ -558,6 +562,8 @@ class BrowserStudyStore(_LeasedStore):
         study = _restore_catalog(definition, assets)
         if study.id != row["study_id"] or json_text(study.to_dict()) != json_text(definition):
             raise ValueError("Study catalog checksum differs from its definition")
+        if token is not None:
+            self.__dict__["_study_cache"] = (token, study)
         return study
 
     def _run_path(self, member):
