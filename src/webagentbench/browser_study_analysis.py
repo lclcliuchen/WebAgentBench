@@ -66,7 +66,15 @@ def _source_snapshot(source):
     else:
         raise ValueError("Study analysis requires a BrowserStudyStore or BrowserStudyArchive")
 
-    study = BrowserStudy.from_runs(definition.name, definition.runs, baseline=definition.baseline)
+    if (
+        type(definition) is BrowserStudy
+        and definition.__dict__.get("_canonical_study") is True
+    ):
+        study = definition
+    else:
+        study = BrowserStudy.from_runs(
+            definition.name, definition.runs, baseline=definition.baseline
+        )
     if study.id != definition.id or set(captures) != {item.id for item in study.runs}:
         raise ValueError("Study analysis snapshot differs from the canonical study definition")
     verified, views = {}, {}

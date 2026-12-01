@@ -255,6 +255,7 @@ class BrowserStudy:
             _execution_order(study.runs)
         if len(json_text(study.to_dict()).encode("ascii")) > _MAX_DEFINITION_BYTES:
             raise ValueError("Study definition exceeds the byte limit")
+        study.__dict__["_canonical_study"] = True
         return study
 
     def to_dict(self):

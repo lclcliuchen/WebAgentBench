@@ -96,6 +96,25 @@ class BrowserStudyAnalysisTests(unittest.TestCase):
         with BrowserStudyStore(self.directory, readonly=True) as store:
             return analyze_browser_study(store, "candidate", **options)
 
+    def test_analysis_reuses_canonical_loaded_study(self):
+        dataset = _dataset("canonical study", 2)
+        runs = [
+            _member("baseline", 1, dataset, {1: 1, 2: 0}),
+            _member("candidate", 1, dataset, {1: 1, 2: 1}),
+        ]
+        self._run(
+            BrowserStudy.from_runs("canonical study", runs, baseline="baseline")
+        )
+        with BrowserStudyStore(self.directory, readonly=True) as store:
+            with store._transaction():
+                store._load()
+            with patch(
+                "webagentbench.browser_study_analysis.BrowserStudy.from_runs",
+                side_effect=AssertionError("canonical study revalidated"),
+            ):
+                report = analyze_browser_study(store, "candidate")
+        self.assertEqual(report["overall"]["coverage"]["measured_pairs"], 2)
+
     def test_seed_weighted_and_case_weighted_estimands_follow_independent_arithmetic(self):
         dataset = _dataset("unequal clusters", 5)
         signals = [
