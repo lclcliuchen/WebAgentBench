@@ -148,6 +148,21 @@ class BrowserStudyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Fixture checksum mismatch"):
                 store.report()
 
+    def test_capture_cache_reuses_verified_member_and_rechecks_revision(self):
+        self.initialize(prepare=True)
+        member = self.study.runs[0]
+        path = self.directory / "runs" / f"{member.id}.sqlite"
+        with BrowserStudyStore(self.directory, readonly=True) as store:
+            _, first_snapshot, first_trace = store._capture_member(member)
+            _, reused_snapshot, reused_trace = store._capture_member(member)
+            self.assertIs(reused_snapshot, first_snapshot)
+            self.assertIs(reused_trace, first_trace)
+            metadata = path.stat()
+            os.utime(path, ns=(metadata.st_atime_ns, metadata.st_mtime_ns + 1))
+            _, changed_snapshot, changed_trace = store._capture_member(member)
+            self.assertIsNot(changed_snapshot, first_snapshot)
+            self.assertEqual(changed_trace, first_trace)
+
     def test_interrupted_member_preparation_does_not_publish_a_partial_store(self):
         self.initialize()
         with BrowserStudyStore(self.directory) as store:

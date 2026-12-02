@@ -343,6 +343,16 @@ def _member_snapshot(store, member):
     return snapshot
 
 
+def _member_revision(metadata):
+    return (
+        metadata.st_dev,
+        metadata.st_ino,
+        metadata.st_size,
+        metadata.st_mtime_ns,
+        metadata.st_ctime_ns,
+    )
+
+
 def _shared_browser(versions):
     versions = {version for version in versions if version is not None}
     if len(versions) > 1:
@@ -577,8 +587,14 @@ class BrowserStudyStore(_LeasedStore):
 
     def _capture_member(self, member):
         path = self._run_path(member)
-        if not path.exists():
+        try:
+            revision = _member_revision(path.stat())
+        except FileNotFoundError:
             return path, None, None
+        cache = self.__dict__.setdefault("_capture_cache", {})
+        cached = cache.get(member.id)
+        if cached is not None and cached[0] == revision:
+            return path, cached[1], cached[2]
         with BrowserRunStore(path, readonly=True) as store, store._transaction():
             snapshot = _member_snapshot(store, member)
             if snapshot.browser_version is None:
@@ -586,6 +602,12 @@ class BrowserStudyStore(_LeasedStore):
                 trace = None
             else:
                 trace = store._export(snapshot, allow_partial=True)
+        try:
+            unchanged = _member_revision(path.stat()) == revision
+        except OSError:
+            unchanged = False
+        if unchanged:
+            cache[member.id] = (revision, snapshot, trace)
         return path, snapshot, trace
 
     def _dependency_gates(self, study):
