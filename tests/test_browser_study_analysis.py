@@ -115,6 +115,39 @@ class BrowserStudyAnalysisTests(unittest.TestCase):
                 report = analyze_browser_study(store, "candidate")
         self.assertEqual(report["overall"]["coverage"]["measured_pairs"], 2)
 
+    def test_analysis_report_identity_cache_and_revision_invalidation(self):
+        dataset = _dataset("identity cache", 2)
+        runs = [
+            _member("baseline", 1, dataset, {1: 1, 2: 0}),
+            _member("candidate", 1, dataset, {1: 1, 2: 1}),
+        ]
+        self._run(
+            BrowserStudy.from_runs("identity cache", runs, baseline="baseline")
+        )
+        member = runs[0]
+        path = self.directory / "runs" / f"{member.id}.sqlite"
+        import webagentbench.browser_study_analysis as analysis_module
+
+        original = analysis_module._study_report
+        calls = []
+
+        def count_report(*args, **kwargs):
+            calls.append(1)
+            return original(*args, **kwargs)
+
+        with BrowserStudyStore(self.directory, readonly=True) as store:
+            first = analyze_browser_study(store, "candidate")
+            with patch.object(analysis_module, "_study_report", count_report):
+                second = analyze_browser_study(store, "candidate")
+            self.assertEqual(calls, [])
+            self.assertEqual(second, first)
+            metadata = path.stat()
+            os.utime(path, ns=(metadata.st_atime_ns, metadata.st_mtime_ns + 1))
+            with patch.object(analysis_module, "_study_report", count_report):
+                third = analyze_browser_study(store, "candidate")
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(third, first)
+
     def test_seed_weighted_and_case_weighted_estimands_follow_independent_arithmetic(self):
         dataset = _dataset("unequal clusters", 5)
         signals = [

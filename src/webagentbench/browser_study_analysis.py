@@ -53,6 +53,7 @@ class _ArmRun:
 
 
 def _source_snapshot(source):
+    capture_key = capture_stable = None
     if isinstance(source, BrowserStudyArchive):
         definition, captures, gates = source.study, source._captures, source._gates
     elif isinstance(source, BrowserStudyStore):
@@ -63,6 +64,7 @@ def _source_snapshot(source):
             for item in definition.runs:
                 _, stored, trace = source._capture_member(item)
                 captures[item.id] = (stored is not None, trace)
+            capture_key, capture_stable = source._capture_token(definition)
     else:
         raise ValueError("Study analysis requires a BrowserStudyStore or BrowserStudyArchive")
 
@@ -98,6 +100,15 @@ def _source_snapshot(source):
         )
     if isinstance(source, BrowserStudyArchive):
         report_id = source._report_id()
+    elif isinstance(source, BrowserStudyStore):
+        key = (definition.id, capture_key)
+        cached = source.__dict__.get("_study_report_id_cache")
+        if cached is not None and cached[0] == key:
+            report_id = cached[1]
+        else:
+            report_id = _study_report(study, verified, gates)["report_id"]
+            if capture_stable:
+                source.__dict__["_study_report_id_cache"] = (key, report_id)
     else:
         report_id = _study_report(study, verified, gates)["report_id"]
     return study, views, report_id

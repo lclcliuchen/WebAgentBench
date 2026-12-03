@@ -41,6 +41,7 @@ from .model import _fields, _label, fingerprint, json_text, load_json
 from .store import _LeasedStore, _publish_store
 
 _SCHEMA_VERSION = 1
+_CAPTURE_UNSTABLE = object()
 _APPLICATION_ID = 0x414C5331  # ALS1
 _MAX_RUNS = 64
 _MAX_CASE_SLOTS = 4096
@@ -587,13 +588,17 @@ class BrowserStudyStore(_LeasedStore):
 
     def _capture_member(self, member):
         path = self._run_path(member)
+        revisions = self.__dict__.setdefault("_capture_revisions", {})
         try:
             revision = _member_revision(path.stat())
         except FileNotFoundError:
+            revisions[member.id] = None
+            self.__dict__.get("_capture_cache", {}).pop(member.id, None)
             return path, None, None
         cache = self.__dict__.setdefault("_capture_cache", {})
         cached = cache.get(member.id)
         if cached is not None and cached[0] == revision:
+            revisions[member.id] = revision
             return path, cached[1], cached[2]
         with BrowserRunStore(path, readonly=True) as store, store._transaction():
             snapshot = _member_snapshot(store, member)
@@ -608,7 +613,19 @@ class BrowserStudyStore(_LeasedStore):
             unchanged = False
         if unchanged:
             cache[member.id] = (revision, snapshot, trace)
+            revisions[member.id] = revision
+        else:
+            cache.pop(member.id, None)
+            revisions[member.id] = _CAPTURE_UNSTABLE
         return path, snapshot, trace
+
+    def _capture_token(self, study):
+        revisions = self.__dict__.get("_capture_revisions", {})
+        token = tuple(
+            revisions.get(member.id, _CAPTURE_UNSTABLE)
+            for member in study.runs
+        )
+        return (self._snapshot_token(), token), _CAPTURE_UNSTABLE not in token
 
     def _dependency_gates(self, study):
         if not study.has_dependencies:
