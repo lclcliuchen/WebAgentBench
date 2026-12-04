@@ -378,7 +378,7 @@ def _member_report(member, trace, prepared, details):
         "dataset_name": member.dataset.name,
         "plan_id": member.plan.id,
         "timeout_ms": member.timeout_ms,
-        "run_id": None if trace is None else trace.to_dict()["run_id"],
+        "run_id": None if trace is None else trace._run_id_value(),
         "prepared": prepared,
         **_arm_stats(rows),
         "task_groups": {name: _arm_stats(results) for name, results in sorted(groups.items())},

@@ -46,7 +46,7 @@ def _read_run(plan, trace, *, role, allow_partial):
         allow_partial or len(trace.outcomes) == len(plan.tasks)
     ):
         outcomes = {item.case_id: item for item in trace.outcomes}
-        return trace, trace.to_dict()["run_id"], outcomes
+        return trace, trace._run_id_value(), outcomes
     if isinstance(trace, BrowserRun):
         trace = trace.to_dict()
     _fields(trace, _TRACE_FIELDS, f"{role} browser run trace")
@@ -336,13 +336,13 @@ def compare_browser_runs(
             "baseline": {
                 "run_id": baseline_id,
                 "plan_id": baseline.plan_id,
-                "prediction_id": baseline.predictions.id,
+                "prediction_id": baseline._prediction_id_value(),
                 "schema_version": baseline.schema_version,
             },
             "candidate": {
                 "run_id": candidate_id,
                 "plan_id": candidate.plan_id,
-                "prediction_id": candidate.predictions.id,
+                "prediction_id": candidate._prediction_id_value(),
                 "schema_version": candidate.schema_version,
             },
         },

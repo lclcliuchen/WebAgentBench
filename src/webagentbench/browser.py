@@ -418,10 +418,30 @@ class BrowserRun:
     _validated_plan_id: str | None = field(
         default=None, init=False, repr=False, compare=False
     )
+    _run_id: str | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+    _prediction_id: str | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def _mark_validated(self, plan_id):
         object.__setattr__(self, "_validated_plan_id", plan_id)
         return self
+
+    def _prediction_id_value(self):
+        cached = self._prediction_id
+        if cached is None:
+            cached = fingerprint(self.predictions.to_dict())
+            object.__setattr__(self, "_prediction_id", cached)
+        return cached
+
+    def _run_id_value(self):
+        cached = self._run_id
+        if cached is None:
+            self.to_dict()
+            cached = self._run_id
+        return cached
 
     @property
     def predictions(self):
@@ -435,16 +455,24 @@ class BrowserRun:
     def to_dict(self):
         predictions = self.predictions
         prediction_data = predictions.to_dict()
+        prediction_id = self._prediction_id
+        if prediction_id is None:
+            prediction_id = fingerprint(prediction_data)
+            object.__setattr__(self, "_prediction_id", prediction_id)
         report = {
             "schema_version": self.schema_version,
             "plan_id": self.plan_id,
             "browser": {"engine": "chromium", "version": self.browser_version},
             "timeout_ms": self.timeout_ms,
-            "prediction_id": fingerprint(prediction_data),
+            "prediction_id": prediction_id,
             "predictions": prediction_data,
             "outcomes": [outcome.to_dict() for outcome in self.outcomes],
         }
-        return {**report, "run_id": fingerprint(report)}
+        run_id = self._run_id
+        if run_id is None:
+            run_id = fingerprint(report)
+            object.__setattr__(self, "_run_id", run_id)
+        return {**report, "run_id": run_id}
 
 
 class _TaskError(ValueError):
