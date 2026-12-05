@@ -136,6 +136,17 @@ class BrowserStudyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "differs from the study"):
                 store.report()
 
+    def test_report_cache_returns_independent_documents(self):
+        self.initialize()
+        with BrowserStudyStore(self.directory, readonly=True) as store:
+            first = store.report(details=True)
+            first["totals"]["runs"] = -1
+            second = store.report(details=True)
+            self.assertEqual(second["totals"]["runs"], 4)
+            second["totals"]["runs"] = 0
+            third = store.report(details=True)
+            self.assertEqual(third["totals"]["runs"], 4)
+
     def test_reuses_catalog_snapshot_and_invalidates_on_catalog_change(self):
         self.initialize()
         with BrowserStudyStore(self.directory) as store:

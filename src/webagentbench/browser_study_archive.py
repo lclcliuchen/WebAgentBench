@@ -1,5 +1,6 @@
 """Portable browser study definitions, fixtures, and verified trace snapshots."""
 
+import copy
 import os
 from dataclasses import dataclass, replace
 from itertools import islice
@@ -182,8 +183,16 @@ class BrowserStudyArchive:
         return cached
 
     def report(self, *, details=False):
-        """Recompute the report captured from the original study."""
-        return _study_report(self.study, self._captures, self._gates, details=details)
+        """Return the verified report captured from the original study."""
+        cache = self.__dict__.setdefault("_report_cache", {})
+        cached = cache.get(details)
+        if cached is None:
+            report = _study_report(
+                self.study, self._captures, self._gates, details=details
+            )
+            cache[details] = copy.deepcopy(report)
+            return report
+        return copy.deepcopy(cached)
 
     def trace(self, variant: str, seed: int):
         """Return the verified trace of a prepared member with a bound browser."""

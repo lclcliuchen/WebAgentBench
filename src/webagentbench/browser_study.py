@@ -1,5 +1,6 @@
 """Local browser study catalogs and separately resumable member runs."""
 
+import copy
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
@@ -990,7 +991,23 @@ class BrowserStudyStore(_LeasedStore):
             study = self._load()
             gates = self._dependency_gates(study)
             captured = {member.id: self._capture_member(member) for member in study.runs}
+            cache_key, stable = self._capture_token(study)
         captures = {
             key: (snapshot is not None, trace) for key, (_, snapshot, trace) in captured.items()
         }
-        return _study_report(study, captures, gates, details=details)
+        cached = self.__dict__.get("_report_cache")
+        if (
+            stable
+            and cached is not None
+            and cached[0] == cache_key
+            and cached[1] == details
+        ):
+            return copy.deepcopy(cached[2])
+        report = _study_report(study, captures, gates, details=details)
+        if stable:
+            self.__dict__["_report_cache"] = (
+                cache_key,
+                details,
+                copy.deepcopy(report),
+            )
+        return report
