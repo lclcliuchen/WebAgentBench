@@ -1,5 +1,6 @@
 """Verified browser study effects using paired cases and independent seed clusters."""
 
+import copy
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from fractions import Fraction
@@ -54,8 +55,13 @@ class _ArmRun:
 
 def _source_snapshot(source):
     capture_key = capture_stable = None
+    cache_token = None
     if isinstance(source, BrowserStudyArchive):
         definition, captures, gates = source.study, source._captures, source._gates
+        cache_token = ("archive", id(definition), id(captures), id(gates))
+        cached = source.__dict__.get("_analysis_snapshot_cache")
+        if cached is not None and cached[0] == cache_token:
+            return (*cached[1], cache_token)
     elif isinstance(source, BrowserStudyStore):
         with source._transaction():
             definition = source._load()
@@ -65,6 +71,11 @@ def _source_snapshot(source):
                 _, stored, trace = source._capture_member(item)
                 captures[item.id] = (stored is not None, trace)
             capture_key, capture_stable = source._capture_token(definition)
+            if capture_stable:
+                cache_token = ("store", definition.id, capture_key)
+                cached = source.__dict__.get("_analysis_snapshot_cache")
+                if cached is not None and cached[0] == cache_token:
+                    return (*cached[1], cache_token)
     else:
         raise ValueError("Study analysis requires a BrowserStudyStore or BrowserStudyArchive")
 
@@ -111,7 +122,12 @@ def _source_snapshot(source):
                 source.__dict__["_study_report_id_cache"] = (key, report_id)
     else:
         report_id = _study_report(study, verified, gates)["report_id"]
-    return study, views, report_id
+    if cache_token is not None:
+        source.__dict__["_analysis_snapshot_cache"] = (
+            cache_token,
+            (study, views, report_id),
+        )
+    return study, views, report_id, cache_token
 
 
 def _confidence(value):
@@ -409,7 +425,7 @@ def analyze_browser_study(
     if type(details) is not bool:
         raise ValueError("Study analysis details must be boolean")
     confidence = _confidence(confidence)
-    study, views, study_report_id = _source_snapshot(source)
+    study, views, study_report_id, cache_token = _source_snapshot(source)
     baseline = study.baseline if baseline is None else baseline
     if baseline is None:
         raise ValueError("Study analysis requires a baseline variant")
@@ -420,6 +436,12 @@ def analyze_browser_study(
     after = {seed: view for (variant, seed), view in views.items() if variant == candidate}
     if not before or not after:
         raise ValueError("Both requested analysis variants must exist in the study")
+    cache_key = None
+    if cache_token is not None:
+        cache_key = (cache_token, baseline, candidate, confidence, details)
+        cached = source.__dict__.get("_analysis_cache", {}).get(cache_key)
+        if cached is not None:
+            return copy.deepcopy(cached)
     rows, seeds, datasets = _population(before, after)
     result = {
         "schema_version": _SCHEMA,
@@ -449,7 +471,10 @@ def analyze_browser_study(
     # The digest and trailing newline must also fit the portable reader's bound.
     if len(json_text(result)) > _MAX_ANALYSIS_BYTES - 128:
         raise ValueError("Study analysis exceeds the report size limit; try omitting case details")
-    return {**result, "analysis_id": fingerprint(result)}
+    report = {**result, "analysis_id": fingerprint(result)}
+    if cache_key is not None:
+        source.__dict__.setdefault("_analysis_cache", {})[cache_key] = copy.deepcopy(report)
+    return report
 
 
 def load_browser_study_analysis(path: Path) -> dict:

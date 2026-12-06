@@ -97,7 +97,7 @@ def browser_study_cases(
     Raises:
         ValueError: The snapshot or filters are invalid, or the report exceeds its size limit.
     """
-    study, views, report_id = _source_snapshot(source)
+    study, views, report_id, _ = _source_snapshot(source)
     rows = []
     encoded_rows = 0
     groups = defaultdict(list)

@@ -113,7 +113,7 @@ def compare_browser_variants(
     if type(details) is not bool:
         raise ValueError("Comparison details must be boolean")
     confidence = _confidence(confidence)
-    study, views, study_report_id = _source_snapshot(source)
+    study, views, study_report_id, _ = _source_snapshot(source)
     baseline, candidates, arms = _comparison_options(study, views, baseline, candidates)
     common, union, eligible, diagnostics, datasets = _cohort(baseline, candidates, arms)
     comparisons = {}

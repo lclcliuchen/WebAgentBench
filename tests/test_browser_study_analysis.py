@@ -148,6 +148,47 @@ class BrowserStudyAnalysisTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             self.assertEqual(third, first)
 
+    def test_analysis_results_are_cached_per_snapshot_and_isolated(self):
+        dataset = _dataset("analysis cache", 2)
+        runs = [
+            _member("baseline", 1, dataset, {1: 1, 2: 0}),
+            _member("candidate", 1, dataset, {1: 1, 2: 1}),
+        ]
+        self._run(BrowserStudy.from_runs("analysis cache", runs, baseline="baseline"))
+        member = runs[0]
+        path = self.directory / "runs" / f"{member.id}.sqlite"
+        import webagentbench.browser_study_analysis as analysis_module
+
+        original = analysis_module._population
+        calls = []
+
+        def count_population(*args):
+            calls.append(1)
+            return original(*args)
+
+        with BrowserStudyStore(self.directory, readonly=True) as store:
+            with patch.object(analysis_module, "_population", count_population):
+                first = analyze_browser_study(store, "candidate")
+                first["overall"]["coverage"]["measured_pairs"] = 99
+                second = analyze_browser_study(store, "candidate")
+                detailed = analyze_browser_study(store, "candidate", details=True)
+            self.assertEqual(calls, [1, 1])
+            self.assertEqual(second["overall"]["coverage"]["measured_pairs"], 2)
+            self.assertIn("cases", detailed)
+            metadata = path.stat()
+            os.utime(path, ns=(metadata.st_atime_ns, metadata.st_mtime_ns + 1))
+            with patch.object(analysis_module, "_population", count_population):
+                third = analyze_browser_study(store, "candidate")
+            self.assertEqual(calls, [1, 1, 1])
+            self.assertEqual(third["overall"]["coverage"]["measured_pairs"], 2)
+        write_browser_study_archive(self.directory, self.archive_path)
+        archive = BrowserStudyArchive.load(self.archive_path)
+        with patch.object(analysis_module, "_population", count_population):
+            archived = analyze_browser_study(archive, "candidate")
+            repeated = analyze_browser_study(archive, "candidate")
+        self.assertEqual(calls, [1, 1, 1, 1])
+        self.assertEqual(repeated, archived)
+
     def test_seed_weighted_and_case_weighted_estimands_follow_independent_arithmetic(self):
         dataset = _dataset("unequal clusters", 5)
         signals = [
