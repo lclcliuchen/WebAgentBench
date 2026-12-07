@@ -107,6 +107,10 @@ class BrowserVariantComparisonTests(unittest.TestCase):
             all(result["holm_adjusted_p"] is None for result in report["comparisons"].values())
         )
         self.assertTrue(all(row["unmeasured_candidates"] for row in report["cases"]))
+        cached = compare_browser_variants(archive, details=True)
+        self.assertEqual(cached, report)
+        cached["ranking"].append("mutated")
+        self.assertEqual(compare_browser_variants(archive, details=True), report)
         self.assertEqual(
             verify_browser_variants(archive, report)["analysis_id"], report["analysis_id"]
         )

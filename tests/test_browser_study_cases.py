@@ -69,6 +69,10 @@ class BrowserStudyCaseTests(unittest.TestCase):
             self.assertEqual(row["browser_version"], "fixed-chromium")
             self.assertNotIn("value", row)
         self.assertEqual(sum(item["counts"]["attempted"] for item in report["groups"]), 5)
+        cached = browser_study_cases(self.store)
+        self.assertEqual(cached, report)
+        cached["totals"]["attempted"] = 99
+        self.assertEqual(browser_study_cases(self.store)["totals"]["attempted"], 5)
 
     def test_archived_snapshot_and_verification_remain_exact(self):
         self._run(limit=1)

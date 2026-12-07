@@ -1,5 +1,6 @@
 """Export case outcomes and diagnostic counts from a verified study snapshot."""
 
+import copy
 from collections import Counter, defaultdict
 
 from .browser_episode import EpisodeTask
@@ -97,7 +98,17 @@ def browser_study_cases(
     Raises:
         ValueError: The snapshot or filters are invalid, or the report exceeds its size limit.
     """
-    study, views, report_id, _ = _source_snapshot(source)
+    study, views, report_id, cache_token = _source_snapshot(source)
+    if variant is not None:
+        variant = _variant(variant)
+    if seed is not None:
+        seed = _seed(seed)
+    cache_key = None
+    if cache_token is not None:
+        cache_key = (cache_token, variant, seed)
+        cached = source.__dict__.get("_case_report_cache", {}).get(cache_key)
+        if cached is not None:
+            return copy.deepcopy(cached)
     rows = []
     encoded_rows = 0
     groups = defaultdict(list)
@@ -140,6 +151,10 @@ def browser_study_cases(
     report = {**result, "case_report_id": fingerprint(result)}
     if len(json_text(report)) > _MAX_ANALYSIS_BYTES - 1:
         raise ValueError("Study case report exceeds the size limit; choose a variant or seed")
+    if cache_key is not None:
+        source.__dict__.setdefault("_case_report_cache", {})[cache_key] = copy.deepcopy(
+            report
+        )
     return report
 
 

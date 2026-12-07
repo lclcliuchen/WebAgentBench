@@ -1,5 +1,6 @@
 """Compare a declared family of browser variants on one common cohort."""
 
+import copy
 from collections import Counter, defaultdict
 from fractions import Fraction
 
@@ -113,8 +114,14 @@ def compare_browser_variants(
     if type(details) is not bool:
         raise ValueError("Comparison details must be boolean")
     confidence = _confidence(confidence)
-    study, views, study_report_id, _ = _source_snapshot(source)
+    study, views, study_report_id, cache_token = _source_snapshot(source)
     baseline, candidates, arms = _comparison_options(study, views, baseline, candidates)
+    cache_key = None
+    if cache_token is not None:
+        cache_key = (cache_token, baseline, candidates, confidence, details)
+        cached = source.__dict__.get("_variant_report_cache", {}).get(cache_key)
+        if cached is not None:
+            return copy.deepcopy(cached)
     common, union, eligible, diagnostics, datasets = _cohort(baseline, candidates, arms)
     comparisons = {}
     for candidate in candidates:
@@ -169,7 +176,12 @@ def compare_browser_variants(
         raise ValueError(
             "Study variant comparison exceeds the report size limit; omit case details"
         )
-    return {**result, "analysis_id": fingerprint(result)}
+    report = {**result, "analysis_id": fingerprint(result)}
+    if cache_key is not None:
+        source.__dict__.setdefault("_variant_report_cache", {})[cache_key] = copy.deepcopy(
+            report
+        )
+    return report
 
 
 def verify_browser_variants(source: BrowserStudyStore | BrowserStudyArchive, report: dict) -> dict:
