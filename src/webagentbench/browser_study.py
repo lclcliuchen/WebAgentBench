@@ -1,6 +1,7 @@
 """Local browser study catalogs and separately resumable member runs."""
 
 import copy
+import stat
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
@@ -579,23 +580,33 @@ class BrowserStudyStore(_LeasedStore):
             self.__dict__["_study_cache"] = (token, study)
         return study
 
-    def _run_path(self, member):
-        if self._runs.is_symlink() or (self._runs.exists() and not self._runs.is_dir()):
+    def _run_entry(self, member):
+        try:
+            directory = self._runs.lstat()
+        except FileNotFoundError:
+            directory = None
+        if directory is not None and not stat.S_ISDIR(directory.st_mode):
             raise ValueError("Study runs must be stored in a local directory")
         path = self._runs / f"{member.id}.sqlite"
-        if path.is_symlink() or (path.exists() and not path.is_file()):
+        try:
+            metadata = path.lstat()
+        except FileNotFoundError:
+            return path, None
+        if not stat.S_ISREG(metadata.st_mode):
             raise ValueError("Study run must be a regular local file")
-        return path
+        return path, metadata
+
+    def _run_path(self, member):
+        return self._run_entry(member)[0]
 
     def _capture_member(self, member):
-        path = self._run_path(member)
+        path, metadata = self._run_entry(member)
         revisions = self.__dict__.setdefault("_capture_revisions", {})
-        try:
-            revision = _member_revision(path.stat())
-        except FileNotFoundError:
+        if metadata is None:
             revisions[member.id] = None
             self.__dict__.get("_capture_cache", {}).pop(member.id, None)
             return path, None, None
+        revision = _member_revision(metadata)
         cache = self.__dict__.setdefault("_capture_cache", {})
         cached = cache.get(member.id)
         if cached is not None and cached[0] == revision:
@@ -609,9 +620,14 @@ class BrowserStudyStore(_LeasedStore):
             else:
                 trace = store._export(snapshot, allow_partial=True)
         try:
-            unchanged = _member_revision(path.stat()) == revision
+            current = path.lstat()
         except OSError:
             unchanged = False
+        else:
+            unchanged = (
+                stat.S_ISREG(current.st_mode)
+                and _member_revision(current) == revision
+            )
         if unchanged:
             cache[member.id] = (revision, snapshot, trace)
             revisions[member.id] = revision
