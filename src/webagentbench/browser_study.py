@@ -219,6 +219,10 @@ class BrowserStudy:
     @classmethod
     def from_runs(cls, name, runs, *, baseline=None):
         """Validate and canonically order a set of materialized study runs."""
+        return cls._compile(name, runs, baseline=baseline, copy_definitions=True)
+
+    @classmethod
+    def _compile(cls, name, runs, *, baseline=None, copy_definitions):
         name = _label(name, "Study name")
         baseline = _variant(baseline) if baseline is not None else None
         by_key = {}
@@ -234,8 +238,13 @@ class BrowserStudy:
             if (variant, seed) in by_key:
                 raise ValueError(f"Duplicate study run for variant {variant!r} and seed {seed}")
             _validate_timeout(item.timeout_ms)
-            dataset = BenchmarkDataset.from_dict(item.dataset.to_dict())
-            plan = _validated_plan(dataset, item.plan)
+            if copy_definitions:
+                dataset = BenchmarkDataset.from_dict(item.dataset.to_dict())
+                plan = _validated_plan(dataset, item.plan)
+            else:
+                dataset = item.dataset
+                plan = item.plan
+                plan.require_dataset(dataset)
             total_slots += len(dataset.cases)
             expanded_bytes += sum(len(fixture.body) for fixture in plan.fixtures)
             if total_slots > _MAX_CASE_SLOTS or expanded_bytes > _MAX_ASSET_BYTES:
@@ -329,7 +338,12 @@ def _restore_catalog(data, assets):
                 _parse_dependencies(entry.get("depends_on", []), maximum=_MAX_RUNS - 1),
             )
         )
-    study = BrowserStudy.from_runs(data["name"], runs, baseline=data.get("baseline"))
+    study = BrowserStudy._compile(
+        data["name"],
+        runs,
+        baseline=data.get("baseline"),
+        copy_definitions=False,
+    )
     if set(_asset_map(study)) != set(assets):
         raise ValueError("Study catalog has fixture content outside its definition")
     return study
