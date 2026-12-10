@@ -378,7 +378,7 @@ def _shared_browser(versions):
 
 
 def _member_report(member, trace, prepared, details):
-    outcomes = {} if trace is None else {item.case_id: item for item in trace.outcomes}
+    outcomes = {} if trace is None else trace._outcome_map()
     tasks = {task.case_id: task for task in member.plan.tasks}
     rows = []
     groups = defaultdict(list)

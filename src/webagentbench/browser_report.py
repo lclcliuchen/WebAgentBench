@@ -45,8 +45,7 @@ def _read_run(plan, trace, *, role, allow_partial):
     if type(trace) is BrowserRun and trace._validated_plan_id == plan.id and (
         allow_partial or len(trace.outcomes) == len(plan.tasks)
     ):
-        outcomes = {item.case_id: item for item in trace.outcomes}
-        return trace, trace._run_id_value(), outcomes
+        return trace, trace._run_id_value(), trace._outcome_map()
     if isinstance(trace, BrowserRun):
         trace = trace.to_dict()
     _fields(trace, _TRACE_FIELDS, f"{role} browser run trace")

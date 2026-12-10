@@ -424,10 +424,20 @@ class BrowserRun:
     _prediction_id: str | None = field(
         default=None, init=False, repr=False, compare=False
     )
+    _outcomes_map: dict | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def _mark_validated(self, plan_id):
         object.__setattr__(self, "_validated_plan_id", plan_id)
         return self
+
+    def _outcome_map(self):
+        cached = self._outcomes_map
+        if cached is None:
+            cached = {item.case_id: item for item in self.outcomes}
+            object.__setattr__(self, "_outcomes_map", cached)
+        return cached
 
     def _prediction_id_value(self):
         cached = self._prediction_id
