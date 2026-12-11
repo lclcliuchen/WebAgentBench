@@ -22,8 +22,8 @@ from .browser_report import (
     _arm_stats,
     _case_result,
     _check_comparable,
+    _compare_browser_runs,
     _validated_plan,
-    compare_browser_runs,
 )
 from .browser_store import DEFAULT_LEASE_SECONDS, BrowserRunStore, _validate_shard
 from .browser_study_graph import (
@@ -460,17 +460,20 @@ def _paired_reports(study, traces):
                 row.update(status="unavailable", reason="run_has_no_bound_browser")
             else:
                 try:
-                    _check_comparable(baseline.plan, before, candidate.plan, after)
+                    checked = _check_comparable(
+                        baseline.plan, before, candidate.plan, after
+                    )
                 except ValueError as error:
                     row.update(status="incomparable", reason=str(error))
                 else:
-                    paired = compare_browser_runs(
+                    paired = _compare_browser_runs(
                         baseline.dataset,
                         baseline.plan,
                         before,
                         candidate.plan,
                         after,
                         allow_partial=True,
+                        checked=checked,
                     )
                     row.update(
                         status="compared",

@@ -294,6 +294,28 @@ def compare_browser_runs(
     dataset = BenchmarkDataset.from_dict(dataset.to_dict())
     baseline_plan = _validated_plan(dataset, baseline_plan)
     candidate_plan = _validated_plan(dataset, candidate_plan)
+    return _compare_browser_runs(
+        dataset,
+        baseline_plan,
+        baseline_trace,
+        candidate_plan,
+        candidate_trace,
+        allow_partial=allow_partial,
+        details=details,
+    )
+
+
+def _compare_browser_runs(
+    dataset,
+    baseline_plan,
+    baseline_trace,
+    candidate_plan,
+    candidate_trace,
+    *,
+    allow_partial=False,
+    details=False,
+    checked=None,
+):
     baseline, baseline_id, before = _read_run(
         baseline_plan,
         baseline_trace,
@@ -306,12 +328,15 @@ def compare_browser_runs(
         role="Candidate",
         allow_partial=allow_partial,
     )
-    fixture_id, baseline_cases, candidate_cases = _check_comparable(
-        baseline_plan,
-        baseline,
-        candidate_plan,
-        candidate,
-    )
+    if checked is None:
+        fixture_id, baseline_cases, candidate_cases = _check_comparable(
+            baseline_plan,
+            baseline,
+            candidate_plan,
+            candidate,
+        )
+    else:
+        fixture_id, baseline_cases, candidate_cases = checked
     rows = []
     groups = defaultdict(list)
     for case in dataset.cases:
