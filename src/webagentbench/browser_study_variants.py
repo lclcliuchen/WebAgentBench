@@ -1,6 +1,6 @@
 """Compare a declared family of browser variants on one common cohort."""
 
-import copy
+import hashlib
 from collections import Counter, defaultdict
 from fractions import Fraction
 
@@ -16,7 +16,7 @@ from .browser_study_analysis import (
 )
 from .browser_study_archive import BrowserStudyArchive
 from .browser_study_graph import _variant
-from .model import fingerprint, json_text
+from .model import json_text, load_json
 
 _SCHEMA = 1
 _KIND = "webagentbench.browser-study-variants"
@@ -121,7 +121,7 @@ def compare_browser_variants(
         cache_key = (cache_token, baseline, candidates, confidence, details)
         cached = source.__dict__.get("_variant_report_cache", {}).get(cache_key)
         if cached is not None:
-            return copy.deepcopy(cached)
+            return load_json(cached)
     common, union, eligible, diagnostics, datasets = _cohort(baseline, candidates, arms)
     comparisons = {}
     for candidate in candidates:
@@ -172,13 +172,17 @@ def compare_browser_variants(
             }
             for dataset, seed, case in sorted(union)
         ]
-    if len(json_text(result)) > _MAX_ANALYSIS_BYTES - 128:
+    encoded = json_text(result)
+    if len(encoded) > _MAX_ANALYSIS_BYTES - 128:
         raise ValueError(
             "Study variant comparison exceeds the report size limit; omit case details"
         )
-    report = {**result, "analysis_id": fingerprint(result)}
+    report = {
+        **result,
+        "analysis_id": hashlib.sha256(encoded.encode("ascii")).hexdigest(),
+    }
     if cache_key is not None:
-        source.__dict__.setdefault("_variant_report_cache", {})[cache_key] = copy.deepcopy(
+        source.__dict__.setdefault("_variant_report_cache", {})[cache_key] = json_text(
             report
         )
     return report

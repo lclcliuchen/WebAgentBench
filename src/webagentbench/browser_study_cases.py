@@ -1,6 +1,6 @@
 """Export case outcomes and diagnostic counts from a verified study snapshot."""
 
-import copy
+import hashlib
 from collections import Counter, defaultdict
 
 from .browser_episode import EpisodeTask
@@ -9,7 +9,7 @@ from .browser_study import BrowserStudyStore
 from .browser_study_analysis import _MAX_ANALYSIS_BYTES, _source_snapshot
 from .browser_study_archive import BrowserStudyArchive
 from .browser_study_graph import _seed, _variant
-from .model import fingerprint, json_text
+from .model import json_text, load_json
 
 _KIND = "webagentbench.browser-study-cases"
 _SCHEMA = 1
@@ -108,7 +108,7 @@ def browser_study_cases(
         cache_key = (cache_token, variant, seed)
         cached = source.__dict__.get("_case_report_cache", {}).get(cache_key)
         if cached is not None:
-            return copy.deepcopy(cached)
+            return load_json(cached)
     rows = []
     encoded_rows = 0
     groups = defaultdict(list)
@@ -148,13 +148,16 @@ def browser_study_cases(
         ],
         "cases": rows,
     }
-    report = {**result, "case_report_id": fingerprint(result)}
-    if len(json_text(report)) > _MAX_ANALYSIS_BYTES - 1:
+    encoded = json_text(result)
+    report = {
+        **result,
+        "case_report_id": hashlib.sha256(encoded.encode("ascii")).hexdigest(),
+    }
+    encoded_report = json_text(report)
+    if len(encoded_report) > _MAX_ANALYSIS_BYTES - 1:
         raise ValueError("Study case report exceeds the size limit; choose a variant or seed")
     if cache_key is not None:
-        source.__dict__.setdefault("_case_report_cache", {})[cache_key] = copy.deepcopy(
-            report
-        )
+        source.__dict__.setdefault("_case_report_cache", {})[cache_key] = encoded_report
     return report
 
 
