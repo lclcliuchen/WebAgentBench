@@ -308,6 +308,8 @@ def _asset_map(study):
 def _restore_catalog(data, assets):
     _fields_for_manifest(data)
     runs = []
+    dataset_cache = {}
+    plan_cache = {}
     for entry in _run_list(data["runs"]):
         optional = {"depends_on"} & entry.keys() if isinstance(entry, dict) else set()
         _fields(
@@ -315,19 +317,27 @@ def _restore_catalog(data, assets):
             {"variant", "seed", "dataset", "plan", "timeout_ms"} | optional,
             "Stored study run",
         )
-        dataset = BenchmarkDataset.from_dict(entry["dataset"])
+        dataset_text = json_text(entry["dataset"])
+        dataset = dataset_cache.get(dataset_text)
+        if dataset is None:
+            dataset = BenchmarkDataset.from_dict(entry["dataset"])
+            dataset_cache[dataset_text] = dataset
         manifest = entry["plan"]
         if not isinstance(manifest, dict) or not isinstance(manifest.get("fixtures"), list):
             raise ValueError("Stored study plan has no fixture inventory")
-        digests = {}
-        for fixture in manifest["fixtures"]:
-            _fields(fixture, {"path", "sha256"}, "Stored study fixture")
-            name = _label(fixture["path"], "Fixture path")
-            digest = _label(fixture["sha256"], "Fixture checksum")
-            if digest not in assets:
-                raise ValueError(f"Study catalog is missing fixture {name!r}")
-            digests[name] = digest
-        plan = BrowserPlan._from_manifest(manifest, lambda name: assets[digests[name]])
+        plan_text = json_text(manifest)
+        plan = plan_cache.get(plan_text)
+        if plan is None:
+            digests = {}
+            for fixture in manifest["fixtures"]:
+                _fields(fixture, {"path", "sha256"}, "Stored study fixture")
+                name = _label(fixture["path"], "Fixture path")
+                digest = _label(fixture["sha256"], "Fixture checksum")
+                if digest not in assets:
+                    raise ValueError(f"Study catalog is missing fixture {name!r}")
+                digests[name] = digest
+            plan = BrowserPlan._from_manifest(manifest, lambda name: assets[digests[name]])
+            plan_cache[plan_text] = plan
         runs.append(
             BrowserStudyRun(
                 entry["variant"],

@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from .benchmark import BenchmarkDataset, evaluate_predictions
@@ -79,6 +80,7 @@ def _configuration_id(dataset, plan, timeout_ms):
     )
 
 
+@lru_cache(maxsize=4096)
 def _job_id(configuration_id, position, case_id):
     return fingerprint(
         {
@@ -99,14 +101,36 @@ def _browser_id(configuration_id, version):
     )
 
 
+@lru_cache(maxsize=4096)
+def _job_browser_hash(job_id, browser_id):
+    return fingerprint([job_id, browser_id])
+
+
 def _saved_hash(job_id, browser_id, state, attempts, outcome, *, outcome_text=None):
     return _outcome_hash(
-        fingerprint([job_id, browser_id]),
+        _job_browser_hash(job_id, browser_id),
         state,
         attempts,
         outcome,
         outcome_text=outcome_text,
     )
+
+
+@lru_cache(maxsize=8)
+def _stored_dataset(text):
+    return BenchmarkDataset.from_dict(load_json(text))
+
+
+@lru_cache(maxsize=8)
+def _stored_plan(text, fixtures):
+    contents = dict(fixtures)
+
+    def read_fixture(path):
+        if path not in contents:
+            raise ValueError(f"Browser store is missing fixture {path!r}")
+        return contents[path]
+
+    return BrowserPlan._from_manifest(load_json(text), read_fixture)
 
 
 def _validate_shard(shard):
@@ -225,14 +249,8 @@ class BrowserRunStore(_LeasedStore):
         ):
             raise ValueError("Browser store fixture snapshot exceeds the supported limits")
         fixtures = dict(self.connection.execute("SELECT path, content FROM fixtures").fetchall())
-
-        def read_fixture(path):
-            if path not in fixtures:
-                raise ValueError(f"Browser store is missing fixture {path!r}")
-            return fixtures[path]
-
-        dataset = BenchmarkDataset.from_dict(load_json(row["dataset"]))
-        plan = BrowserPlan._from_manifest(load_json(row["plan"]), read_fixture)
+        dataset = _stored_dataset(row["dataset"])
+        plan = _stored_plan(row["plan"], tuple(sorted(fixtures.items())))
         if len(plan.fixtures) != len(fixtures):
             raise ValueError("Browser store contains fixtures outside its plan")
         plan.require_dataset(dataset)
