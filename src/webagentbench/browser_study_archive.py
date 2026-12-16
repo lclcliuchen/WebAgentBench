@@ -171,6 +171,7 @@ class BrowserStudyArchive:
             MappingProxyType(document["gates"]),
         )
         archive.__dict__["_study_report_id"] = report["report_id"]
+        archive.__dict__["_report_cache"] = {False: report}
         return archive
 
     def _report_id(self):
