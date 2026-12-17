@@ -391,9 +391,11 @@ def _member_report(member, trace, prepared, details):
     outcomes = {} if trace is None else trace._outcome_map()
     tasks = {task.case_id: task for task in member.plan.tasks}
     rows = []
+    results = {}
     groups = defaultdict(list)
     for case in member.dataset.cases:
         result = _case_result(case, tasks.get(case.id), outcomes.get(case.id))
+        results[case.id] = result
         rows.append({"id": case.id, "group": case.group, **result})
         groups[case.group].append(result)
     metadata = {
@@ -411,7 +413,7 @@ def _member_report(member, trace, prepared, details):
     }
     if details:
         metadata["cases"] = rows
-    return metadata
+    return metadata, results
 
 
 def _totals(rows):
@@ -444,7 +446,7 @@ def _totals(rows):
     }
 
 
-def _paired_reports(study, traces):
+def _paired_reports(study, traces, member_results=None):
     if study.baseline is None:
         return []
     reference = {entry.seed: entry for entry in study.runs if entry.variant == study.baseline}
@@ -484,6 +486,14 @@ def _paired_reports(study, traces):
                         after,
                         allow_partial=True,
                         checked=checked,
+                        case_results=(
+                            None
+                            if member_results is None
+                            else (
+                                member_results[baseline.id],
+                                member_results[candidate.id],
+                            )
+                        ),
                     )
                     row.update(
                         status="compared",
@@ -524,11 +534,13 @@ def _study_report(study, captures, gates, *, details=False):
             raise ValueError("Study without dependencies has a dependency gate")
         schedules, graph = {}, None
     rows, traces = [], {}
+    member_results = {}
     by_variant, by_dataset = defaultdict(list), defaultdict(list)
     for member in study.runs:
         prepared, trace = captures[member.id]
         traces[member.id] = trace
-        row = _member_report(member, trace, prepared, details)
+        row, results = _member_report(member, trace, prepared, details)
+        member_results[member.id] = results
         if graph is not None:
             row["schedule"] = schedules[member.id]
         rows.append(row)
@@ -547,7 +559,7 @@ def _study_report(study, captures, gates, *, details=False):
         "runs": rows,
         "variants": {name: _totals(group) for name, group in sorted(by_variant.items())},
         "datasets": {name: _totals(group) for name, group in sorted(by_dataset.items())},
-        "paired": _paired_reports(study, traces),
+        "paired": _paired_reports(study, traces, member_results),
     }
     if graph is not None:
         result["graph"] = graph

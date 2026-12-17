@@ -315,6 +315,7 @@ def _compare_browser_runs(
     allow_partial=False,
     details=False,
     checked=None,
+    case_results=None,
 ):
     baseline, baseline_id, before = _read_run(
         baseline_plan,
@@ -339,12 +340,24 @@ def _compare_browser_runs(
         fixture_id, baseline_cases, candidate_cases = checked
     rows = []
     groups = defaultdict(list)
+    if case_results is None:
+        baseline_results = candidate_results = None
+    else:
+        baseline_results, candidate_results = case_results
     for case in dataset.cases:
         row = {
             "id": case.id,
             "group": case.group,
-            "baseline": _case_result(case, baseline_cases.get(case.id), before.get(case.id)),
-            "candidate": _case_result(case, candidate_cases.get(case.id), after.get(case.id)),
+            "baseline": (
+                _case_result(case, baseline_cases.get(case.id), before.get(case.id))
+                if baseline_results is None
+                else baseline_results[case.id]
+            ),
+            "candidate": (
+                _case_result(case, candidate_cases.get(case.id), after.get(case.id))
+                if candidate_results is None
+                else candidate_results[case.id]
+            ),
         }
         rows.append(row)
         groups[case.group].append(row)
