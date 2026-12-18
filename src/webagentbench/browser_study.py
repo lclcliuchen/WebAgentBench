@@ -265,9 +265,11 @@ class BrowserStudy:
         )
         if study.has_dependencies:
             _execution_order(study.runs)
-        if len(json_text(study.to_dict()).encode("ascii")) > _MAX_DEFINITION_BYTES:
+        definition_text = json_text(study.to_dict())
+        if len(definition_text.encode("ascii")) > _MAX_DEFINITION_BYTES:
             raise ValueError("Study definition exceeds the byte limit")
         study.__dict__["_canonical_study"] = True
+        study.__dict__["_definition_text"] = definition_text
         return study
 
     def to_dict(self):
@@ -305,11 +307,18 @@ def _asset_map(study):
     return {fixture.digest: fixture.body for entry in study.runs for fixture in entry.plan.fixtures}
 
 
+def _study_definition_text(study):
+    cached = study.__dict__.get("_definition_text")
+    return json_text(study.to_dict()) if cached is None else cached
+
+
 def _restore_catalog(data, assets):
     _fields_for_manifest(data)
     runs = []
     dataset_cache = {}
     plan_cache = {}
+    previous_dataset = previous_dataset_value = None
+    previous_manifest = previous_plan = None
     for entry in _run_list(data["runs"]):
         optional = {"depends_on"} & entry.keys() if isinstance(entry, dict) else set()
         _fields(
@@ -317,27 +326,38 @@ def _restore_catalog(data, assets):
             {"variant", "seed", "dataset", "plan", "timeout_ms"} | optional,
             "Stored study run",
         )
-        dataset_text = json_text(entry["dataset"])
-        dataset = dataset_cache.get(dataset_text)
-        if dataset is None:
-            dataset = BenchmarkDataset.from_dict(entry["dataset"])
-            dataset_cache[dataset_text] = dataset
+        raw_dataset = entry["dataset"]
+        if previous_dataset is not None and raw_dataset == previous_dataset:
+            dataset = previous_dataset_value
+        else:
+            dataset_text = json_text(raw_dataset)
+            dataset = dataset_cache.get(dataset_text)
+            if dataset is None:
+                dataset = BenchmarkDataset.from_dict(raw_dataset)
+                dataset_cache[dataset_text] = dataset
+            previous_dataset = raw_dataset
+            previous_dataset_value = dataset
         manifest = entry["plan"]
         if not isinstance(manifest, dict) or not isinstance(manifest.get("fixtures"), list):
             raise ValueError("Stored study plan has no fixture inventory")
-        plan_text = json_text(manifest)
-        plan = plan_cache.get(plan_text)
-        if plan is None:
-            digests = {}
-            for fixture in manifest["fixtures"]:
-                _fields(fixture, {"path", "sha256"}, "Stored study fixture")
-                name = _label(fixture["path"], "Fixture path")
-                digest = _label(fixture["sha256"], "Fixture checksum")
-                if digest not in assets:
-                    raise ValueError(f"Study catalog is missing fixture {name!r}")
-                digests[name] = digest
-            plan = BrowserPlan._from_manifest(manifest, lambda name: assets[digests[name]])
-            plan_cache[plan_text] = plan
+        if previous_manifest is not None and manifest == previous_manifest:
+            plan = previous_plan
+        else:
+            plan_text = json_text(manifest)
+            plan = plan_cache.get(plan_text)
+            if plan is None:
+                digests = {}
+                for fixture in manifest["fixtures"]:
+                    _fields(fixture, {"path", "sha256"}, "Stored study fixture")
+                    name = _label(fixture["path"], "Fixture path")
+                    digest = _label(fixture["sha256"], "Fixture checksum")
+                    if digest not in assets:
+                        raise ValueError(f"Study catalog is missing fixture {name!r}")
+                    digests[name] = digest
+                plan = BrowserPlan._from_manifest(manifest, lambda name: assets[digests[name]])
+                plan_cache[plan_text] = plan
+            previous_manifest = manifest
+            previous_plan = plan
         runs.append(
             BrowserStudyRun(
                 entry["variant"],
@@ -613,7 +633,7 @@ class BrowserStudyStore(_LeasedStore):
         assets = dict(self.connection.execute("SELECT digest, contents FROM assets").fetchall())
         definition = load_json(row["definition"])
         study = _restore_catalog(definition, assets)
-        if study.id != row["study_id"] or json_text(study.to_dict()) != json_text(definition):
+        if study.id != row["study_id"] or _study_definition_text(study) != json_text(definition):
             raise ValueError("Study catalog checksum differs from its definition")
         if token is not None:
             self.__dict__["_study_cache"] = (token, study)

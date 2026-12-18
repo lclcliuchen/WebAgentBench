@@ -20,6 +20,7 @@ from .browser_study import (
     BrowserStudyStore,
     _asset_map,
     _restore_catalog,
+    _study_definition_text,
     _study_report,
 )
 from .browser_study_graph import _seed, _variant
@@ -97,7 +98,7 @@ def _restore_study(archive, entries, definition):
             raise ValueError("Browser study archive fixture bytes exceed the study limit")
         assets[digest] = _read_record(archive, entries, name, _MAX_FILE_BYTES)
     study = _restore_catalog(definition, assets)
-    if _data(study.to_dict()) != _data(definition):
+    if _study_definition_text(study) != json_text(definition):
         raise ValueError("Browser study archive definition is not canonical")
     return study
 
