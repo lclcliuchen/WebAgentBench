@@ -31,6 +31,8 @@ from .store import _LEASE_SCHEMA, _LeasedStore, _now_ms, _outcome_hash
 _APPLICATION_ID = 0x414C4231  # ALB1
 _STORE_VERSION = 1
 DEFAULT_LEASE_SECONDS = 90
+_OUTCOMES_CACHE = {}
+_OUTCOMES_CACHE_LIMIT = 32
 _METADATA_SCHEMA = """
 CREATE TABLE benchmark (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -475,6 +477,31 @@ class BrowserRunStore(_LeasedStore):
             and cached[1] is snapshot
         ):
             return cached[2]
+        key = revision = None
+        if token is not None:
+            try:
+                metadata = self._path.stat()
+            except OSError:
+                metadata = None
+            if metadata is not None:
+                revision = (
+                    metadata.st_dev,
+                    metadata.st_ino,
+                    metadata.st_size,
+                    metadata.st_mtime_ns,
+                    metadata.st_ctime_ns,
+                )
+                key = (
+                    revision,
+                    token,
+                    snapshot.configuration_id,
+                    snapshot.browser_version,
+                    snapshot.browser_id,
+                )
+                outcomes = _OUTCOMES_CACHE.get(key)
+                if outcomes is not None:
+                    self.__dict__["_outcomes_cache"] = (token, snapshot, outcomes)
+                    return outcomes
         documents = {
             fixture.path for fixture in snapshot.plan.fixtures if fixture.resource[1] == "document"
         }
@@ -517,6 +544,21 @@ class BrowserRunStore(_LeasedStore):
         outcomes = tuple(outcomes)
         if token is not None:
             self.__dict__["_outcomes_cache"] = (token, snapshot, outcomes)
+            if key is not None:
+                try:
+                    current = self._path.stat()
+                except OSError:
+                    current = None
+                if current is not None and (
+                    current.st_dev,
+                    current.st_ino,
+                    current.st_size,
+                    current.st_mtime_ns,
+                    current.st_ctime_ns,
+                ) == revision:
+                    if len(_OUTCOMES_CACHE) >= _OUTCOMES_CACHE_LIMIT:
+                        _OUTCOMES_CACHE.pop(next(iter(_OUTCOMES_CACHE)), None)
+                    _OUTCOMES_CACHE[key] = outcomes
         return outcomes
 
     def status(self):
