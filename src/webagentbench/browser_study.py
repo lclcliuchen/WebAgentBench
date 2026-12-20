@@ -7,7 +7,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
 
 from .benchmark import BenchmarkDataset
 from .browser import (
@@ -71,6 +71,10 @@ CREATE TABLE dependency_gates (
 _WORK_COUNTS = ("claimed", "completed", "failed", "discarded")
 _SCHEDULE_STATES = ("unprepared", "waiting", "blocked", "ready", "completed")
 MAX_STUDY_WORKERS = 8
+_CATALOG_CACHE = {}
+_CATALOG_CACHE_LOCK = Lock()
+_CATALOG_CACHE_LIMIT = 4
+_CATALOG_CACHE_BYTES = 8 << 20
 
 
 def _limit(value):
@@ -631,10 +635,29 @@ class BrowserStudyStore(_LeasedStore):
         ):
             raise ValueError("Study catalog fixture content exceeds the supported limits")
         assets = dict(self.connection.execute("SELECT digest, contents FROM assets").fetchall())
-        definition = load_json(row["definition"])
-        study = _restore_catalog(definition, assets)
-        if study.id != row["study_id"] or _study_definition_text(study) != json_text(definition):
-            raise ValueError("Study catalog checksum differs from its definition")
+        definition_text = row["definition"]
+        study_id = row["study_id"]
+        with _CATALOG_CACHE_LOCK:
+            cached = _CATALOG_CACHE.get(study_id)
+        if (
+            cached is not None
+            and cached[0] == definition_text
+            and cached[1] == assets
+        ):
+            study = cached[2]
+        else:
+            definition = load_json(definition_text)
+            study = _restore_catalog(definition, assets)
+            if study.id != study_id or _study_definition_text(study) != json_text(definition):
+                raise ValueError("Study catalog checksum differs from its definition")
+            size = len(definition_text) + sum(
+                len(key) + len(value) for key, value in assets.items()
+            )
+            if size <= _CATALOG_CACHE_BYTES:
+                with _CATALOG_CACHE_LOCK:
+                    if len(_CATALOG_CACHE) >= _CATALOG_CACHE_LIMIT:
+                        _CATALOG_CACHE.pop(next(iter(_CATALOG_CACHE)), None)
+                    _CATALOG_CACHE[study_id] = (definition_text, assets, study)
         if token is not None:
             self.__dict__["_study_cache"] = (token, study)
         return study
