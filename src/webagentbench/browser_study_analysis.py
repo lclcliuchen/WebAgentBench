@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from math import comb, fsum
 from pathlib import Path
+from threading import Lock
 
 from .browser import BrowserRun, _bounded_read
 from .browser_report import (
@@ -30,6 +31,9 @@ _MAX_ANALYSIS_BYTES = 64 << 20
 _MEASURED = frozenset({"passed", "incorrect"})
 _UNPLANNED = frozenset({"not_planned", "unmatched_seed", "other_dataset"})
 _PAIR_STATES = ("both_passed", "both_unsuccessful", "improved", "regressed")
+_REPORT_ID_CACHE = {}
+_REPORT_ID_CACHE_LOCK = Lock()
+_REPORT_ID_CACHE_LIMIT = 16
 
 
 @dataclass(frozen=True)
@@ -51,6 +55,24 @@ class _ArmRun:
             "planned": len(self.tasks),
             "attempted": len(self.outcomes),
         }
+
+
+def _study_report_id(study, captures, gates, capture_key):
+    key = (
+        study.id,
+        capture_key,
+        tuple(sorted((name, json_text(value)) for name, value in gates.items())),
+    )
+    with _REPORT_ID_CACHE_LOCK:
+        cached = _REPORT_ID_CACHE.get(key)
+    if cached is not None:
+        return cached
+    report_id = _study_report(study, captures, gates)["report_id"]
+    with _REPORT_ID_CACHE_LOCK:
+        if len(_REPORT_ID_CACHE) >= _REPORT_ID_CACHE_LIMIT:
+            _REPORT_ID_CACHE.pop(next(iter(_REPORT_ID_CACHE)), None)
+        _REPORT_ID_CACHE[key] = report_id
+    return report_id
 
 
 def _source_snapshot(source):
@@ -117,7 +139,11 @@ def _source_snapshot(source):
         if cached is not None and cached[0] == key:
             report_id = cached[1]
         else:
-            report_id = _study_report(study, verified, gates)["report_id"]
+            report_id = (
+                _study_report_id(study, verified, gates, capture_key)
+                if capture_stable
+                else _study_report(study, verified, gates)["report_id"]
+            )
             if capture_stable:
                 source.__dict__["_study_report_id_cache"] = (key, report_id)
     else:
