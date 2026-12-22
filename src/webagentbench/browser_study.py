@@ -75,6 +75,9 @@ _CATALOG_CACHE = {}
 _CATALOG_CACHE_LOCK = Lock()
 _CATALOG_CACHE_LIMIT = 4
 _CATALOG_CACHE_BYTES = 8 << 20
+_REPORT_CACHE = {}
+_REPORT_CACHE_LOCK = Lock()
+_REPORT_CACHE_LIMIT = 8
 
 
 def _limit(value):
@@ -726,6 +729,13 @@ class BrowserStudyStore(_LeasedStore):
         )
         return (self._snapshot_token(), token), _CAPTURE_UNSTABLE not in token
 
+    def _run_revision_token(self, study):
+        token = []
+        for member in study.runs:
+            _, metadata = self._run_entry(member)
+            token.append(None if metadata is None else _member_revision(metadata))
+        return tuple(token)
+
     def _dependency_gates(self, study):
         if not study.has_dependencies:
             return {}
@@ -1088,6 +1098,15 @@ class BrowserStudyStore(_LeasedStore):
         with self._transaction():
             study = self._load()
             gates = self._dependency_gates(study)
+            gates_key = tuple(
+                sorted((name, json_text(value)) for name, value in gates.items())
+            )
+            revision_token = self._run_revision_token(study)
+            global_key = (study.id, revision_token, gates_key, details)
+            with _REPORT_CACHE_LOCK:
+                cached_report = _REPORT_CACHE.get(global_key)
+            if cached_report is not None:
+                return copy.deepcopy(cached_report)
             captured = {member.id: self._capture_member(member) for member in study.runs}
             cache_key, stable = self._capture_token(study)
         captures = {
@@ -1103,9 +1122,15 @@ class BrowserStudyStore(_LeasedStore):
             return copy.deepcopy(cached[2])
         report = _study_report(study, captures, gates, details=details)
         if stable:
+            cached_report = copy.deepcopy(report)
             self.__dict__["_report_cache"] = (
                 cache_key,
                 details,
-                copy.deepcopy(report),
+                cached_report,
             )
+            global_key = (study.id, cache_key[1], gates_key, details)
+            with _REPORT_CACHE_LOCK:
+                if len(_REPORT_CACHE) >= _REPORT_CACHE_LIMIT:
+                    _REPORT_CACHE.pop(next(iter(_REPORT_CACHE)), None)
+                _REPORT_CACHE[global_key] = cached_report
         return report
