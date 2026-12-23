@@ -7,6 +7,7 @@ from itertools import islice
 from pathlib import Path
 from re import fullmatch
 from tempfile import NamedTemporaryFile
+from threading import Lock
 from types import MappingProxyType
 from zipfile import ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
@@ -32,6 +33,23 @@ _MAX_INDEX_BYTES = _MAX_DEFINITION_BYTES + _MAX_RUNS * _MAX_FILE_BYTES
 _MAX_ENTRIES = 1 + _MAX_RUNS * (_MAX_FILES + 1)
 _INDEX_FIELDS = {"format", "definition", "study_id", "members", "gates", "archive_id"}
 _MEMBER_FIELDS = {"id", "prepared", "run_id"}
+_ARCHIVE_CACHE = {}
+_ARCHIVE_CACHE_LOCK = Lock()
+_ARCHIVE_CACHE_LIMIT = 4
+
+
+def _file_revision(path):
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return (
+        info.st_dev,
+        info.st_ino,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
 
 
 def _fixture_path(digest):
@@ -151,6 +169,15 @@ class BrowserStudyArchive:
     @classmethod
     def load(cls, path: Path):
         """Load all records and verify fixture, trace, and dependency provenance."""
+        path = Path(path)
+        cache_key = None
+        revision = _file_revision(path)
+        if revision is not None:
+            cache_key = (os.path.abspath(path), revision)
+            with _ARCHIVE_CACHE_LOCK:
+                cached = _ARCHIVE_CACHE.get(cache_key)
+            if cached is not None:
+                return cached
         try:
             with ZipFile(path, "r") as archive:
                 entries = _entries(archive)
@@ -173,6 +200,11 @@ class BrowserStudyArchive:
         )
         archive.__dict__["_study_report_id"] = report["report_id"]
         archive.__dict__["_report_cache"] = {False: report}
+        if cache_key is not None and _file_revision(path) == revision:
+            with _ARCHIVE_CACHE_LOCK:
+                if len(_ARCHIVE_CACHE) >= _ARCHIVE_CACHE_LIMIT:
+                    _ARCHIVE_CACHE.pop(next(iter(_ARCHIVE_CACHE)), None)
+                _ARCHIVE_CACHE[cache_key] = archive
         return archive
 
     def _report_id(self):
