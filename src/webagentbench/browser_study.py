@@ -78,6 +78,9 @@ _CATALOG_CACHE_BYTES = 8 << 20
 _REPORT_CACHE = {}
 _REPORT_CACHE_LOCK = Lock()
 _REPORT_CACHE_LIMIT = 8
+_CAPTURE_CACHE = {}
+_CAPTURE_CACHE_LOCK = Lock()
+_CAPTURE_CACHE_LIMIT = 64
 
 
 def _limit(value):
@@ -697,6 +700,13 @@ class BrowserStudyStore(_LeasedStore):
         if cached is not None and cached[0] == revision:
             revisions[member.id] = revision
             return path, cached[1], cached[2]
+        cache_key = (str(path), member.id, revision)
+        with _CAPTURE_CACHE_LOCK:
+            cached = _CAPTURE_CACHE.get(cache_key)
+        if cached is not None:
+            cache[member.id] = cached
+            revisions[member.id] = revision
+            return path, cached[1], cached[2]
         with BrowserRunStore(path, readonly=True) as store, store._transaction():
             snapshot = _member_snapshot(store, member)
             if snapshot.browser_version is None:
@@ -714,8 +724,13 @@ class BrowserStudyStore(_LeasedStore):
                 and _member_revision(current) == revision
             )
         if unchanged:
-            cache[member.id] = (revision, snapshot, trace)
+            entry = (revision, snapshot, trace)
+            cache[member.id] = entry
             revisions[member.id] = revision
+            with _CAPTURE_CACHE_LOCK:
+                if len(_CAPTURE_CACHE) >= _CAPTURE_CACHE_LIMIT:
+                    _CAPTURE_CACHE.pop(next(iter(_CAPTURE_CACHE)), None)
+                _CAPTURE_CACHE[cache_key] = entry
         else:
             cache.pop(member.id, None)
             revisions[member.id] = _CAPTURE_UNSTABLE
