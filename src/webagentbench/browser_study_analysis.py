@@ -34,6 +34,13 @@ _PAIR_STATES = ("both_passed", "both_unsuccessful", "improved", "regressed")
 _REPORT_ID_CACHE = {}
 _REPORT_ID_CACHE_LOCK = Lock()
 _REPORT_ID_CACHE_LIMIT = 16
+_ANALYSIS_CACHE = {}
+_ANALYSIS_CACHE_LOCK = Lock()
+_ANALYSIS_CACHE_LIMIT = 8
+
+
+def _gates_token(gates):
+    return tuple(sorted((name, json_text(value)) for name, value in gates.items()))
 
 
 @dataclass(frozen=True)
@@ -58,11 +65,7 @@ class _ArmRun:
 
 
 def _study_report_id(study, captures, gates, capture_key):
-    key = (
-        study.id,
-        capture_key,
-        tuple(sorted((name, json_text(value)) for name, value in gates.items())),
-    )
+    key = (study.id, capture_key, _gates_token(gates))
     with _REPORT_ID_CACHE_LOCK:
         cached = _REPORT_ID_CACHE.get(key)
     if cached is not None:
@@ -80,7 +83,12 @@ def _source_snapshot(source):
     cache_token = None
     if isinstance(source, BrowserStudyArchive):
         definition, captures, gates = source.study, source._captures, source._gates
-        cache_token = ("archive", id(definition), id(captures), id(gates))
+        cache_token = (
+            "archive",
+            definition.id,
+            source.archive_id,
+            _gates_token(gates),
+        )
         cached = source.__dict__.get("_analysis_snapshot_cache")
         if cached is not None and cached[0] == cache_token:
             return (*cached[1], cache_token)
@@ -94,7 +102,12 @@ def _source_snapshot(source):
                 captures[item.id] = (stored is not None, trace)
             capture_key, capture_stable = source._capture_token(definition)
             if capture_stable:
-                cache_token = ("store", definition.id, capture_key)
+                cache_token = (
+                    "store",
+                    definition.id,
+                    capture_key,
+                    _gates_token(gates),
+                )
                 cached = source.__dict__.get("_analysis_snapshot_cache")
                 if cached is not None and cached[0] == cache_token:
                     return (*cached[1], cache_token)
@@ -134,7 +147,7 @@ def _source_snapshot(source):
     if isinstance(source, BrowserStudyArchive):
         report_id = source._report_id()
     elif isinstance(source, BrowserStudyStore):
-        key = (definition.id, capture_key)
+        key = (definition.id, capture_key, _gates_token(gates))
         cached = source.__dict__.get("_study_report_id_cache")
         if cached is not None and cached[0] == key:
             report_id = cached[1]
@@ -468,6 +481,11 @@ def analyze_browser_study(
         cached = source.__dict__.get("_analysis_cache", {}).get(cache_key)
         if cached is not None:
             return copy.deepcopy(cached)
+        with _ANALYSIS_CACHE_LOCK:
+            cached = _ANALYSIS_CACHE.get(cache_key)
+        if cached is not None:
+            source.__dict__.setdefault("_analysis_cache", {})[cache_key] = cached
+            return copy.deepcopy(cached)
     rows, seeds, datasets = _population(before, after)
     result = {
         "schema_version": _SCHEMA,
@@ -499,7 +517,12 @@ def analyze_browser_study(
         raise ValueError("Study analysis exceeds the report size limit; try omitting case details")
     report = {**result, "analysis_id": fingerprint(result)}
     if cache_key is not None:
-        source.__dict__.setdefault("_analysis_cache", {})[cache_key] = copy.deepcopy(report)
+        cached_report = copy.deepcopy(report)
+        source.__dict__.setdefault("_analysis_cache", {})[cache_key] = cached_report
+        with _ANALYSIS_CACHE_LOCK:
+            if len(_ANALYSIS_CACHE) >= _ANALYSIS_CACHE_LIMIT:
+                _ANALYSIS_CACHE.pop(next(iter(_ANALYSIS_CACHE)), None)
+            _ANALYSIS_CACHE[cache_key] = cached_report
     return report
 
 
