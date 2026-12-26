@@ -231,13 +231,19 @@ class BrowserStudyArchive:
     def trace(self, variant: str, seed: int):
         """Return the verified trace of a prepared member with a bound browser."""
         key = _variant(variant), _seed(seed)
-        for member in self.study.runs:
-            if member.key == key:
+        traces = self.__dict__.get("_trace_index")
+        if traces is None:
+            traces = {}
+            for member in self.study.runs:
                 _, trace = self._captures[member.id]
-                if trace is None:
-                    raise ValueError(f"Archived member {variant!r}/{seed} has no browser trace")
-                return trace
-        raise ValueError(f"No archived member {variant!r}/{seed}")
+                traces[member.key] = trace
+            self.__dict__["_trace_index"] = traces
+        if key not in traces:
+            raise ValueError(f"No archived member {variant!r}/{seed}")
+        trace = traces[key]
+        if trace is None:
+            raise ValueError(f"Archived member {variant!r}/{seed} has no browser trace")
+        return trace
 
 
 def _snapshot(directory, allow_partial):
